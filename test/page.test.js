@@ -1114,3 +1114,31 @@ test("the rules and channels tabs say when the hub ignored its file", () => {
   Object.assign(s.chState, { types: {}, rows: [], status: {}, ignored: "channel 1: type" });
   assert.match(s.chHtml(), /<p class="warn">The hub could not read its channels file \(channel 1: type\)/);
 });
+
+test("channels: quiet hours turned off and on again keep the times typed", () => {
+  let quiet = { on: true, from: "22:15", to: "06:45", digestAt: "07:00" };
+  const qel = (k) => [{ type: typeof quiet[k] === "boolean" ? "checkbox" : "time", checked: quiet[k] === true, value: quiet[k] }];
+  const s = rulesScope({ $$: (sel) => (/data-q=(\w+)/.test(sel) ? qel(/data-q=(\w+)/.exec(sel)[1]) : []), alertWhen: () => "" });
+  Object.assign(s.chState, { types: {}, rows: [], status: {} });
+  s.readChannels();
+  quiet = { ...quiet, on: false };
+  s.readChannels();
+  assert.strictEqual(s.chState.quiet, null);
+  assert.match(s.chHtml(), /data-q="from" value="22:15" disabled/);
+});
+
+test("alerts view: a second click while a mute is under way sends nothing more", async () => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const sent = [];
+  const h = alertsHarness(async (url, opt) => { if (opt) { sent.push(url); await gate; return { ok: true, json: async () => ({}) }; } return answer({ firing: [], recent: [], mutes: {} }); });
+  const first = h.muteAlert("rule", "cpu", 3600000);
+  const second = h.muteAlert("rule", "cpu", 3600000);
+  release(); await first; await second;
+  assert.strictEqual(sent.length, 1);
+});
+
+test("an alerts.js that fails to load says so in the dialog, not 'loading…' for ever", () => {
+  assert.match(JS, /alertsReady\.then\(\(\) => loadAlerts\(\), \(\) => \{ \$\("#alerts-body"\)\.textContent = tr\("alerts\.openFailed"\); toast\(tr\("alerts\.openFailed"\), true\); \}\)/);
+  assert.match(JS, /s\.onload = \(\) => \(typeof initAlerts === "function" \? \(initAlerts\(\), ok\(\)\) : \(alertsReady = null, fail\(new Error\("alerts\.js"\)\)\)\);/);
+});

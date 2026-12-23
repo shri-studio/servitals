@@ -96,13 +96,17 @@ async function loadAlerts() {
 
 // mute a rule or a node for ms (the hub counts it from its own clock), or unmute it (0),
 // then show the new state
+let muting = false;   // one mute at a time: a click during a redraw sends nothing more
 async function muteAlert(kind, id, ms) {
+  if (muting) return;
+  muting = true;
   try {
     const r = await fetch("/__ctl/alerts/mute", { method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify(ms > 0 ? { [kind]: id, for: ms } : { [kind]: id, until: 0 }) });
     if (!r.ok) throw new Error(String(r.status));
     toast(ms > 0 ? tr("alerts.muted") : tr("alerts.unmuted"));
   } catch (e) { toast(tr("alerts.muteFailed"), true); }
+  muting = false;
   await loadAlerts();
   await loadNodes();
   renderFleetIfShown();
@@ -326,8 +330,8 @@ function chHtml() {
   let h = (chState.ignored ? `<p class="warn">${esc(tr("ch.ignored", { error: chState.ignored }))}</p>` : "")
     + `<p class="hint">${esc(tr("ch.intro"))}</p><div class="rline cglobal">`
     + `<label><input type="checkbox" data-q="on"${q ? " checked" : ""}> ${esc(tr("ch.quiet"))}</label>`
-    + `<label>${esc(tr("ch.quietFrom"))} <input type="time" data-q="from" value="${esc(q ? q.from : "23:00")}"${q ? "" : " disabled"}></label>`
-    + `<label>${esc(tr("ch.quietTo"))} <input type="time" data-q="to" value="${esc(q ? q.to : "07:00")}"${q ? "" : " disabled"}></label>`
+    + `<label>${esc(tr("ch.quietFrom"))} <input type="time" data-q="from" value="${esc((q || chState.lastQuiet || {}).from || "23:00")}"${q ? "" : " disabled"}></label>`
+    + `<label>${esc(tr("ch.quietTo"))} <input type="time" data-q="to" value="${esc((q || chState.lastQuiet || {}).to || "07:00")}"${q ? "" : " disabled"}></label>`
     + `<label>${esc(tr("ch.digestAt"))} <input type="time" data-q="digestAt" value="${esc(chState.digestAt)}"></label></div>`;
   h += chState.rows.map((r, i) => {
     const fields = chState.types[r.type] || [];
@@ -366,7 +370,9 @@ function readChannels() {
   }
   const qv = k => { const el = $$("#channels-body [data-q=" + k + "]")[0]; return el ? (el.type === "checkbox" ? el.checked : el.value) : null; };
   if (qv("on") !== null) {
-    chState.quiet = qv("on") ? { from: qv("from"), to: qv("to") } : null;
+    // the times stay in the form while quiet hours are off, so turning them on again keeps them
+    chState.lastQuiet = { from: qv("from"), to: qv("to") };
+    chState.quiet = qv("on") ? chState.lastQuiet : null;
     chState.digestAt = qv("digestAt") || "07:00";
   }
 }

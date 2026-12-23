@@ -147,6 +147,11 @@ function createAlerts(dir, { now = Date.now, onEvent = () => {}, warn = () => {}
     }
     inst.value = value; inst.nodeName = node.name;
     if (inst.state === "firing") {
+      // a threshold changed (the editor) and the value no longer meets it: over now, not at
+      // the old clear value; the same threshold keeps its hysteresis
+      if (inst.threshold === undefined) inst.threshold = r.threshold;
+      if (value !== null && inst.threshold !== r.threshold && !holds) { tell("resolved", inst, r, t, { ended: "rule" }); delete st.instances[key]; return; }
+      inst.threshold = r.threshold;
       const over = value === null || (r.clear !== null ? !OPS[r.op](value, r.clear) : !holds);
       if (over) { tell("resolved", inst, r, t); delete st.instances[key]; return; }
       retell(inst, r, t);
@@ -155,7 +160,7 @@ function createAlerts(dir, { now = Date.now, onEvent = () => {}, warn = () => {}
     if (!holds) { delete st.instances[key]; return; }
     if (inst.state === "ok") { inst.state = "pending"; inst.since = t; }
     if (t - inst.since >= r.for) {
-      inst.state = "firing"; inst.firedAt = t; inst.severity = r.severity;
+      inst.state = "firing"; inst.firedAt = t; inst.severity = r.severity; inst.threshold = r.threshold;
       inst.notified = tell("firing", inst, r, t);
       if (inst.notified) inst.lastNotified = t;
     }

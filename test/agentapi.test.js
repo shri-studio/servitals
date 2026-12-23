@@ -520,3 +520,14 @@ test("Web Push: a browser subscribes, gets a channel, receives an alert it can d
     }, { NODE_EXTRA_CA_CERTS: path.join(dir, "c") });
   } finally { service.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("alert rules and channels: a body over the limit is 413 too large, not invalid json", async () => {
+  await withHub(async (hub) => {
+    const cookie = cookieFrom(await login(hub.port));
+    const big = JSON.stringify({ rules: [], pad: "x".repeat(70 * 1024) });
+    for (const p of ["/__ctl/alerts/rules", "/__ctl/alerts/channels"]) {
+      const r = await ctlPost(hub.port, cookie, p, big);
+      assert.deepStrictEqual([r.status, JSON.parse(r.body).error], [413, "too large: at most 64 KiB"], p);
+    }
+  });
+});

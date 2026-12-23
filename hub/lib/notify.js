@@ -41,7 +41,13 @@ const MAX_HELD = 500, MAX_DIGEST = 500;
 const isObj = (o) => o !== null && typeof o === "object" && !Array.isArray(o);
 const httpUrl = (s) => { try { return /^https?:$/.test(new URL(s).protocol); } catch (_) { return false; } };
 
-const base = (u) => String(u).replace(/\/+$/, "");
+// a service's address plus a path: the path joins the URL's own path, its query stays, a hash goes
+function at(u, p) {
+  const x = new URL(u);
+  x.pathname = x.pathname.replace(/\/+$/, "") + p;
+  x.hash = "";
+  return x.href;
+}
 // cut to n characters (code points: never half an emoji)
 const cut = (s, n) => { const a = Array.from(s); return a.length > n ? a.slice(0, n - 1).join("") + "…" : s; };
 // a text cut at a line, saying how many lines more (a digest has every event)
@@ -89,7 +95,7 @@ const ADAPTERS = {
   gotify: {
     fields: { server: { url: true }, token: { secret: true, header: true } },
     build(c, m) {
-      return { url: base(c.server) + "/message", headers: { "content-type": "application/json", "x-gotify-key": c.token },
+      return { url: at(c.server, "/message"), headers: { "content-type": "application/json", "x-gotify-key": c.token },
         body: JSON.stringify({ title: cut(m.title, 250), message: fit(m.text, 3500), priority: pri(m, 8, 5, 2) }) };
     },
   },
@@ -97,7 +103,7 @@ const ADAPTERS = {
   telegram: {
     fields: { token: { secret: true, re: /^[0-9]{1,20}:[A-Za-z0-9_-]{20,100}$/ }, chat: { re: /^(-?[0-9]{1,20}|@[A-Za-z0-9_]{5,32})$/ }, server: { optional: true, url: true } },
     build(c, m) {
-      return { url: base(c.server || "https://api.telegram.org") + "/bot" + c.token + "/sendMessage", headers: { "content-type": "application/json" },
+      return { url: at(c.server || "https://api.telegram.org", "/bot" + c.token + "/sendMessage"), headers: { "content-type": "application/json" },
         body: JSON.stringify({ chat_id: c.chat, text: cut(m.title, 250) + "\n" + fit(m.text, 3200), disable_web_page_preview: true }) };
     },
   },
@@ -130,7 +136,7 @@ const ADAPTERS = {
   pushover: {
     fields: { token: { secret: true, re: /^[A-Za-z0-9]{30}$/ }, user: { secret: true, re: /^[A-Za-z0-9]{30}$/ }, server: { optional: true, url: true } },
     build(c, m) {
-      return { url: base(c.server || "https://api.pushover.net") + "/1/messages.json", headers: { "content-type": "application/json" },
+      return { url: at(c.server || "https://api.pushover.net", "/1/messages.json"), headers: { "content-type": "application/json" },
         body: JSON.stringify({ token: c.token, user: c.user, title: cut(m.title, 250), message: fit(m.text, 1000), priority: pri(m, 1, 0, -1) }) };
     },
   },
@@ -160,9 +166,10 @@ const ADAPTERS = {
     async send(c, m, ctx) {
       const type = m.resolved || m.kind === "test" ? "success" : m.severity === "critical" ? "failure" : m.severity === "warning" ? "warning" : "info";
       if (c.api) {
-        const r = await ctx.outbound.request(base(c.api) + "/notify/", { method: "POST", headers: { "content-type": "application/json" }, timeoutMs: 30000,
+        const r = await ctx.outbound.request(at(c.api, "/notify/"), { method: "POST", headers: { "content-type": "application/json" }, timeoutMs: 30000,
           body: JSON.stringify({ urls: c.urls, title: cut(m.title, 250), body: fit(m.text, 3200), type }) });
-        if (r.status < 200 || r.status >= 300) { const e = new Error(`HTTP ${r.status}`); e.code = "HTTP_" + r.status; throw e; }
+        // 424: a service behind Apprise failed, which a second try may fix
+        if (r.status < 200 || r.status >= 300) { const e = new Error(`HTTP ${r.status}`); e.code = r.status === 424 ? "APPRISE_424" : "HTTP_" + r.status; throw e; }
         return;
       }
       await new Promise((ok, fail) => {
@@ -193,9 +200,9 @@ const ADAPTERS = {
   },
   // a room message: PUT with a transaction id, so a retry is not a second message
   matrix: {
-    fields: { server: { url: true }, room: { re: /^![A-Za-z0-9._=-]{1,255}:[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?$/ }, token: { secret: true, header: true } },
+    fields: { server: { url: true }, room: { re: /^![A-Za-z0-9._=-]{1,255}(:[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?)?$/ }, token: { secret: true, header: true } },
     build(c, m) {
-      return { method: "PUT", url: `${base(c.server)}/_matrix/client/v3/rooms/${encodeURIComponent(c.room)}/send/m.room.message/${m.txn}`,
+      return { method: "PUT", url: at(c.server, `/_matrix/client/v3/rooms/${encodeURIComponent(c.room)}/send/m.room.message/${m.txn}`),
         headers: { "content-type": "application/json", authorization: "Bearer " + c.token },
         body: JSON.stringify({ msgtype: "m.text", body: cut(m.title, 250) + "\n" + fit(m.text, 3200) }) };
     },

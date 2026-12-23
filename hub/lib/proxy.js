@@ -50,14 +50,14 @@ function inCidr(host, cidr) {
 
 // does NO_PROXY send this host direct?
 function noProxy(list, host) {
-  host = host.toLowerCase().replace(/^\[|\]$/g, "");
+  host = host.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
   if (ALWAYS_DIRECT.has(host)) return true;
   for (let e of list.split(",")) {
     e = e.trim().toLowerCase();
     if (!e) continue;
     if (e === "*") return true;
     if (e.includes("/")) { if (inCidr(host, e)) return true; continue; }
-    e = e.replace(/^\[|\]$/g, "");
+    e = e.replace(/^\[([^\]]*)\](:\d+)?$/, "$1").replace(/\.$/, "");
     if (net.isIP(e)) { if (e === host) return true; continue; }
     e = e.replace(/:\d+$/, "");
     if (e.startsWith(".") ? host.endsWith(e) || host === e.slice(1) : host === e || host.endsWith("." + e)) return true;

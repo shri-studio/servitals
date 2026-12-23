@@ -392,3 +392,16 @@ test("a channels file the hub cannot read is reported to the page and kept aside
   assert.strictEqual(fs.statSync(path.join(dir, aside[0])).mode & 0o777, 0o600, "it may hold tokens");
   assert.strictEqual(n.view().ignored, undefined);
 });
+
+test("server URLs with a path, query or hash; Matrix room ids without a server part; an Apprise API 424 is tried again", async () => {
+  assert.strictEqual(ADAPTERS.gotify.build({ server: "https://h.test/gotify/?k=1#x", token: "t" }, MSG).url, "https://h.test/gotify/message?k=1");
+  assert.strictEqual(ADAPTERS.gotify.build({ server: "https://h.test", token: "t" }, MSG).url, "https://h.test/message");
+  const room = (r) => checkChannels({ channels: [{ id: "ch_m", type: "matrix", name: "m", min: "warning", on: true, config: { server: "https://m.test", room: r, token: "t" } }] });
+  assert.ok(room("!AbCdEf123_-.=:m.test"));
+  assert.ok(room("!31hneApxJ_1o-63DmFrpeqnkFfWppnzWso1JvH3ogLM"), "room v12: no server part");
+  const s = setup({ channels: [{ id: "ch_a", type: "apprise", name: "a", min: "warning", on: true, config: { urls: "x://y", api: "https://ap.test" } }] },
+    { fail: (url, n) => (n === 1 ? 424 : 0) });
+  s.n.onEvent(ev("firing", "warning"));
+  await s.n.flush();
+  assert.strictEqual(s.sent.length, 2, "424: a service behind Apprise failed, try again");
+});

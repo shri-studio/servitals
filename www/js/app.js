@@ -1164,12 +1164,12 @@ function openAlerts() {
   alertsReady = alertsReady || new Promise((ok, fail) => {
     const s = document.createElement("script");
     s.src = "js/alerts.js";
-    s.onload = () => (typeof initAlerts === "function" ? (initAlerts(), ok()) : fail(new Error("alerts.js")));
+    s.onload = () => (typeof initAlerts === "function" ? (initAlerts(), ok()) : (alertsReady = null, fail(new Error("alerts.js"))));
     s.onerror = () => { alertsReady = null; fail(new Error("alerts.js")); };
     document.head.appendChild(s);
   });
   $("#alerts-overlay").classList.add("open");
-  return alertsReady.then(() => loadAlerts(), () => toast(tr("alerts.openFailed"), true));
+  return alertsReady.then(() => loadAlerts(), () => { $("#alerts-body").textContent = tr("alerts.openFailed"); toast(tr("alerts.openFailed"), true); });
 }
 function closeAlerts() { $("#alerts-overlay").classList.remove("open"); }
 function loadAlertsIfOpen() {

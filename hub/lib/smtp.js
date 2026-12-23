@@ -18,7 +18,8 @@ const net = require("net");
 const os = require("os");
 const tls = require("tls");
 
-const ADDRESS = /^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,63}$/;
+// a domain with a dot, or localhost (a local relay); no spaces, brackets or line breaks
+const ADDRESS = /^[A-Za-z0-9._%+'-]{1,64}@([A-Za-z0-9.-]{1,253}\.[A-Za-z0-9-]{2,63}|localhost)$/;
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "::1"]);
 
 const coded = (msg, code) => { const e = new Error(msg); e.code = code; return e; };
@@ -127,7 +128,8 @@ function sendMail({ host, port, security = "starttls", user, pass, from, to, sub
       await cmd(message({ from, to: list, subject, text, hostname: helo }) + "\r\n.", 250);
       await new Promise((r) => setImmediate(r));
       if (replies.length) throw coded("a reply nobody asked for", "ESMTP");
-      sock.write("QUIT\r\n");
+      // QUIT, and its 221 (or a second) before closing: the server ends the session cleanly
+      await Promise.race([cmd("QUIT", 221).catch(() => {}), new Promise((r) => setTimeout(r, 1000))]);
     }
     const run = () => talk().then(() => finish(), (e) => finish(e));
     if (secure) {

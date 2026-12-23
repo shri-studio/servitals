@@ -162,6 +162,14 @@ All notable changes to this project are documented here. The format follows
   resends a too-large snapshot without its lists.
 
 ### Fixed
+- Alerts and channels: a threshold raised above a firing alert's value ends it
+  at the next push; server URLs keep their path and query; Matrix room ids
+  without a server part (room v12) are taken; an Apprise API 424 is tried
+  again; `root@localhost` is an address and QUIT is answered before the
+  connection closes; `NO_PROXY` matches `[ipv6]:port` and names with a
+  trailing dot; a rules or channels save over 64 KiB is 413, not "invalid
+  json"; quiet hours turned off keep their times; a double click mutes once;
+  an alerts view that fails to load says so.
 - A rules or channels file the hub cannot read (edited by hand, say) is
   reported in its tab and kept aside as `*.ignored-<time>` on the next save,
   never overwritten.

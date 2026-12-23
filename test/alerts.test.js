@@ -335,3 +335,19 @@ test("an alert's event names its rule of one's own, for the log and the channels
   assert.deepStrictEqual(a.ruleInfo().c_ups, { name: "ups battery", metric: "security_updates" });
   assert.deepStrictEqual(a.ruleInfo().disk_full, { metric: "disk.used" });
 });
+
+test("a threshold raised above a firing alert's value ends it at the next push, not at the old clear value", () => {
+  const { c, a, events } = setupWith([{ id: "disk_full", for: 0 }]);
+  c.at(0); a.evaluate(N, view({ disks: [{ mount: "/srv", pct: 92 }] }));
+  assert.deepStrictEqual(kinds(events), ["firing:disk_full:/srv"]);
+  a.setRules(buildRules({ rules: [{ id: "disk_full", for: 0, threshold: 97, clear: 95 }] }));
+  c.at(1); a.evaluate(N, view({ disks: [{ mount: "/srv", pct: 92 }] }));
+  assert.deepStrictEqual(kinds(events), ["firing:disk_full:/srv", "resolved:disk_full:/srv"]);
+  assert.strictEqual(events[1].ended, "rule");
+  // the same threshold: hysteresis as before
+  const s = setupWith([{ id: "disk_full", for: 0 }]);
+  s.c.at(0); s.a.evaluate(N, view({ disks: [{ mount: "/srv", pct: 92 }] }));
+  s.a.setRules(buildRules({ rules: [{ id: "disk_full", for: 0, severity: "critical" }] }));
+  s.c.at(1); s.a.evaluate(N, view({ disks: [{ mount: "/srv", pct: 89 }] }));
+  assert.deepStrictEqual(kinds(s.events), ["firing:disk_full:/srv"]);
+});

@@ -179,3 +179,9 @@ test("an IP address through the proxy is checked against the IP; a % in a proxy 
     await assert.rejects(createOutbound({ env: {} }).request(`https://127.0.0.1:${dport}/x`, { ca: c.cert, headers: { authorization: "t€k" } }), (e) => e.code === "ERR_INVALID_CHAR");
   } finally { await close(dest, fake, p.srv); }
 });
+
+test("NO_PROXY: [ipv6]:port and a host with a trailing dot", () => {
+  assert.strictEqual(noProxy("[fd00::1]:8080", "fd00::1"), true);
+  assert.strictEqual(noProxy("example.org", "www.example.org."), true);
+  assert.strictEqual(noProxy(".example.org.", "a.example.org"), true);
+});

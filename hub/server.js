@@ -608,6 +608,18 @@ function readBodyN(req, max) {
   });
 }
 const readBody = (req) => readBodyN(req, 1e4);
+// a JSON body of at most max bytes: { body } or { error, code } (413 too large, 400 not JSON)
+async function readJson(req, max) {
+  let big = false;
+  const text = await new Promise((resolve) => {
+    let d = "";
+    req.on("data", (c) => { if (big) return; d += c; if (Buffer.byteLength(d) > max) { big = true; d = ""; } });
+    req.on("end", () => resolve(d));
+    req.on("close", () => resolve(d));
+  });
+  if (big) return { code: 413, error: `too large: at most ${Math.round(max / 1024)} KiB` };
+  try { return { body: JSON.parse(text) }; } catch (_) { return { code: 400, error: "invalid json" }; }
+}
 
 /* ---------- docker api (unix socket) ---------- */
 function dockerApi(method, path) {
@@ -819,7 +831,9 @@ async function handle(req, res) {
     // may stay named; a new one must exist.
     if (req.method === "POST" && pathname === "/__ctl/alerts/rules") {
       let body = null;
-      try { body = JSON.parse(await readBodyN(req, 64 * 1024)); } catch (_) { return json(400, { error: "invalid json" }); }
+      const got = await readJson(req, 64 * 1024);
+      if (got.error) return json(got.code, { error: got.error });
+      body = got.body;
       const named = savedRules.rules.flatMap((r) => [r.scope && r.scope.node, ...(r.overrides || []).map((o) => o.node)]).filter(Boolean);
       let clean;
       try { clean = alertRules.checkRules(body, { nodeIds: [...nodes.list().map((n) => n.id), ...named] }); }
@@ -837,7 +851,9 @@ async function handle(req, res) {
     if (req.method === "GET" && pathname === "/__ctl/alerts/channels") return json(200, notifier.view());
     if (req.method === "POST" && pathname === "/__ctl/alerts/channels") {
       let body = null;
-      try { body = JSON.parse(await readBodyN(req, 64 * 1024)); } catch (_) { return json(400, { error: "invalid json" }); }
+      const got = await readJson(req, 64 * 1024);
+      if (got.error) return json(got.code, { error: got.error });
+      body = got.body;
       try { notifier.setConfig(body); } catch (e) { return json(e.code ? 500 : 400, { error: e.code ? String(e.code) : e.message }); }
       log.audit("alert.channels_saved", { ip, channels: notifier.view().channels.length });
       return json(200, { ok: true });

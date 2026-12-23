@@ -156,3 +156,12 @@ test("the message: CRLF lines in the body, encoded words within 75 characters", 
     for (const w of head.match(/=\?UTF-8\?B\?[^?]*\?=/g)) assert.ok(w.length <= 75, w);
   } finally { s.srv.close(); }
 });
+
+test("root@localhost and an apostrophe are addresses; QUIT is answered before the connection closes", async () => {
+  const s = await smtpServer();
+  try {
+    await sendMail({ ...base, port: s.port, security: "starttls", from: "root@localhost", to: ["o'neil@example.org"] });
+    await new Promise((r) => setTimeout(r, 100));
+    assert.ok(s.seen.lines.includes("QUIT"), "QUIT reached the server");
+  } finally { s.srv.close(); }
+});
