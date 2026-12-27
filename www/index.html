@@ -33,7 +33,7 @@
     <div class="right">
       <div class="hclock" id="headclock">--:--:--</div>
       <div class="hdate" id="headdate">&mdash;</div>
-      <div class="keyhint"><button type="button" class="key" id="btn-refresh" data-i18n="key.refresh">[r] refresh</button> &nbsp; <button type="button" class="key" id="btn-settings" data-i18n="key.settings">[s] settings</button> &nbsp; <button type="button" class="key" id="btn-alerts"><span data-i18n="key.alerts">[a] alerts</span> <span id="alerts-count" class="abadge hidden"></span></button> &nbsp; <button type="button" class="key" id="btn-theme" data-i18n="key.theme">[t] theme</button> &nbsp; <button type="button" class="key" id="btn-style" data-i18n="key.style">[y] style</button> &nbsp; <form method="post" action="/__auth/logout" class="logout-form"><button type="submit" class="linkbtn" data-i18n="key.logout">[logout]</button></form></div>
+      <div class="keyhint"><button type="button" class="key" id="btn-reload" data-i18n="key.reload" hidden>[reload]</button><button type="button" class="key" id="btn-refresh" data-i18n="key.refresh">[r] refresh</button> &nbsp; <button type="button" class="key" id="btn-settings" data-i18n="key.settings">[s] settings</button> &nbsp; <button type="button" class="key" id="btn-alerts"><span data-i18n="key.alerts">[a] alerts</span> <span id="alerts-count" class="abadge hidden"></span></button> &nbsp; <button type="button" class="key" id="btn-theme" data-i18n="key.theme">[t] theme</button> &nbsp; <button type="button" class="key" id="btn-style" data-i18n="key.style">[y] style</button> &nbsp; <form method="post" action="/__auth/logout" class="logout-form"><button type="submit" class="linkbtn" data-i18n="key.logout">[logout]</button></form></div>
     </div>
   </div>
 
@@ -302,10 +302,6 @@
       <button id="cfg-export" data-i18n="set.export">export json</button>
       <button id="cfg-import" data-i18n="set.import">import json</button>
       <input type="file" id="cfg-import-file" accept="application/json,.json" hidden>
-    </div>
-    <div class="body hidden" id="export-wrap">
-      <label id="export-lbl" class="dimnote"></label>
-      <textarea id="export-text" readonly></textarea>
     </div>
   </div>
 </div>

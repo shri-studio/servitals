@@ -12,9 +12,11 @@ const storedRange = lsGet("hist.range");
 const histState = { node: null, series: lsGet("hist.series") || "cpu",
                     range: HIST_RANGES.includes(storedRange) ? storedRange : "24h", at: 0, seq: 0 };
 
-// how a series' numbers read
+// how a series' numbers read: "share" is a percent that stays small (iowait, pressure),
+// charted to its own highest point instead of 0-100
 function kindOf(name) {
-  if (/^(cpu|mem|swap|iowait)$|^psi\.|^disk\..*\.used$|^ctr\..*\.cpu$/.test(name)) return "pct";
+  if (/^iowait$|^psi\./.test(name)) return "share";
+  if (/^(cpu|mem|swap)$|^disk\..*\.used$|^ctr\..*\.cpu$/.test(name)) return "pct";
   if (name === "temp") return "temp";
   if (/^net\./.test(name)) return "net";
   if (/^io\./.test(name)) return "io";
@@ -23,7 +25,7 @@ function kindOf(name) {
 }
 function fmtKind(kind, v) {
   if (v == null) return "–";
-  if (kind === "pct") return fmtShare(v);
+  if (kind === "pct" || kind === "share") return fmtShare(v);
   if (kind === "temp") return fmtTemp(v, true);
   if (kind === "net") return fmtRate(v);
   if (kind === "io") return fmtRate(v, true);
@@ -39,10 +41,22 @@ function seriesLabel(name) {
   if ((m = /^ctr\.(.*)\.(cpu|mem)$/.exec(name))) return tr("hist.ctr." + m[2], { name: m[1] });
   return name;
 }
-// a point's time: the clock for a day or less, the date beyond
-function fmtTimeOrDay(t, range) {
+// a point's time: the clock in minutes for a day or less (with the date when the points span
+// days), the date beyond
+function fmtTimeOrDay(t, range, days) {
   const d = new Date(t * 1000);
-  return range === "1h" || range === "24h" ? fmtTime(d) : fmtDay(d);
+  if (range !== "1h" && range !== "24h") return fmtDay(d);
+  return (days ? fmtDay(d) + " " : "") + fmtTime(d, undefined, true);
+}
+// the range buttons: the one shown is on; a container series keeps 24 h (spec 7), so the longer ones are off
+function drawRanges(range, series) {
+  const ctr = /^ctr\./.test(series);
+  $$(".hrange").forEach(b => {
+    const long = ctr && !["1h", "24h"].includes(b.dataset.r);
+    b.classList.toggle("on", b.dataset.r === range);
+    b.disabled = long;
+    b.title = long ? tr("hist.ctr24") : "";
+  });
 }
 
 // the chart: per run of points with data, the low-high band and the average line; a run
@@ -53,8 +67,9 @@ function historyChart(points, kind, range, bridge = 0) {
   const data = points.filter(p => p[1] != null);
   if (!data.length) return `<div class="muted">${esc(tr("hist.empty"))}</div>`;
   const W = 1000, H = 200, n = points.length, step = n > 1 ? W / (n - 1) : W;
-  // a share runs 0 to 100, or higher for a container using several cores
-  let lo = kind === "pct" ? 0 : Math.min(0, ...data.map(p => p[2]));
+  const days = new Date(points[0][0] * 1000).toDateString() !== new Date(points[n - 1][0] * 1000).toDateString();
+  // a share runs 0 to 100, or higher for a container using several cores; a small share from 0 to its highest
+  let lo = kind === "pct" || kind === "share" ? 0 : Math.min(0, ...data.map(p => p[2]));
   let hi = Math.max(kind === "pct" ? 100 : -Infinity, ...data.map(p => p[3]));
   if (kind === "temp") { lo = Math.min(...data.map(p => p[2])) - 2; hi += 2; }
   if (!(hi > lo)) hi = lo + 1;
@@ -94,7 +109,7 @@ function historyChart(points, kind, range, bridge = 0) {
   }
   return `<div class="hplot"><div class="hy"><span>${esc(fmtKind(kind, hi))}</span><span>${esc(fmtKind(kind, lo))}</span></div>`
     + `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${gaps}${bands}${lines}</svg></div>`
-    + `<div class="hx"><span>${esc(fmtTimeOrDay(points[0][0], range))}</span><span>${esc(fmtTimeOrDay(points[n - 1][0], range))}</span></div>`;
+    + `<div class="hx"><span>${esc(fmtTimeOrDay(points[0][0], range, days))}</span><span>${esc(fmtTimeOrDay(points[n - 1][0], range, days))}</span></div>`;
 }
 
 // wiring, once, when this file has loaded
@@ -127,12 +142,13 @@ async function loadHistory(force) {
     $("#hist-series").innerHTML = names.map(s => `<option value="${esc(s)}">${esc(seriesLabel(s))}</option>`).join("");
     $("#hist-series").value = histState.series;
   }
-  $$(".hrange").forEach(b => b.classList.toggle("on", b.dataset.r === histState.range));
   // containers keep 24 h (spec 7): a longer range shows those
   const short = /^ctr\./.test(histState.series) && !["1h", "24h"].includes(histState.range);
-  const d = await q(`series=${encodeURIComponent(histState.series)}&range=${short ? "24h" : histState.range}`);
+  const range = short ? "24h" : histState.range;
+  drawRanges(range, histState.series);
+  const d = await q(`series=${encodeURIComponent(histState.series)}&range=${range}`);
   if (stale()) return;
-  const kind = kindOf(histState.series), range = short ? "24h" : histState.range;
+  const kind = kindOf(histState.series);
   // a heartbeat a little over a minute misses a minute now and then: not a gap (1-minute points only)
   const bridge = range === "1h" || range === "24h" ? Math.max(1, Math.ceil(((lastData && lastData.interval) || 60) / 60)) : 0;
   $("#hist-chart").innerHTML = historyChart(d && Array.isArray(d.points) ? d.points : [[0, null, null, null]], kind, range, bridge);

@@ -20,6 +20,7 @@ const STRINGS = {
   "head.nodes": "{n} nodes · {online} online",
   "head.node": "{n} node · {online} online",
   "key.refresh": "[r] refresh",
+  "key.reload": "[reload]",
   "key.settings": "[s] settings",
   "key.theme": "[t] theme",
   "key.themeNow": "[t] {mode}",
@@ -43,6 +44,7 @@ const STRINGS = {
   "status.hubDown": "hub unreachable",
   "status.deviceOffline": "(this device is offline)",
   "status.loggedOut": "logged out: reload the page to log in",
+  "status.refused": "the hub refused this browser: reload the page to see why",
   "status.lastKnown": "showing the last known servers",
   "status.fleetAt": "fleet · {time}",
 
@@ -144,7 +146,7 @@ const STRINGS = {
   "procs.byCpu": "by cpu",
   "procs.byMem": "by memory",
   "procs.none": "none yet",
-  "procs.pid": "pid {pid}",
+  "procs.title": "{name} · pid {pid}",
 
   // system: updates, reboot, failed units
   "sys.updates": "updates",
@@ -319,6 +321,7 @@ const STRINGS = {
   "dlg.cancel": "cancel",
 
   // fleet
+  "fleet.rebootMark": "↻",
   "fleet.pinned": "pinned",
   "fleet.untagged": "untagged",
   "fleet.ago": "{age} ago",
@@ -391,6 +394,7 @@ const STRINGS = {
   "set.sort.disk": "fullest disk",
   "set.group": "group the fleet by each server's first tag",
   "set.cardNumbers": "numbers on each card (up to 4)",
+  "set.cardMax": "4 numbers at most: untick one first",
   "set.card.cpu": "cpu",
   "set.card.mem": "memory",
   "set.card.temp": "temperature",
@@ -445,6 +449,7 @@ const STRINGS = {
   "set.mode": "mode",
   "set.density": "density",
   "set.lookDefault": "on save, make this look everyone's default",
+  "set.lookHub": "hub default ({look})",
   "set.kiosk": "kiosk on every screen: big type, no controls",
   "set.kioskSec": "next node every (seconds)",
   "set.kioskOptOut": "a screen opts out at",

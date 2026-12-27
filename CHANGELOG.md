@@ -315,6 +315,32 @@ All notable changes to this project are documented here. The format follows
   goes away, and reads mountinfo once per tick for disks and I/O.
 - `build-deb.sh` and `autopkgtest.sh` stopped without a word when the last
   listed source file was missing.
+- A browser that picked its own style, mode or density can go back to the
+  hub's default: each list in settings starts with "hub default".
+- A refused answer from the server list (a ban, 403) said "hub unreachable";
+  it now says the hub refused this browser, and a login page there says the
+  session ended. A late server list no longer draws over a newer one.
+- The header's alert count left in servers hidden from the fleet.
+- A fifth card number was dropped without a word on save; with four ticked
+  the others cannot be ticked and say why.
+- Export downloads a `servitals-settings.json` file instead of showing a text
+  box; import refuses a file over 512 KB before reading it. Neither a copy
+  saved in the browser nor an export carries the hub's `_managed` list.
+- The installed app (no browser reload button) shows a `[reload]` key while
+  the hub cannot be reached or the session ended.
+- The offline worker kept every page query (`/?kiosk=1`...) as its own copy
+  and saved them outside `waitUntil` with no error handling; the page is now
+  kept once, as `/`.
+- History time labels read in minutes, with the date when the points span
+  days; iowait and pressure scale to their own highest value instead of
+  0-100. A container series offers 1h and 24h only (the longer ranges say
+  containers keep 24 hours).
+- Small page fixes: a share that rounds to 0.0 or 10.0 reads 0% or 10%; a
+  forecast with a bad date shows a dash, not `day.NaN`; the thermal unit
+  shows before the first snapshot; a wrapped disk rate line no longer starts
+  with "·"; a process row's title gives its whole name; battery colours
+  follow "discharging" in any case; the fleet card's reboot mark comes from
+  the dictionary.
 
 ### Security
 - A login or save must use one of the hub's names: PUBLIC_URL's, one in the

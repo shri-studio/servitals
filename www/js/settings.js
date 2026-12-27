@@ -13,6 +13,28 @@ const COMMON_TZ = ["UTC",
   "Australia/Sydney","Pacific/Auckland",
   "Europe/Berlin","Europe/Istanbul","Europe/London","Europe/Madrid","Europe/Moscow","Europe/Paris"];
 
+// settings export: a .json file to download (cfg never holds the hub's _managed list: applyManaged)
+function exportSettings() {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(cfg, null, 2)], { type: "application/json" }));
+  const a = document.createElement("a");
+  a.href = url; a.download = "servitals-settings.json";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+  toast(tr("set.exportNote"));
+}
+
+// a chosen file: too large is refused before it is read; nothing is saved until the person presses save
+async function importFile(f) {
+  if (f.size > 512 * 1024) return toast(tr("set.importBig"), true);
+  const r = importSettings(await f.text().catch(() => ""));
+  if (!r.ok) return toast(r.error, true);
+  if (!beforeImport) beforeImport = cfg;
+  cfg = deepMerge(structuredClone(DEFAULTS), r.cfg);
+  applyManaged(); fixPanelOrder();
+  openSettings();
+  toast(r.skipped.length ? tr("set.importedSkipped", { keys: r.skipped.join(", ") }) : tr("set.imported"));
+}
+
 // settings import: an exported file back in, known settings only, each of the right kind
 function importSettings(text) {
   if (typeof text !== "string" || text.length > 512 * 1024) return { ok: false, error: tr("set.importBig") };
@@ -59,6 +81,18 @@ function readServersForm() {
     names: Object.fromEntries(rows.map(r => [r.dataset.id, { name: $(".srv-name", r).value, tags: $(".srv-tags", r).value }])),
   };
 }
+// a card shows 4 numbers at most: with 4 ticked the others cannot be, and say why
+// (a conf.d file that manages them leaves them as markManaged() set them)
+function capCards() {
+  if (managedPaths().includes("fleet.card")) return;
+  const boxes = $$("#cfg-f-card input");
+  const full = boxes.filter(b => b.checked).length >= 4;
+  for (const b of boxes) {
+    const off = full && !b.checked;
+    b.disabled = off;
+    b.title = off ? tr("set.cardMax") : "";
+  }
+}
 // settings → servers: fleet order and card numbers, and one row per server.
 // keep: redraw for a changed server list without losing what the person has not saved yet
 function renderServers({ keep = false } = {}) {
@@ -70,6 +104,7 @@ function renderServers({ keep = false } = {}) {
   const cards = list(f.card);
   $("#cfg-f-card").innerHTML = CARD_KEYS.map(k => `<label class="check"><input type="checkbox" value="${k}"`
     + `${cards.includes(k) ? " checked" : ""}> <span>${esc(tr("set.card." + k))}</span></label>`).join("");
+  capCards();
   const pinned = new Set(list(f.pinned)), hidden = new Set(list(f.hidden));
   const typed = (n, k, saved) => (f.names[n.id] ? f.names[n.id][k] : saved);
   const byFile = ` disabled title="${esc(tr("set.managedName"))}"`;
@@ -120,16 +155,21 @@ function showSettings() {
   $("#fav-preview").src = cfg.favicon || $("#favicon").href;
   $("#fav-emoji").value = "";
   $("#cfg-refresh").value = cfg.refreshSec;
-  $("#export-wrap").classList.add("hidden");
   $("#acct-user").value = whoUser;
-  $("#cfg-style").innerHTML = STYLE_GROUPS.map(g => `<optgroup label="${esc(tr("styles." + g))}">`
-    + STYLES.filter(x => x.group === g).map(x => `<option value="${x.id}">${esc(tr("style." + x.id))}</option>`).join("")
-    + "</optgroup>").join("");
-  $("#cfg-mode").innerHTML = MODES.map(m => `<option value="${m}">${esc(tr("mode." + m))}</option>`).join("");
-  $("#cfg-density").innerHTML = DENSITIES.map(n => `<option value="${n}">${esc(tr("density." + n))}</option>`).join("");
-  $("#cfg-style").value = currentStyle();
-  $("#cfg-mode").value = currentMode();
-  $("#cfg-density").value = currentDensity();
+  // each list starts with the hub's default, chosen while this browser has no look of its own
+  const look = (sel, key, hubWord, current, options) => {
+    const c = lookChoice(key, hubWord);
+    $(sel).innerHTML = c.first + options;
+    $(sel).value = c.own ? current : "";
+  };
+  look("#cfg-style", "style", "style." + (STYLES.some(x => x.id === cfg.style) ? cfg.style : "classic"), currentStyle(),
+    STYLE_GROUPS.map(g => `<optgroup label="${esc(tr("styles." + g))}">`
+      + STYLES.filter(x => x.group === g).map(x => `<option value="${x.id}">${esc(tr("style." + x.id))}</option>`).join("")
+      + "</optgroup>").join(""));
+  look("#cfg-mode", "theme", "mode." + (MODES.includes(cfg.mode) ? cfg.mode : "system"), currentMode(),
+    MODES.map(m => `<option value="${m}">${esc(tr("mode." + m))}</option>`).join(""));
+  look("#cfg-density", "density", "density." + (DENSITIES.includes(cfg.density) ? cfg.density : "comfortable"), currentDensity(),
+    DENSITIES.map(n => `<option value="${n}">${esc(tr("density." + n))}</option>`).join(""));
   $("#cfg-lookdefault").checked = false;
   $("#cfg-kiosk").checked = !!cfg.kiosk;
   $("#cfg-kiosksec").value = cfg.kioskSec || 20;
@@ -140,6 +180,17 @@ function showSettings() {
   $("#acct-msg").textContent = "";
   drawPush();
   $("#overlay").classList.add("open");
+}
+
+// the "hub default" entry of a look's list (hubWord: the dictionary key of the hub's value),
+// and whether this browser has a look of its own (key: its name in this browser's storage)
+function lookChoice(key, hubWord) {
+  return { first: `<option value="">${esc(tr("set.lookHub", { look: tr(hubWord) }))}</option>`, own: !!lsGet(key) };
+}
+// a look picked in this browser, or "" to follow the hub's default again
+function setOwnLook(key, value) {
+  if (value) lsSet(key, value); else lsDel(key);
+  applyAppearanceDefaults();
 }
 
 /* ------------------------------------------------------------------ notifications on this device (spec 8.5)
@@ -416,9 +467,9 @@ function initSettings() {
   $("#cfg-servers").addEventListener("click", e => {
     if (e.target.matches(".srv-revoke")) revokeServer(e.target.closest(".srv"));
   });
-  $("#cfg-style").onchange = e => { applyStyle(e.target.value); lsSet("style", e.target.value); };
-  $("#cfg-mode").onchange = e => { applyMode(e.target.value); lsSet("theme", e.target.value); };
-  $("#cfg-density").onchange = e => { applyDensity(e.target.value); lsSet("density", e.target.value); };
+  $("#cfg-style").onchange = e => setOwnLook("style", e.target.value);
+  $("#cfg-mode").onchange = e => setOwnLook("theme", e.target.value);
+  $("#cfg-density").onchange = e => setOwnLook("density", e.target.value);
   $("#wx-add").onclick = wxSearch;
   $("#wx-search").onkeydown = e => { if (e.key === "Enter") wxSearch(); };
   $("#clk-add").onclick = () => {
@@ -436,25 +487,14 @@ function initSettings() {
     applyManaged(); fixPanelOrder();
     applyBranding(); openSettings(); renderClocks(); applyLayout(); renderWeather(true); startLoop();
   };
-  $("#cfg-export").onclick = () => {
-    $("#export-wrap").classList.remove("hidden");
-    $("#export-lbl").textContent = tr("set.exportNote");
-    $("#export-text").value = JSON.stringify(cfg, null, 2);
-    $("#export-text").select();
-  };
+  $("#cfg-export").onclick = exportSettings;
+  $("#cfg-f-card").onchange = capCards;
 
   // import: fills the form; nothing is saved until the person presses save
   $("#cfg-import").onclick = () => $("#cfg-import-file").click();
-  $("#cfg-import-file").onchange = async e => {
+  $("#cfg-import-file").onchange = e => {
     const f = e.target.files[0]; e.target.value = "";
-    if (!f) return;
-    const r = importSettings(await f.text().catch(() => ""));
-    if (!r.ok) return toast(r.error, true);
-    if (!beforeImport) beforeImport = cfg;
-    cfg = deepMerge(structuredClone(DEFAULTS), r.cfg);
-    applyManaged(); fixPanelOrder();
-    openSettings();
-    toast(r.skipped.length ? tr("set.importedSkipped", { keys: r.skipped.join(", ") }) : tr("set.imported"));
+    if (f) importFile(f);
   };
 
   // favicon / name widgets

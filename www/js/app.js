@@ -22,11 +22,13 @@ function fmtTemp(c, withUnit) {
   const n = Math.round(units().temp === "f" ? Number(c) * 9 / 5 + 32 : Number(c));
   return withUnit ? n + tempUnit() : n + tempUnit().slice(0, 1);
 }
-function fmtTime(date, timeZone) {
+// minutes: hours and minutes only, no seconds
+function fmtTime(date, timeZone, minutes) {
   const c = units().clock;
   // zone clocks read 24 hour, as they always did, unless a clock is chosen
   const locale = timeZone && c === "auto" ? "en-GB" : undefined;
-  return date.toLocaleTimeString(locale, { timeZone, hour12: c === "12h" ? true : c === "24h" ? false : undefined });
+  const o = { timeZone, hour12: c === "12h" ? true : c === "24h" ? false : undefined };
+  return date.toLocaleTimeString(locale, minutes ? { ...o, hour: "2-digit", minute: "2-digit" } : o);
 }
 // a date without the year: "Jan 5"
 function fmtDay(d) { return d.toLocaleDateString(undefined, { month: "short", day: "numeric" }); }
@@ -80,10 +82,11 @@ const HCLS = { ok: "c-green", warn: "c-amber", crit: "c-red" };   // big numbers
 const HL   = { ok: "",        warn: "hl-amber", crit: "hl-red" };  // inline value highlight
 
 // a share of time: whole percent, one decimal below 10 for the kernel's averages
+// (what rounds to 0.0 reads 0%, and to 10.0 reads 10%)
 function fmtShare(v) {
   if (v == null || !Number.isFinite(Number(v))) return "–";
-  v = Number(v);
-  return (v < 10 && !Number.isInteger(v) ? v.toFixed(1) : Math.round(v)) + "%";
+  const tenth = Math.round(Number(v) * 10) / 10;
+  return (tenth > 0 && tenth < 10 && !Number.isInteger(Number(v)) ? tenth.toFixed(1) : Math.round(v)) + "%";
 }
 // iowait / steal: the cpu idle while the disk works, and time a hypervisor took
 function waitHtml(c) {
@@ -103,13 +106,14 @@ function pressureHtml(p) {
 function diskIo(dk, io) {
   const r = dk.device && (io || []).find(x => x.device === dk.device);
   if (!r || r.readRate == null || r.writeRate == null) return "";
-  return ` <span class="dio">· ${esc(tr("disk.io", { read: fmtRate(r.readRate, true), write: fmtRate(r.writeRate, true) }))}</span>`;
+  // the dot stays with the line before: a wrapped line starts with the rates
+  return `&nbsp;· <span class="dio">${esc(tr("disk.io", { read: fmtRate(r.readRate, true), write: fmtRate(r.writeRate, true) }))}</span>`;
 }
 
-// one column of the processes panel: name (pid in the title) and a value
+// one column of the processes panel: name (the whole name and the pid in the title) and a value
 function procRows(list, value) {
   if (!list || !list.length) return `<span class="muted">${esc(tr("procs.none"))}</span>`;
-  return list.map(p => `<div class="row" title="${esc(tr("procs.pid", { pid: p.pid }))}">`
+  return list.map(p => `<div class="row" title="${esc(tr("procs.title", { name: p.name, pid: p.pid }))}">`
     + `<span class="k pname">${esc(p.name)}</span><span class="v">${value(p)}</span></div>`).join("");
 }
 
@@ -135,10 +139,10 @@ function hardwareHtml(d) {
   let h = "";
   const b = d.battery;
   if (b && (typeof b.capacity === "number" || b.status)) {
-    const draining = b.status === "Discharging", known = typeof b.capacity === "number";
-    const cls = known && draining && b.capacity < 20 ? "hl-red" : known && draining && b.capacity < 40 ? "hl-amber" : "";
-    // the kernel's words (Charging, Not charging...) in the dictionary; others as sent
+    // the kernel's words (Charging, Not charging...) in the dictionary, in any case; others as sent
     const word = String(b.status || "").toLowerCase().replace(/ /g, "");
+    const draining = word === "discharging", known = typeof b.capacity === "number";
+    const cls = known && draining && b.capacity < 20 ? "hl-red" : known && draining && b.capacity < 40 ? "hl-amber" : "";
     const status = b.status ? " · " + esc(STRINGS["hw.bat." + word] ? tr("hw.bat." + word) : b.status) : "";
     h += row(tr("hw.battery"), `<span class="${cls}">${known ? b.capacity + "%" : "–"}</span>${status}`);
   }
@@ -239,6 +243,7 @@ function managedPaths() {
   return Array.isArray(DEFAULTS._managed) ? DEFAULTS._managed.filter(p => typeof p === "string") : [];
 }
 function applyManaged() {
+  delete cfg._managed;   // the hub's list, never part of a copy saved here or exported
   for (const p of managedPaths()) {
     const [k, sub] = p.split(".");
     if (sub === undefined) { if (DEFAULTS[k] !== undefined) cfg[k] = structuredClone(DEFAULTS[k]); }
@@ -458,12 +463,14 @@ let currentNode = null;       // the node in the node view; null means the local
 const isLocalView = () => !currentNode || currentNode === localNode;
 const nodeQuery = () => (currentNode ? "?node=" + encodeURIComponent(currentNode) : "");
 
-// "ok", "down" (no answer: offline, or the hub is gone) or "login" (the session ended)
+// "ok", "down" (no answer: offline, or the hub is gone), "login" (the session ended) or
+// "refused" (403: the hub refused this browser, a ban or a name it does not answer to)
 let hubState = "ok";
 // what an answer says about the hub: JSON is the hub's own; the login page (200 or 401)
-// means the session ended; any other answer is a proxy saying the hub is down
+// means the session ended; a 403 is a refusal; any other answer is a proxy saying the hub is down
 function hubStateOf(r) {
   if (r.status === 401) return "login";
+  if (r.status === 403) return "refused";
   if (/json/.test(r.headers.get("content-type") || "")) return "ok";
   return r.ok ? "login" : "down";
 }
@@ -486,20 +493,31 @@ async function getJson(url) {
     return r.ok ? await r.json() : null;
   } catch (e) { return null; }
 }
+// the installed app has no reload button of its own: one in the header while the hub is out of
+// reach or the session ended
+function offerReload() {
+  const standalone = (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || navigator.standalone === true;
+  $("#btn-reload").hidden = hubState === "ok" || !standalone;
+}
 function hubText() {
-  return hubState === "login" ? tr("status.loggedOut")
+  return hubState === "login" ? tr("status.loggedOut") : hubState === "refused" ? tr("status.refused")
     : tr("status.hubDown") + (navigator.onLine === false ? " " + tr("status.deviceOffline") : "");
 }
-let nodesAt = 0;
+// nodesSeq: each load's number; an answer for an older one is dropped (never drawn over a newer one)
+let nodesAt = 0, nodesSeq = 0;
 async function loadNodes() {
   nodesAt = Date.now();
-  const before = fleetNodes.length;
+  const before = fleetNodes.length, seq = ++nodesSeq;
+  let list, state;
   try {
     const r = await fetch("/__ctl/nodes?t=" + Date.now());
-    if (!r.ok) { hubState = r.status === 401 ? "login" : "down"; return; }
-    fleetNodes = await r.json();
-    hubState = "ok";
-  } catch (e) { hubState = "down"; return; }
+    state = hubStateOf(r);
+    if (state === "ok") list = r.ok ? await r.json() : null;
+  } catch (e) { state = "down"; }
+  if (seq !== nodesSeq) return;
+  if (!Array.isArray(list)) { hubState = state === "ok" ? "down" : state; return; }
+  fleetNodes = list;
+  hubState = "ok";
   const local = fleetNodes.find(n => n.local);
   localNode = local ? local.id : null;
   // the app started offline (no servers known) and the hub is back with several: the fleet
@@ -516,8 +534,10 @@ function alertBadge(a) {
   const sev = ALERT_SEV.includes(a.worst) ? a.worst : "info";
   return `<span class="abadge ${sev}" title="${esc(tr("alerts.badge", { n: a.count, severity: tr("alert.sev." + sev) }))}">${a.count}</span>`;
 }
+// servers hidden from the fleet are left out, as from its status line
 function renderAlertCount() {
-  const all = fleetNodes.map(n => n.alerts).filter(a => a && a.count > 0);
+  const hidden = hiddenIds();
+  const all = fleetNodes.filter(n => !hidden.has(n.id)).map(n => n.alerts).filter(a => a && a.count > 0);
   const sev = ALERT_SEV.find(s => all.some(a => a.worst === s));
   const n = all.reduce((t, a) => t + a.count, 0);
   const el = $("#alerts-count");
@@ -603,7 +623,7 @@ function cardValue(k, s) {
   if (k === "temp") return fmtTemp(s.temp, true);
   if (k === "disk") return s.disk ? s.disk.pct + "%" : "–";
   // pending updates, and ↻ when the system asks for a reboot
-  if (k === "updates") return [typeof s.updates === "number" ? s.updates : "", s.reboot ? "↻" : ""].filter(String).join(" ") || "–";
+  if (k === "updates") return [typeof s.updates === "number" ? s.updates : "", s.reboot ? tr("fleet.rebootMark") : ""].filter(String).join(" ") || "–";
   return s.containers ? `${s.running}/${s.containers}` : "–";
 }
 
@@ -649,6 +669,7 @@ function fleetStatus() {
       + (hubState === "down" && shown.length ? " · " + tr("status.lastKnown") : "");
   }
   $("#lastupdate").textContent = tr("status.fleetAt", { time: fmtTime(new Date()) });
+  offerReload();
 }
 
 async function tick() {
@@ -687,6 +708,7 @@ function setStatus(ts, hardFail) {
   else { label = tr("status.online"); }
   // no snapshot ever: no time to give (not 1970)
   $("#lastupdate").textContent = ts ? label + " · " + fmtTime(new Date(ts)) : label;
+  offerReload();
 }
 
 function renderMetrics(d) {
@@ -1085,6 +1107,11 @@ const WMO = {
 };
 let wxCache = { at: 0, html: "" };
 
+// a forecast day's short name; a date that does not parse is a dash
+function forecastDay(iso) {
+  const n = new Date(iso + "T12:00").getDay();
+  return Number.isNaN(n) ? "–" : tr("day." + n);
+}
 async function renderWeather(force) {
   const host = $("#weather");
   const locs = cfg.weather || [];
@@ -1101,7 +1128,7 @@ async function renderWeather(force) {
       const d = r.daily;
       const fc = (d.time || []).slice(1, 4).map((iso, i) => {
         const n = i + 1, fw = WMO[d.weather_code[n]] || "";
-        const day = tr("day." + new Date(iso + "T12:00").getDay());
+        const day = forecastDay(iso);
         return `<span class="fc"><span class="fcd">${esc(day)}</span> ${fw}
           <span class="fct">${fmtTemp(d.temperature_2m_max[n])}<span class="fcl">${fmtTemp(d.temperature_2m_min[n])}</span></span></span>`;
       }).join("");
@@ -1261,6 +1288,7 @@ function onKey(e) {
   applyStrings(document);
   await loadConfig();
   $("#ps1").textContent = tr("prompt.user", { host: cfg.title || tr("head.host") });
+  $("#temp-unit").textContent = tr("temp.package", { unit: tempUnit() });   // before the first snapshot too
   applyAppearanceDefaults();
   applyBranding();
   renderClocks();
@@ -1289,6 +1317,7 @@ function onKey(e) {
   $("#btn-theme").onclick = toggleTheme;
   $("#btn-style").onclick = toggleStyle;
   $("#btn-refresh").onclick = () => refreshNow();
+  $("#btn-reload").onclick = () => location.reload();
   $("#svc-more").onclick = () => { svcExpanded = !svcExpanded; renderDocker(); };
   $$(".svsort").forEach(s => s.onclick = () => { svcSort = s.dataset.s; renderDocker(); });
   $("#overlay").onclick = e => { if (e.target === $("#overlay")) closeSettings(); };

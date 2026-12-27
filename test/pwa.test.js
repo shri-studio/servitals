@@ -188,7 +188,7 @@ test("the node view says when the hub cannot be reached or the session ended, no
     const s = pageScope(["hubStateOf", "hubText", "tick", "setStatus"], {
       $, fetch: fetchFn, navigator: { onLine }, view: "node", currentNode: null, lastData: null, cfg: {},
       renderMetrics() {}, loadNodes() {}, renderFleet() {}, fmtTime: () => "12:00", fmtDur: () => "1m",
-      nodesAt: Date.now(), loadAlertsIfOpen() {},
+      nodesAt: Date.now(), loadAlertsIfOpen() {}, offerReload() {},
     });
     await s.tick();
     return [s.state(), el["#lastupdate"].textContent];
@@ -218,7 +218,7 @@ test("the node view asks for the fleet (lamps, badges) at most every 30 s, and r
       $, fetch: async () => ({ ok: true, status: 200, headers: new Headers({ "content-type": "application/json" }), json: async () => ({ ts: Date.now() }) }),
       navigator: { onLine: true }, view: "node", currentNode: null, lastData: null, cfg: {}, showHistory() {},
       renderMetrics() {}, loadNodes() { calls.push("nodes"); }, renderFleet() {}, fmtTime: () => "12:00", fmtDur: () => "1m",
-      nodesAt, loadAlertsIfOpen() { calls.push("alerts"); },
+      nodesAt, loadAlertsIfOpen() { calls.push("alerts"); }, offerReload() {},
     });
     await s.tick();
     return calls;
@@ -358,7 +358,7 @@ test("a tap on a window this worker does not control still opens the view", asyn
 test("no snapshot ever seen: the status line gives no 1970 time", async () => {
   const el = {};
   const $ = (sel) => (el[sel] = el[sel] || { textContent: "", classList: { add() {}, remove() {} } });
-  const s = pageScope(["hubStateOf", "hubText", "setStatus"], { $, navigator: { onLine: true }, lastData: null, cfg: {}, fmtTime: () => "01:00", fmtDur: () => "1m" });
+  const s = pageScope(["hubStateOf", "hubText", "setStatus"], { $, navigator: { onLine: true }, lastData: null, cfg: {}, fmtTime: () => "01:00", fmtDur: () => "1m", offerReload() {} });
   s.setStatus(0, true);
   assert.strictEqual(el["#lastupdate"].textContent, "agent unreachable");
   s.setStatus(Date.now(), false);
@@ -379,9 +379,10 @@ test("a page load the network never answers gets the cached page after a few sec
 
 test("the fleet comes back when the hub does, after the app started offline", async () => {
   const calls = [];
-  const s = pageScope(["loadNodes"], {
-    fetch: async () => ({ ok: true, json: async () => [{ id: "nodeaaaaaaaa", local: true }, { id: "nodebbbbbbbb" }] }),
-    fleetNodes: [], localNode: null, nodesAt: 0, location: { hash: "" },
+  const s = pageScope(["hubStateOf", "loadNodes"], {
+    fetch: async () => ({ ok: true, status: 200, headers: new Headers({ "content-type": "application/json" }),
+                          json: async () => [{ id: "nodeaaaaaaaa", local: true }, { id: "nodebbbbbbbb" }] }),
+    fleetNodes: [], localNode: null, nodesAt: 0, nodesSeq: 0, location: { hash: "" },
     renderTabs() {}, renderAlertCount() {}, route() { calls.push("route"); } });
   await s.loadNodes();
   assert.deepStrictEqual(calls, ["route"], "two servers where there were none: the fleet view (route() draws it)");
@@ -391,4 +392,46 @@ test("service worker: offline, a file asked for with this build's ?v= gets the c
   const w = await installed();
   assert.strictEqual(await through(w, "/js/app.js?v=0123456789"), "shell");
   assert.strictEqual(await through(w, "/?kiosk=1", "navigate"), "shell");
+});
+
+test("a refused answer from the nodes list (403, a ban) says so, not 'hub unreachable'; a late answer is dropped", async () => {
+  const page = (status, type = "text/html") => ({ ok: status === 200, status, headers: new Headers({ "content-type": type }),
+    json: async () => { throw new SyntaxError("<"); } });
+  const scope = (fetchFn, calls = []) => pageScope(["hubStateOf", "hubText", "loadNodes"], {
+    fetch: fetchFn, navigator: { onLine: true }, fleetNodes: [], localNode: null, nodesAt: 0, nodesSeq: 0, location: { hash: "" },
+    renderTabs() { calls.push("tabs"); }, renderAlertCount() { calls.push("count"); }, route() { calls.push("route"); } });
+  let s = scope(async () => page(403));
+  await s.loadNodes();
+  assert.deepStrictEqual([s.state(), s.hubText()], ["refused", require("../hub/lib/i18n").tr("status.refused")]);
+  s = scope(async () => page(200));
+  await s.loadNodes();
+  assert.strictEqual(s.state(), "login", "the login page instead of the list: the session ended");
+  const calls = [], answers = [];
+  s = scope(() => new Promise((ok) => answers.push(ok)), calls);
+  const json = (list) => ({ ok: true, status: 200, headers: new Headers({ "content-type": "application/json" }), json: async () => list });
+  const first = s.loadNodes(), second = s.loadNodes();
+  answers[1](json([{ id: "nodeaaaaaaaa", local: true }]));
+  await second;
+  answers[0](json([{ id: "nodeaaaaaaaa", local: true }, { id: "nodebbbbbbbb" }]));
+  await first;
+  assert.deepStrictEqual(calls, ["tabs", "count"], "the older answer draws nothing");
+});
+
+test("service worker: a page load is kept under /, whatever its query, and a failed put is caught inside waitUntil", async () => {
+  const page = answer(200, "text/html");
+  const w = await installed(async () => page);
+  let kept, res;
+  w.listeners.fetch({ request: { url: "https://hub.example/?kiosk=1", method: "GET", mode: "navigate" }, respondWith: (x) => { res = x; }, waitUntil: (p) => { kept = p; } });
+  await res;
+  await kept;
+  assert.strictEqual(w.cached.get("/"), page);
+  assert.ok(!w.cached.has("/?kiosk=1"));
+  const self = { addEventListener: (t, f) => { self[t] = f; }, location: { origin: "https://hub.example" } };
+  const caches = { open: async () => ({ put: async () => { throw new Error("quota"); } }) };
+  new Function("self", "caches", "fetch", fs.readFileSync(path.join(WWW, "sw.js"), "utf8"))(self, caches, async () => page);
+  let p, res2;
+  self.fetch({ request: { url: "https://hub.example/", method: "GET", mode: "navigate" }, respondWith: (x) => { res2 = x; }, waitUntil: (x) => { p = x; } });
+  await res2;
+  assert.ok(p, "the put is inside waitUntil");
+  await p;   // resolves: the error is caught
 });

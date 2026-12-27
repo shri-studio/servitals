@@ -316,7 +316,7 @@ test("each disk shows its device's read and write rates, once the hub can compar
   const esc = (x) => String(x).replace(/[&<>"']/g, (m) => "&#" + m.charCodeAt(0) + ";");
   const diskIo = pageFn("diskIo", { esc, fmtRate: (v) => v + " B/s" });
   const io = [{ device: "sdb1", readRate: 4000, writeRate: 0 }, { device: "sda2", readRate: null, writeRate: null }];
-  assert.strictEqual(diskIo({ device: "sdb1" }, io), ' <span class="dio">· read 4000 B/s · write 0 B/s</span>');
+  assert.strictEqual(diskIo({ device: "sdb1" }, io), '&nbsp;· <span class="dio">read 4000 B/s · write 0 B/s</span>');
   assert.strictEqual(diskIo({ device: "sda2" }, io), "", "no rate yet");
   assert.strictEqual(diskIo({ mount: "/mnt/nas" }, io), "", "a network share has no device");
   assert.strictEqual(diskIo({ device: "sdb1" }, undefined), "", "an older agent sends no io");
@@ -327,15 +327,15 @@ test("each disk shows its device's read and write rates, once the hub can compar
   assert.strictEqual(fmtRate(4e6), "32 Mbit/s", "the network keeps its setting");
   const real = pageFn("diskIo", { esc, fmtRate });
   assert.strictEqual(real({ device: "sdb1" }, [{ device: "sdb1", readRate: 4194304, writeRate: 0 }]),
-    ' <span class="dio">· read 4.0 MB/s · write 0 B/s</span>');
+    '&nbsp;· <span class="dio">read 4.0 MB/s · write 0 B/s</span>');
   assert.match(HTML, /<span class="\$\{freeCls\}">· \$\{esc\(tr\("disk\.free", \{ size: fmtBytes\(dk\.avail\) \}\)\)\}<\/span>\$\{diskIo\(dk, d\.io\)\}\$\{warn\}/);
 });
 
-test("the processes panel lists the busiest and the largest, names escaped, the pid in the title", () => {
+test("the processes panel lists the busiest and the largest, names escaped, the whole name and the pid in the title", () => {
   const esc = (x) => String(x).replace(/[&<>"']/g, (m) => "&#" + m.charCodeAt(0) + ";");
   const procRows = pageFn("procRows", { esc });
   const rows = procRows([{ pid: 812, name: "<rsync>", cpuPct: 38.5, rss: 5 }], (p) => p.cpuPct + "%");
-  assert.strictEqual(rows, '<div class="row" title="pid 812"><span class="k pname">&#60;rsync&#62;</span><span class="v">38.5%</span></div>');
+  assert.strictEqual(rows, '<div class="row" title="&#60;rsync&#62; · pid 812"><span class="k pname">&#60;rsync&#62;</span><span class="v">38.5%</span></div>');
   assert.strictEqual(procRows([], (p) => p), '<span class="muted">none yet</span>', "the first tick has no cpu figures");
   assert.strictEqual(procRows(undefined, (p) => p), '<span class="muted">none yet</span>');
   for (const id of ["procs-cpu", "procs-mem"]) assert.ok(HTML.includes(`id="${id}"`), id);
@@ -389,7 +389,7 @@ test("the hardware panel: the battery, fans (a named one stopped is red) and vol
 test("history: each series reads in its unit, and has a name in words", () => {
   const kindOf = pageFunction("kindOf");
   assert.deepStrictEqual(["cpu", "mem", "swap", "iowait", "psi.io", "disk./srv.used", "ctr.web.cpu", "temp", "net.rx", "io.sda1.read",
-    "ctr.web.mem", "load1"].map(kindOf), ["pct", "pct", "pct", "pct", "pct", "pct", "pct", "temp", "net", "io", "bytes", "num"]);
+    "ctr.web.mem", "load1"].map(kindOf), ["pct", "pct", "pct", "share", "share", "pct", "pct", "temp", "net", "io", "bytes", "num"]);
   const { STRINGS } = require("../hub/lib/i18n");
   const seriesLabel = pageFn("seriesLabel", { STRINGS });
   assert.deepStrictEqual(["cpu", "net.rx", "disk./srv.used", "io.sda1.write", "ctr.web.mem", "weird"].map(seriesLabel),
@@ -464,7 +464,7 @@ test("the panel order always lists every panel once, also after an import", () =
   const cfg = { panelOrder: ["cpu", "cpu", "bogus", "mem"] };
   pageFn("fixPanelOrder", { cfg, DEFAULTS: { panels: { mem: 1, cpu: 1, temp: 1 } } })();
   assert.deepStrictEqual(cfg.panelOrder, ["cpu", "mem", "temp"]);
-  assert.match(HTML, /cfg = deepMerge\(structuredClone\(DEFAULTS\), r\.cfg\);\n    applyManaged\(\); fixPanelOrder\(\);/);
+  assert.match(pageSrc("importFile"), /cfg = deepMerge\(structuredClone\(DEFAULTS\), r\.cfg\);\n  applyManaged\(\); fixPanelOrder\(\);/);
 });
 
 test("review: an imported file cannot reach Object.prototype, and nested junk is dropped", () => {
@@ -713,7 +713,7 @@ test("alert badge: a count coloured by the worst severity, words for a screen re
 
 test("the header adds up every node's badge and takes the worst colour", () => {
   const el = { className: "", textContent: "" };
-  const run = (fleetNodes) => { pageFn("renderAlertCount", { $: () => el, fleetNodes, ALERT_SEV: appLib({}).ALERT_SEV })(); return [el.className, el.textContent]; };
+  const run = (fleetNodes) => { pageFn("renderAlertCount", { $: () => el, fleetNodes, hiddenIds: () => new Set(), ALERT_SEV: appLib({}).ALERT_SEV })(); return [el.className, el.textContent]; };
   assert.deepStrictEqual(run([{ alerts: { count: 2, worst: "info" } }, { alerts: { count: 1, worst: "warning" } }, { alerts: null }]),
     ["abadge warning", "3"]);
   assert.deepStrictEqual(run([{ alerts: null }, {}]), ["abadge info hidden", ""], "none: hidden");
@@ -1298,7 +1298,7 @@ test("review: kiosk turned on or off, or its time changed, in settings takes eff
 test("review: one server reads '1 node', not '1 nodes'", () => {
   const els = {};
   const $ = (s) => (els[s] = els[s] || fakeEl());
-  const run = (nodes) => { pageFn("fleetStatus", { $, hiddenIds: () => new Set(), fleetNodes: nodes, cfg: {}, hubState: "ok", fmtTime: () => "" })(); return els["#hostmeta"].textContent; };
+  const run = (nodes) => { pageFn("fleetStatus", { $, hiddenIds: () => new Set(), fleetNodes: nodes, cfg: {}, hubState: "ok", fmtTime: () => "", offerReload() {} })(); return els["#hostmeta"].textContent; };
   assert.strictEqual(run([{ status: "online" }]), "1 node · 1 online");
   assert.strictEqual(run([{ status: "online" }, { status: "offline" }]), "2 nodes · 1 online");
 });
@@ -1358,7 +1358,7 @@ test("channels: a late load never draws over a newer one", async () => {
 test("review: settings reset and import keep what conf.d files manage, and the panel order whole", () => {
   const init = pageSrc("initSettings");
   assert.match(init, /cfg = structuredClone\(DEFAULTS\);\n\s+applyManaged\(\); fixPanelOrder\(\);/);
-  assert.match(init, /cfg = deepMerge\(structuredClone\(DEFAULTS\), r\.cfg\);\n\s+applyManaged\(\); fixPanelOrder\(\);/);
+  assert.match(pageSrc("importFile"), /cfg = deepMerge\(structuredClone\(DEFAULTS\), r\.cfg\);\n\s+applyManaged\(\); fixPanelOrder\(\);/);
 });
 
 test("review: settings that cannot reach the hub say so; an ended session is not 'not saved'", async () => {
@@ -1453,4 +1453,138 @@ test("the early script asks for the chosen style with this build's id, and only 
   const nord = { "servitals.style": "nord" };
   assert.deepStrictEqual(early({ stored: { ...nord }, build: "0123456789" }).written, ['<link rel="stylesheet" id="style-css" href="styles/nord.css?v=0123456789">']);
   assert.deepStrictEqual(early({ stored: { ...nord }, build: '"><script>' }).written, ['<link rel="stylesheet" id="style-css" href="styles/nord.css">']);
+});
+
+test("appearance: each look can go back to following the hub's default, which clears this browser's own choice", () => {
+  const calls = [];
+  const setOwnLook = pageFn("setOwnLook", { lsSet: (k, v) => calls.push(["set", k, v]), lsDel: (k) => calls.push(["del", k]),
+    applyAppearanceDefaults: () => calls.push(["apply"]) });
+  setOwnLook("style", "nord");
+  setOwnLook("theme", "");
+  assert.deepStrictEqual(calls, [["set", "style", "nord"], ["apply"], ["del", "theme"], ["apply"]]);
+  const show = pageSrc("showSettings"), init = pageSrc("initSettings");
+  for (const [sel, key] of [["#cfg-style", "style"], ["#cfg-mode", "theme"], ["#cfg-density", "density"]]) {
+    assert.ok(init.includes(`$("${sel}").onchange = e => setOwnLook("${key}", e.target.value);`), sel);
+  }
+  assert.match(show, /lookChoice\(/, "a hub default choice in each list");
+  const lookChoice = pageFn("lookChoice", { esc: (x) => x, lsGet: (k) => (k === "style" ? "nord" : null) });
+  assert.deepStrictEqual(lookChoice("style", "style.gruvbox"), { first: '<option value="">hub default (gruvbox)</option>', own: true });
+  assert.strictEqual(lookChoice("theme", "mode.dark").own, false);
+});
+
+test("the header alert count leaves out servers hidden from the fleet", () => {
+  const el = fakeEl();
+  const ALERT_SEV = ["critical", "warning", "info"];
+  pageFn("renderAlertCount", { ALERT_SEV, $: () => el, hiddenIds: () => new Set(["bbbbbbbbbbbb"]),
+    fleetNodes: [{ id: "aaaaaaaaaaaa", alerts: { count: 2, worst: "warning" } }, { id: "bbbbbbbbbbbb", alerts: { count: 5, worst: "critical" } }] })();
+  assert.deepStrictEqual([el.textContent, el.className], ["2", "abadge warning"]);
+});
+
+test("settings: a fifth card number cannot be ticked; the others say why", () => {
+  const box = (checked) => ({ checked, disabled: false, title: "" });
+  const boxes = [box(true), box(true), box(true), box(true), box(false), box(false)];
+  const capCards = (managed = []) => pageFn("capCards", { $$: () => boxes, managedPaths: () => managed })();
+  capCards();
+  assert.deepStrictEqual(boxes.map((b) => b.disabled), [false, false, false, false, true, true]);
+  assert.strictEqual(boxes[4].title, tr("set.cardMax"));
+  boxes[0].checked = false;
+  capCards();
+  assert.deepStrictEqual(boxes.map((b) => [b.disabled, b.title]), boxes.map(() => [false, ""]), "three ticked: all free again");
+  for (const b of boxes) b.disabled = true;
+  capCards(["fleet.card"]);
+  assert.ok(boxes.every((b) => b.disabled), "a conf.d file manages them: left as marked");
+  const servers = HTML.slice(HTML.indexOf("function renderServers("), HTML.indexOf("\n}\n", HTML.indexOf("function renderServers(")));
+  assert.match(servers, /\.join\(""\);\n  capCards\(\);/, "drawn capped");
+  assert.match(pageSrc("initSettings"), /\$\("#cfg-f-card"\)\.onchange = capCards;/);
+});
+
+test("settings: export downloads a .json file; import checks the size before reading", async () => {
+  const made = [];
+  const a = { click() { made.push("click"); } };
+  let blob;
+  const exportSettings = pageFn("exportSettings", {
+    cfg: { title: "t" },
+    Blob: class { constructor(parts, o) { blob = { text: parts.join(""), type: o.type }; } },
+    URL: { createObjectURL: () => "blob:x", revokeObjectURL: (u) => made.push("revoke " + u) },
+    document: { createElement: (t) => { made.push(t); return a; } }, setTimeout: (f) => f(), toast: () => {},
+  });
+  exportSettings();
+  assert.deepStrictEqual(JSON.parse(blob.text), { title: "t" });
+  assert.strictEqual(blob.type, "application/json");
+  assert.deepStrictEqual([a.href, a.download, made], ["blob:x", "servitals-settings.json", ["a", "click", "revoke blob:x"]]);
+  assert.ok(!HTML.includes('id="export-text"'), "no text box");
+  const toasts = [];
+  let read = false;
+  const importFile = pageFn("importFile", { toast: (m, e) => toasts.push([m, !!e]), importSettings: () => ({ ok: false, error: "x" }) });
+  await importFile({ size: 600 * 1024, text: async () => { read = true; return ""; } });
+  assert.deepStrictEqual([read, toasts], [false, [[tr("set.importBig"), true]]]);
+});
+
+test("a copy saved in this browser or exported never carries the hub's _managed list", () => {
+  const cfg = { title: "x", _managed: ["title"] };
+  pageFn("applyManaged", { cfg, DEFAULTS: { _managed: [] }, managedPaths: () => [] })();
+  assert.ok(!("_managed" in cfg));
+});
+
+test("the installed app (no browser reload button) offers a reload while the hub is out of reach or the session ended", () => {
+  const btn = { hidden: true };
+  const run = (hubState, standalone) => {
+    pageFn("offerReload", { hubState, $: () => btn, window: { matchMedia: () => ({ matches: standalone }) }, navigator: {} })();
+    return btn.hidden;
+  };
+  assert.deepStrictEqual([run("down", true), run("login", true), run("ok", true), run("down", false)], [false, false, true, true]);
+  assert.ok(HTML.includes('id="btn-reload"'));
+  assert.match(JS, /\$\("#btn-reload"\)\.onclick = \(\) => location\.reload\(\);/);
+  for (const f of ["setStatus", "fleetStatus"]) assert.match(pageSrc(f), /offerReload\(\);/, f);
+});
+
+test("history: time labels in minutes, with the date when the points span days; iowait and pressure scale to their data", () => {
+  const fmtTimeOrDay = pageFn("fmtTimeOrDay", { fmtTime: (d, z, minutes) => (minutes ? "12:00" : "12:00:00"), fmtDay: () => "Jan 5" });
+  assert.deepStrictEqual([fmtTimeOrDay(0, "1h", false), fmtTimeOrDay(0, "24h", true), fmtTimeOrDay(0, "7d", true)],
+    ["12:00", "Jan 5 12:00", "Jan 5"]);
+  const seen = [];
+  const D = class { toLocaleTimeString(loc, o) { seen.push(o); return ""; } };
+  pageFn("fmtTime", { units: () => ({ clock: "24h" }) })(new D(), undefined, true);
+  assert.deepStrictEqual(seen, [{ timeZone: undefined, hour12: false, hour: "2-digit", minute: "2-digit" }]);
+  const kindOf = pageFunction("kindOf");
+  assert.deepStrictEqual(["iowait", "psi.io", "cpu"].map(kindOf), ["share", "share", "pct"]);
+  const historyChart = pageFn("historyChart", { esc: (x) => x, fmtKind: (k, v) => v + "%", fmtTimeOrDay: (t, r, days) => String(days) });
+  const svg = historyChart([[0, 1, 0, 2], [3 * 86400, 2, 1, 3]], "share", "24h");
+  assert.match(svg, /<span>3%<\/span><span>0%<\/span>/, "auto scale, from 0");
+  assert.match(svg, /<span>true<\/span><span>true<\/span>/, "the points span days");
+  assert.strictEqual(pageFn("fmtKind", { fmtShare: (v) => v + "%" })("share", 0.5), "0.5%");
+});
+
+test("history: a container series offers only 1h and 24h; the longer ranges say containers keep 24 h", () => {
+  const b = (r) => ({ dataset: { r }, disabled: false, title: "", classList: { on: false, toggle(c, v) { this.on = v; } } });
+  const btns = ["1h", "24h", "7d", "30d"].map(b);
+  const drawRanges = pageFn("drawRanges", { $$: () => btns });
+  drawRanges("24h", "ctr.web.cpu");
+  assert.deepStrictEqual(btns.map((x) => [x.disabled, x.title, x.classList.on]),
+    [[false, "", false], [false, "", true], [true, tr("hist.ctr24"), false], [true, tr("hist.ctr24"), false]]);
+  drawRanges("7d", "cpu");
+  assert.deepStrictEqual(btns.map((x) => [x.disabled, x.classList.on]), [[false, false], [false, false], [false, true], [false, false]]);
+  assert.match(pageSrc("loadHistory"), /drawRanges\(range, histState\.series\);/);
+});
+
+test("small page edges: shares round at their ends, a bad forecast date, the thermal unit before data, wrapped disk rates, process names, battery case, the reboot mark", () => {
+  const fmtShare = pageFunction("fmtShare");
+  assert.deepStrictEqual([0.04, 9.96, 9.94, 0.05].map(fmtShare), ["0%", "10%", "9.9%", "0.1%"]);
+  const forecastDay = pageFn("forecastDay", {});
+  assert.deepStrictEqual([forecastDay("2026-12-28"), forecastDay("nonsense"), forecastDay(undefined)], ["Mon", "–", "–"]);
+  assert.match(pageSrc("renderWeather"), /const day = forecastDay\(iso\);/);
+  const boot = JS.slice(JS.indexOf("/* ------------------------------------------------------------------ boot */"));
+  assert.match(boot, /await loadConfig\(\);\n[^]*?\$\("#temp-unit"\)\.textContent = tr\("temp\.package", \{ unit: tempUnit\(\) \}\);[^]*?await loadNodes\(\);/,
+    "the unit shows before the first snapshot");
+  const esc = (x) => String(x).replace(/[&<>"']/g, (m) => "&#" + m.charCodeAt(0) + ";");
+  const diskIo = pageFn("diskIo", { esc, fmtRate: (v) => v + " B/s" });
+  assert.strictEqual(diskIo({ device: "sdb1" }, [{ device: "sdb1", readRate: 1, writeRate: 2 }]),
+    '&nbsp;· <span class="dio">read 1 B/s · write 2 B/s</span>', "a wrapped line starts with the rates, not a dot");
+  const procRows = pageFn("procRows", { esc });
+  assert.match(procRows([{ pid: 2, name: "kworker/u16:3-events_unbound", cpuPct: 1 }], (p) => p.cpuPct),
+    /title="kworker\/u16:3-events_unbound · pid 2"/);
+  const { STRINGS } = require("../hub/lib/i18n");
+  const hardwareHtml = pageFn("hardwareHtml", { esc, STRINGS });
+  for (const status of ["discharging", "DISCHARGING", " Discharging"]) assert.match(hardwareHtml({ battery: { capacity: 15, status } }), /hl-red/, status);
+  assert.doesNotMatch(pageSrc("cardValue"), /"↻"/, "the mark comes from the dictionary");
 });
