@@ -2,33 +2,39 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert");
+const { hostAllowed } = require("../hub/lib/origin");
 const { startHub, login } = require("./helpers/hub");
 
-// a login sent straight to the hub (no trusted proxy) under a given Host name
-const loginAs = (hub, host) => login(hub.port, { origin: `http://${host}`, headers: { host } });
+const direct = { peer: "192.168.1.20", peerTrusted: false };
+const req = (host, xfh) => ({ headers: { host, ...(xfh ? { "x-forwarded-host": xfh } : {}) } });
 
-test("with PUBLIC_URL set, a login under a public name that is not ours is refused (DNS rebinding)", async () => {
-  const hub = await startHub({ PUBLIC_URL: "https://dash.example.org", TRUSTED_PROXIES: "", ALLOWED_HOSTS: "nas.example.com" });
-  try {
-    assert.strictEqual((await loginAs(hub, "evil.example")).status, 403, "a rebinding page's name");
-    assert.strictEqual((await loginAs(hub, "evil.example:20002")).status, 403);
-    for (const ok of ["dash.example.org", "192.168.1.5:20002", "[fd00::5]:20002", "localhost:20002", "nas", "nas.local", "nas.lan", "box.home.arpa", "nas.example.com"]) {
-      assert.strictEqual((await loginAs(hub, ok)).status, 302, ok);
-    }
-  } finally { await hub.stop(); }
+test("a login or save straight to the hub must use one of its names (DNS rebinding)", () => {
+  const names = ["dash.example.org", "nas.example.com"];
+  for (const ok of ["dash.example.org", "nas.example.com:20002", "192.168.1.5:20002", "[fd00::5]:20002", "localhost:20002",
+    "nas", "nas.local", "nas.lan", "nas.home", "box.home.arpa", "x.internal", "nas.fritz.box", "nas.localdomain"]) {
+    assert.ok(hostAllowed(req(ok), direct, names), ok);
+  }
+  for (const bad of ["evil.example", "evil.example:20002", "dash.example.org.evil.example", ""]) {
+    assert.ok(!hostAllowed(req(bad), direct, names), bad || "(no Host)");
+  }
 });
 
-test("without PUBLIC_URL the check still runs: local names and addresses work, an outside name does not", async () => {
-  const hub = await startHub({ TRUSTED_PROXIES: "" });
-  try {
-    assert.strictEqual((await loginAs(hub, "evil.example")).status, 403);
-    for (const ok of ["192.168.1.5:20002", "nas.fritz.box", "nas.localdomain", "nas.home"]) assert.strictEqual((await loginAs(hub, ok)).status, 302, ok);
-  } finally { await hub.stop(); }
+test("a proxy on this host chooses its names; another trusted proxy's forwarded name is checked", () => {
+  assert.ok(hostAllowed(req("dash.someone.example"), { peer: "127.0.0.1", peerTrusted: true }));
+  assert.ok(hostAllowed(req("dash.someone.example"), { peer: "::1", peerTrusted: true }));
+  const gateway = { peer: "172.31.250.1", peerTrusted: true };
+  assert.ok(!hostAllowed(req("evil.example"), gateway), "docker-proxy passes the page's own Host");
+  assert.ok(!hostAllowed(req("192.168.1.5", "evil.example"), gateway), "the forwarded name wins");
+  assert.ok(hostAllowed(req("hub:20002", "nas.lan"), gateway));
 });
 
-test("a proxy on this host (a tunnel, nginx) chooses its own names", async () => {
-  const hub = await startHub({});   // loopback is a trusted proxy by default
+test("the hub refuses a login under an outside name and takes PUBLIC_URL's", async () => {
+  const hub = await startHub({ PUBLIC_URL: "https://dash.example.org", TRUSTED_PROXIES: "" });
+  const as = (host) => login(hub.port, { origin: `http://${host}`, headers: { host } });
   try {
-    assert.strictEqual((await loginAs(hub, "dash.someone.example")).status, 302);
+    const refused = await as("evil.example");
+    assert.strictEqual(refused.status, 403);
+    assert.match(refused.body, /ALLOWED_HOSTS/);
+    assert.strictEqual((await as("dash.example.org")).status, 302);
   } finally { await hub.stop(); }
 });

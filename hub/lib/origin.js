@@ -39,14 +39,13 @@ function originAllowed(req, opts = {}) {
 // nginx) has already chosen which names reach the hub; another trusted proxy's
 // forwarded name is checked like any other.
 const LOCAL_NAME = /^(?:[a-z0-9-]+|[a-z0-9.-]+\.(?:local|lan|home|home\.arpa|internal|intranet|localdomain|corp|fritz\.box))$/;
-const LOOPBACK = /^(?:127\.|::1$|::ffff:127\.)/;
-function hostAllowed(req, { publicUrl, peer = "", peerTrusted, allowedHosts = [] } = {}) {
-  if (peerTrusted && LOOPBACK.test(peer)) return true;
-  const raw = (peerTrusted && lastHeaderValue(req.headers["x-forwarded-host"])) || String(req.headers.host || "").toLowerCase();
+// names: ALLOWED_HOSTS plus PUBLIC_URL's (server.js joins them once); client: resolveClient's
+function hostAllowed(req, client, names = []) {
+  if (client.peerTrusted && (client.peer.startsWith("127.") || client.peer === "::1")) return true;   // peer is normalized
+  const raw = (client.peerTrusted && lastHeaderValue(req.headers["x-forwarded-host"])) || String(req.headers.host || "").toLowerCase();
   const name = raw.startsWith("[") ? raw.slice(1, raw.indexOf("]")) : raw.replace(/:\d+$/, "");
   if (!name) return false;
-  if (net.isIP(name) || name === "localhost" || LOCAL_NAME.test(name) || allowedHosts.includes(name)) return true;
-  try { return !!publicUrl && new URL(publicUrl).hostname.toLowerCase() === name; } catch (_) { return false; }
+  return !!(net.isIP(name) || name === "localhost" || LOCAL_NAME.test(name) || names.includes(name));
 }
 
 function requestIsHttps(req, { publicUrl, peerTrusted } = {}) {
