@@ -8,8 +8,8 @@
 # keeps, and one systemctl call on a native install. null on a host with neither dpkg
 # nor this host's systemd.
 
-# systemctl speaks for the system it runs on: only a native install (HOST_ROOT=/)
-systemd_here() { [ "${HOST%/}" = "" ] && [ -d /run/systemd/system ] && command -v systemctl >/dev/null; }
+# systemctl speaks for the system it runs on: only a native install (HOST_ROOT=/, or //)
+systemd_here() { [[ $HOST =~ ^/+$ ]] && [ -d /run/systemd/system ] && command -v systemctl >/dev/null; }
 
 # the names of systemd's failed units, one per line, at most 32; fails when systemd
 # cannot be asked (no bus, or no answer within 5 s: a stuck bus never stalls the tick)
@@ -40,10 +40,11 @@ ubuntu_json() {
       END { if (u != "") print u, (s == "" ? 0 : s) }' "$HOST/var/lib/update-notifier/updates-available" 2>/dev/null)
   fi
   # the reboot flag is Debian's (update-notifier and unattended-upgrades write it): a host
-  # without dpkg never writes it, so it says nothing there rather than "not needed"
+  # without dpkg never writes it, so it says nothing there rather than "not needed". NUL
+  # bytes (a damaged file) are dropped first: bash would warn about them every tick
   local pkgs=""
   [ -n "$dpkg" ] && [ -r "$HOST/run/reboot-required.pkgs" ] &&
-    pkgs=$(awk 'NF && !seen[$0]++ && n < 32 { print; n++ }' "$HOST/run/reboot-required.pkgs" 2>/dev/null)
+    pkgs=$(tr -d '\000' < "$HOST/run/reboot-required.pkgs" 2>/dev/null | awk 'NF && !seen[$0]++ && n < 32 { print; n++ }')
   jq -cn --arg counts "$counts" --arg pkgs "$pkgs" --arg units "$units" --arg asked "$asked" --arg dpkg "$dpkg" \
      --argjson reboot "$([ -e "$HOST/run/reboot-required" ] && echo true || echo false)" '
     ($counts | split(" ")) as $c
