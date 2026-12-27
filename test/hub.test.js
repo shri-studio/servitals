@@ -96,6 +96,7 @@ test("logout is POST-only and needs Origin", async () => {
     });
     assert.strictEqual(r.status, 302);
     assert.match(r.headers["set-cookie"].join(";"), /sv_session=; HttpOnly; SameSite=Lax; Path=\/; Max-Age=0/);
+    assert.strictEqual(r.headers["clear-site-data"], '"cache"', "the browser drops its offline copy");
   });
 });
 

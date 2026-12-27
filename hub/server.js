@@ -789,7 +789,8 @@ async function handle(req, res) {
   if (req.url === "/__auth/logout") {
     if (req.method !== "POST") { res.writeHead(405, { allow: "POST" }); return res.end("POST only"); }
     log.audit("auth.logout", { ip });
-    res.writeHead(302, { "set-cookie": sessionCookie(secure, true), location: "/" });
+    // the offline copy of the page goes too (the browser honours this over HTTPS and on localhost)
+    res.writeHead(302, { "set-cookie": sessionCookie(secure, true), "clear-site-data": "\"cache\"", location: "/" });
     return res.end();
   }
 
