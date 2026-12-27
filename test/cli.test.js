@@ -326,7 +326,7 @@ test("link: shows a code, waits for approval, saves the credentials and pushes",
     assert.match(l.out.stdout, new RegExp(`Open http://127\\.0\\.0\\.1:${hub.port}/link and enter: +${code}`));
     assert.match(l.out.stdout, /Only enter this code on that site/);
     assert.ok(!fs.existsSync(creds), "nothing saved before approval");
-    assert.match((await decideOnPage(hub, code, "approve")).body, /Linked "linked-box"/);
+    assert.match((await decideOnPage(hub, code, "approve")).body, /Linked &quot;linked-box&quot;/, "quotes in a dictionary string are escaped too");
     assert.strictEqual(await l.exited, 0, l.out.stdout + l.out.stderr);
     assert.match(l.out.stdout, /^ok$/m, "the test push landed");
     assert.match(l.out.stdout, new RegExp(`Linked as "linked-box" to a\\*\\*\\*n on 127\\.0\\.0\\.1:${hub.port}\\.`));

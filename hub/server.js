@@ -315,7 +315,7 @@ const escHtml = (s) => String(s == null ? "" : s)
 // a command on a page, as code
 const codeHtml = (s) => "<code>" + escHtml(s) + "</code>";
 // a dictionary string as page text: the words escaped, each {name} replaced by ready HTML
-const trHtml = (key, html = {}) => tr(key).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+const trHtml = (key, html = {}) => escHtml(tr(key))
   .replace(/\{(\w+)\}/g, (m, k) => (Object.prototype.hasOwnProperty.call(html, k) ? html[k] : m));
 
 /* ---------- client identity ---------- */
