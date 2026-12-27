@@ -41,7 +41,7 @@ linker=$!
 wait_for "grep -q 'enter:' /tmp/link.out" || { cat /tmp/link.out; fail "link printed no code"; }
 code=$(sed -n 's/.*enter: *//p' /tmp/link.out)
 curl -fsS -b /tmp/jar -H "Origin: $B" --data-urlencode step=decide --data-urlencode "code=$code" \
-	--data-urlencode action=approve --data-urlencode name=third "$B/link" | grep -q 'Linked "third"' \
+	--data-urlencode action=approve --data-urlencode name=third "$B/link" | grep -q 'Linked &quot;third&quot;' \
 	|| fail "approving the code on /link"
 wait "$linker" || { cat /tmp/link.out; fail "servitals-agent link"; }
 grep -q '^ok$' /tmp/link.out || { cat /tmp/link.out; fail "the linked agent's test push"; }
