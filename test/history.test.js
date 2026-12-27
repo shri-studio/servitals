@@ -190,3 +190,15 @@ test("filling a long gap writes in runs, not a point at a time (no long stall af
   try { c.at(2 * 1440); h.add("nodeaaaaaaaa", { cpu: 2 }); h.flush(); } finally { fs.writeSync = orig; }
   assert.ok(writes < 40, `${writes} writes for two days of gap`);
 });
+
+test("a sweep carries on past a file or a node it cannot read", () => {
+  const c = clock(), h = createHistory(dir(), { now: c.now });
+  c.at(0); h.add("nodeaaaaaaaa", { "disk./old.used": 5 }); h.flush();
+  fs.mkdirSync(path.join(h.dir, "nodeaaaaaaaa", "aaa.ring"));            // not a file
+  fs.writeFileSync(path.join(h.dir, "nodebbbbbbbb"), "");                  // not a directory
+  c.at(91 * 1440); h.add("nodecccccccc", { cpu: 1 }); h.flush();
+  fs.mkdirSync(path.join(h.dir, "nodecccccccc", "aaa.ring"));
+  h.add("nodecccccccc", { "disk./x.used": 1 });
+  assert.doesNotThrow(() => h.sweep());
+  assert.ok(!h.series("nodeaaaaaaaa").includes("disk./old.used"), "the silent series still goes");
+});

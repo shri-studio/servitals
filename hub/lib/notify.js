@@ -38,6 +38,7 @@ const MAX_QUEUE = 100;
 const RETRIES = [2000, 10000, 30000];
 const MAX_HELD = 500, MAX_DIGEST = 500;
 
+const keyOf = (e) => `${e.rule}|${e.node}|${e.sub || ""}`;   // one alert: its rule, node and disk or container
 const isObj = (o) => o !== null && typeof o === "object" && !Array.isArray(o);
 const httpUrl = (s) => { try { return /^https?:$/.test(new URL(s).protocol); } catch (_) { return false; } };
 
@@ -239,15 +240,16 @@ function checkChannels(input, old = { channels: [] }) {
     const cfg = isObj(ch.config) ? ch.config : {};
     const was = (old.channels || []).find((x) => x.id === ch.id && x.type === ch.type);
     const config = {};
+    // where the channel sends changed (a masked address is the saved one)
+    const sent = (k) => (cfg[k] === SECRET && was ? was.config[k] : cfg[k]);
+    const moved = !!was && Object.entries(ad.fields).some(([k, f]) => (f.url || f.dest) && (sent(k) || "") !== (was.config[k] || ""));
     for (const [k, f] of Object.entries(ad.fields)) {
       let v = cfg[k];
-      // a saved secret goes only where it went: an address changed, and it must be typed again
-      if (v === SECRET && f.secret) {
-        const same = (x, y) => (x || "") === (y || "");
-        const moved = was && Object.entries(ad.fields).some(([k2, f2]) => (f2.url || f2.dest) && !f2.secret && !same(cfg[k2], was.config[k2]));
-        if (!was || was.config[k] === undefined || moved) throw new Error(`${at}: ${k}: type it again`);
-        v = was.config[k];
-      }
+      // a saved secret, or a $SERVITALS_NOTIFY_ name left as it was, goes only where it
+      // went: the address changed, and it must be typed again
+      const kept = f.secret && (v === SECRET || (was && ENVREF.test(v) && v === was.config[k]));
+      if (kept && (moved || (v === SECRET && (!was || was.config[k] === undefined)))) throw new Error(`${at}: ${k}: type it again`);
+      if (kept && v === SECRET) v = was.config[k];
       if (v === undefined || v === "") {
         if (!f.optional) throw new Error(`${at}: ${k}: needed`);
         continue;
@@ -377,13 +379,22 @@ function createNotifier({ dir, outbound, now = Date.now, log = { info() {}, warn
       }
     }
   }
+  // a full queue: an alert whose start and end both wait goes whole (neither is told);
+  // else the oldest message
+  function trimQueue(items) {
+    const ends = (x, k) => x.event && x.event.kind === "resolved" && keyOf(x.event) === k;
+    const i = items.findIndex((m, j) => m.event && m.event.kind === "firing" && items.some((x, l) => l > j && ends(x, keyOf(m.event))));
+    if (i < 0) return items.slice(1);
+    const k = keyOf(items[i].event), j = items.findIndex((x, l) => l > i && ends(x, k));
+    return items.filter((x, l) => l < i || l > j || !x.event || keyOf(x.event) !== k);
+  }
   // per channel, one message at a time in order: an end never overtakes its start
   const queues = {};   // id → { items, running }
   function deliver(m, to) {
     for (const ch of cfg.channels.filter((c) => c.on && to(c))) {
       const q = queues[ch.id] = queues[ch.id] || { items: [], running: null };
       q.items.push({ txn: "sv" + now().toString(36) + crypto.randomBytes(4).toString("hex"), ...m });
-      if (q.items.length > MAX_QUEUE) { q.items.shift(); log.warn("alert.notify_dropped", { channel: ch.id }); }
+      if (q.items.length > MAX_QUEUE) { q.items = trimQueue(q.items); log.warn("alert.notify_dropped", { channel: ch.id }); }
       if (!q.running) {
         const run = (async () => {
           await null;   // start after run is set
@@ -400,17 +411,23 @@ function createNotifier({ dir, outbound, now = Date.now, log = { info() {}, warn
       }
     }
   }
-  // quiet hours over: per alert, its last event; one summary of what still fires and of
-  // ends told before the window (fired and ended inside: the alert log only)
-  function releaseHeld() {
+  // what held events come to: per alert, its last event; none for one that fired and
+  // ended inside the window (the alert log only)
+  function told(held) {
     const last = new Map(), firedInside = new Set();
-    for (const e of st.held) {
-      const k = `${e.rule}|${e.node}|${e.sub || ""}`;
+    for (const e of held) {
+      const k = keyOf(e);
       last.set(k, e);
       if (e.kind === "firing") firedInside.add(k);
     }
-    const lines = [...last.entries()].filter(([k, e]) => e.kind !== "resolved" || !firedInside.has(k)).map(([, e]) => line(e));
+    return [...last.entries()].filter(([k, e]) => e.kind !== "resolved" || !firedInside.has(k)).map(([, e]) => e);
+  }
+  // quiet hours over: one summary of what still fires and of ends told before the window;
+  // saved at once, so a restart does not send it twice
+  function releaseHeld() {
+    const lines = told(st.held).map(line);
     st.held = [];
+    save();
     if (lines.length) {
       deliver({ kind: "summary", severity: "warning", title: tr("notify.summaryTitle", { n: lines.length }), text: lines.join("\n") },
         (c) => rank("warning") <= rank(c.min));
@@ -432,7 +449,8 @@ function createNotifier({ dir, outbound, now = Date.now, log = { info() {}, warn
       }
       if (e.severity !== "critical" && inQuiet(t)) {
         st.held.push(slim(e));
-        if (st.held.length > MAX_HELD) st.held.splice(0, st.held.length - MAX_HELD);
+        // full: first what the summary would not tell anyway, then the oldest
+        if (st.held.length > MAX_HELD) st.held = told(st.held).slice(-MAX_HELD);
         save();
         return;
       }

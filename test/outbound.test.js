@@ -185,3 +185,39 @@ test("NO_PROXY: [ipv6]:port and a host with a trailing dot", () => {
   assert.strictEqual(noProxy("example.org", "www.example.org."), true);
   assert.strictEqual(noProxy(".example.org.", "a.example.org"), true);
 });
+
+test("user:password@ in a destination URL becomes Basic auth; neither it nor a #hash is sent in the path, direct or through a proxy", async () => {
+  const dest = http.createServer(echo);
+  const dport = await listen(dest);
+  const p = await startProxy();
+  const basic = "Basic " + Buffer.from("us@er:p:ss").toString("base64");
+  try {
+    const r = await createOutbound({ env: {} }).request(`http://us%40er:p%3Ass@127.0.0.1:${dport}/a?b=1#frag`, { method: "POST", body: "x" });
+    const got = JSON.parse(r.body);
+    assert.deepStrictEqual([got.url, got.headers.authorization], ["/a?b=1", basic]);
+    const own = await createOutbound({ env: {} }).request(`http://u:p@127.0.0.1:${dport}/a`, { headers: { authorization: "Bearer t" } });
+    assert.strictEqual(JSON.parse(own.body).headers.authorization, "Bearer t", "a header given wins");
+    const o = createOutbound({ env: { HTTP_PROXY: `http://127.0.0.1:${p.port}` } });
+    const v = await o.request(`http://us%40er:p%3Ass@hooks.test:${dport}/hook?q=1#frag`);
+    assert.strictEqual(p.seen[0].url, `http://hooks.test:${dport}/hook?q=1`);
+    assert.strictEqual(p.seen[0].headers.authorization, basic);
+    assert.strictEqual(JSON.parse(v.body).url, "/hook?q=1");
+  } finally { await close(dest, p.srv); }
+});
+
+test("https through a proxy that answers CONNECT with any 2xx", async () => {
+  const c = certFor("svc.test");
+  const dest = https.createServer(c, echo);
+  const dport = await listen(dest);
+  const srv = http.createServer();
+  srv.on("connect", (req, sock) => {
+    const up = net.connect(dport, "127.0.0.1", () => { sock.write("HTTP/1.1 204 No Content\r\n\r\n"); up.pipe(sock); sock.pipe(up); });
+    up.on("error", () => sock.destroy()); sock.on("error", () => up.destroy());
+    up.on("close", () => sock.destroy()); sock.on("close", () => up.destroy());
+  });
+  const pport = await listen(srv);
+  try {
+    const r = await createOutbound({ env: { HTTPS_PROXY: `http://127.0.0.1:${pport}` } }).request(`https://svc.test:${dport}/x`, { ca: c.cert });
+    assert.strictEqual(r.status, 201);
+  } finally { await close(dest, srv); }
+});

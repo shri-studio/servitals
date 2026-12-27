@@ -27,16 +27,20 @@ const ALWAYS_DIRECT = new Set(["localhost", "127.0.0.1", "::1"]);
 
 const pick = (env, name) => env[name] || env[name.toLowerCase()] || "";
 
+// a URL's user:password@ as Basic auth, or null; a % that starts no escape stays as it
+// is (a mistyped hub.env line must not stop the hub)
+function basicOf(u) {
+  const dec = (x) => { try { return decodeURIComponent(x); } catch (_) { return x; } };
+  return u.username ? "Basic " + Buffer.from(dec(u.username) + ":" + dec(u.password)).toString("base64") : null;
+}
+
 // an http:// proxy URL, or null (anything else is not used)
 function parseProxy(s) {
   if (!s) return null;
   let u;
   try { u = new URL(s); } catch (_) { return null; }
   if (u.protocol !== "http:" || !u.hostname) return null;
-  // a % that starts no escape stays as it is: a mistyped hub.env line must not stop the hub
-  const dec = (x) => { try { return decodeURIComponent(x); } catch (_) { return x; } };
-  const auth = u.username ? "Basic " + Buffer.from(dec(u.username) + ":" + dec(u.password)).toString("base64") : null;
-  return { host: u.hostname.replace(/^\[|\]$/g, ""), port: Number(u.port) || 80, auth };
+  return { host: u.hostname.replace(/^\[|\]$/g, ""), port: Number(u.port) || 80, auth: basicOf(u) };
 }
 
 const ipv4 = (s) => (net.isIPv4(s) ? s.split(".").reduce((n, o) => n * 256 + Number(o), 0) : null);
@@ -84,7 +88,11 @@ function createOutbound({ env = process.env } = {}) {
       const host = u.hostname.replace(/^\[|\]$/g, "");
       const port = Number(u.port) || (secure ? 443 : 80);
       const data = body === null || body === undefined ? null : Buffer.isBuffer(body) ? body : Buffer.from(String(body));
-      const hdrs = { ...headers, ...(data ? { "content-length": String(data.length) } : {}) };
+      // user:password@ in the URL is Basic auth (unless the caller gave one); it and a #hash
+      // never go out in the request line
+      const basic = basicOf(u), given = Object.keys(headers).some((k) => k.toLowerCase() === "authorization");
+      const hdrs = { ...(basic && !given ? { authorization: basic } : {}), ...headers, ...(data ? { "content-length": String(data.length) } : {}) };
+      const where = u.pathname + u.search;
       const proxy = proxyFor(u);
       let done = false, sockets = [];
       const fail = (err, code) => {
@@ -124,12 +132,12 @@ function createOutbound({ env = process.env } = {}) {
       };
 
       if (!proxy) {
-        send(() => (secure ? https : http).request({ host, port, method, path: u.pathname + u.search, headers: hdrs, servername: net.isIP(host) ? undefined : host, ca, agent: false }, onResponse));
+        send(() => (secure ? https : http).request({ host, port, method, path: where, headers: hdrs, servername: net.isIP(host) ? undefined : host, ca, agent: false }, onResponse));
         return;
       }
       const pauth = proxy.auth ? { "proxy-authorization": proxy.auth } : {};
       if (!secure) {
-        send(() => http.request({ host: proxy.host, port: proxy.port, method, path: u.href, headers: { host: u.host, ...hdrs, ...pauth }, agent: false }, onResponse));
+        send(() => http.request({ host: proxy.host, port: proxy.port, method, path: `${u.protocol}//${u.host}${where}`, headers: { host: u.host, ...hdrs, ...pauth }, agent: false }, onResponse));
         return;
       }
       // https: a CONNECT tunnel, then TLS end to end with the destination
@@ -139,7 +147,7 @@ function createOutbound({ env = process.env } = {}) {
       tunnel.on("error", (e) => fail(e, "EPROXY"));
       tunnel.on("connect", (res, socket) => {
         sockets.push(socket);
-        if (res.statusCode !== 200) { fail(new Error(`proxy answered ${res.statusCode} to CONNECT`), "EPROXY"); return; }
+        if (res.statusCode < 200 || res.statusCode > 299) { fail(new Error(`proxy answered ${res.statusCode} to CONNECT`), "EPROXY"); return; }
         // host: the name (or IP address) the certificate must be for; without it Node checks "localhost"
         const secured = tls.connect({ socket, host, servername: net.isIP(host) ? undefined : host, ca });
         sockets.push(secured);
@@ -147,7 +155,7 @@ function createOutbound({ env = process.env } = {}) {
         // an agent that hands over the tunnel's TLS socket (agent: false would dial again)
         const agent = new https.Agent({ keepAlive: false });
         agent.createConnection = () => secured;
-        send(() => https.request({ host, port, method, path: u.pathname + u.search, headers: hdrs, agent }, onResponse));
+        send(() => https.request({ host, port, method, path: where, headers: hdrs, agent }, onResponse));
       });
       tunnel.end();
     });

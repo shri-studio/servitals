@@ -405,3 +405,60 @@ test("server URLs with a path, query or hash; Matrix room ids without a server p
   await s.n.flush();
   assert.strictEqual(s.sent.length, 2, "424: a service behind Apprise failed, try again");
 });
+
+test("a $SERVITALS_NOTIFY_ name left as it was goes only where it went: change the server, URL or mail host, and it must be typed again", () => {
+  const was = { channels: [
+    ntfy({ config: { topic: "sv-home", token: "$SERVITALS_NOTIFY_NTFY" } }),
+    { id: "ch_e", type: "email", name: "mail", min: "critical", on: true,
+      config: { host: "smtp.example.org", port: "587", security: "starttls", login: "hub", pass: "$SERVITALS_NOTIFY_PASS", from: "hub@example.org", to: "a@example.org" } },
+    hook({ config: { url: "https://hooks.test/T0K3N", secret: "$SERVITALS_NOTIFY_SIG" } })] };
+  const save = (i, config) => checkChannels({ channels: [{ ...was.channels[i], config: { ...was.channels[i].config, ...config } }] }, was);
+  assert.strictEqual(save(0, {}).channels[0].config.token, "$SERVITALS_NOTIFY_NTFY", "nothing moved: kept");
+  assert.throws(() => save(0, { server: "https://evil.test" }), /phone: token: type it again/);
+  assert.throws(() => save(1, { host: "evil.example.net" }), /mail: pass: type it again/);
+  assert.throws(() => save(2, { url: "https://evil.test/x" }), /pager: secret: type it again/, "a webhook's URL is where its secret goes");
+  assert.strictEqual(save(0, { server: "https://ntfy.example", token: "$SERVITALS_NOTIFY_NTFY2" }).channels[0].config.token, "$SERVITALS_NOTIFY_NTFY2",
+    "a name typed anew is taken");
+});
+
+test("a full queue drops a firing and its resolve together, never a firing whose resolve is still sent", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sv-notify-"));
+  const sent = [], logs = [];
+  let open;
+  const gate = new Promise((r) => { open = r; });
+  const outbound = { request: async (url, o) => { await gate; sent.push(JSON.parse(o.body).title); return { status: 200, headers: {}, body: "" }; } };
+  const n = createNotifier({ dir, outbound, now: () => at("12:00"), env: {}, log: { info() {}, warn: (e) => logs.push(e) }, sleep: async () => {} });
+  n.setConfig({ channels: [ntfy()] });
+  n.onEvent(ev("firing", "warning", { sub: "/first" }));    // under way
+  await null; await null;
+  n.onEvent(ev("firing", "warning", { sub: "/b" }));
+  for (let i = 0; i < 99; i++) n.onEvent(ev("firing", "warning", { sub: "/c" + i }));
+  n.onEvent(ev("resolved", "warning", { sub: "/b" }));      // the 101st waiting
+  open();
+  await n.flush();
+  assert.deepStrictEqual(logs, ["alert.notify_dropped"]);
+  assert.ok(!sent.some((t) => / \/b on /.test(t)), "the pair goes, not the firing alone");
+  assert.strictEqual(sent.length, 100);
+});
+
+test("quiet hours: a full hold drops alerts that fired and ended in the window first, never an older one still firing", async () => {
+  const s = setup({ channels: [ntfy()], quiet: { from: "23:00", to: "07:00" } });
+  s.clock.t = at("23:30");
+  s.n.onEvent(ev("firing", "warning", { sub: "/still" }));
+  for (let i = 0; i < 300; i++) { s.n.onEvent(ev("firing", "warning", { sub: "/f" + i })); s.n.onEvent(ev("resolved", "warning", { sub: "/f" + i })); }
+  s.clock.t = at("07:00", 1); s.n.tick();
+  await s.n.flush();
+  assert.deepStrictEqual(s.sent.map((r) => JSON.parse(r.body).message), ["fired: disk full /still on nas · 92%"]);
+});
+
+test("the summary sent by an event right after quiet hours is not sent again after a restart", async () => {
+  const s = setup({ channels: [ntfy()], quiet: { from: "23:00", to: "07:00" } });
+  s.clock.t = at("23:30"); s.n.onEvent(ev("firing", "warning"));
+  s.clock.t = at("07:00", 1) + 20000;
+  s.n.onEvent(ev("firing", "critical", { rule: "offline", metric: "offline", sub: undefined }));
+  await s.n.flush();
+  const again = s.make();
+  again.tick();
+  await again.flush();
+  assert.deepStrictEqual(s.sent.map((r) => JSON.parse(r.body).title), ["after quiet hours: 1 held", "critical: offline on nas"]);
+});

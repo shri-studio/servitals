@@ -123,8 +123,9 @@ function createAlerts(dir, { now = Date.now, onEvent = () => {}, warn = () => {}
   // an event: always in the log (with why it stayed quiet); passed on unless quiet. The end
   // of an alert whose start was told is always told, mute or not (spec 8.1).
   // (extra: { ended: "rule" } when it ends because its rule no longer holds there, not because it is fixed)
+  // A repeat or an end carries the severity the alert fired with, so it reaches the channels its start did.
   function tell(kind, inst, r, t, extra) {
-    const e = { kind, rule: inst.rule, ...(r.name ? { name: r.name } : {}), ...(r.metric ? { metric: r.metric } : {}), severity: r.severity, node: inst.node, nodeName: inst.nodeName,
+    const e = { kind, rule: inst.rule, ...(r.name ? { name: r.name } : {}), ...(r.metric ? { metric: r.metric } : {}), severity: inst.severity || r.severity, node: inst.node, nodeName: inst.nodeName,
                 ...(inst.sub ? { sub: inst.sub } : {}), value: inst.value, at: t, since: inst.since, ...extra };
     const why = kind === "resolved" ? (inst.notified ? "" : quiet(inst, r, t) || "untold") : quiet(inst, r, t);
     log(why ? { ...e, quiet: why } : e);

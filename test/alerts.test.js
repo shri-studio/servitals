@@ -351,3 +351,12 @@ test("a threshold raised above a firing alert's value ends it at the next push, 
   s.c.at(1); s.a.evaluate(N, view({ disks: [{ mount: "/srv", pct: 89 }] }));
   assert.deepStrictEqual(kinds(s.events), ["firing:disk_full:/srv"]);
 });
+
+test("a resolve or a repeat carries the severity the alert fired with, also when the rule's severity changed meanwhile", () => {
+  const { c, a, events } = setupWith([]);
+  c.at(0); a.evaluate(N, view({ ubuntu: { security: 2 } }));
+  a.setRules(buildRules({ rules: [{ id: "security_updates", severity: "critical" }] }));
+  c.at(24 * 60); a.evaluate(N, view({ ubuntu: { security: 2 } }));
+  c.at(24 * 60 + 1); a.evaluate(N, view({ ubuntu: { security: 0 } }));
+  assert.deepStrictEqual(events.map((e) => `${e.kind}:${e.severity}`), ["firing:info", "repeat:info", "resolved:info"]);
+});

@@ -258,22 +258,30 @@ function createHistory(dir, { now = Date.now, log = null, maxSeries = MAX_SERIES
     },
     remove: removeNode,
     // a series no data reached for 90 days goes (a removed disk or container), and so
-    // does the history of a node no longer known (revoked with servitals-ctl)
+    // does the history of a node no longer known (revoked with servitals-ctl). A file or
+    // a node that cannot be read is logged and skipped, never stops the sweep.
     sweep(alive) {
       const minute = Math.floor(now() / MIN);
       let nodes = [];
       try { nodes = fs.readdirSync(dir).filter((n) => NODE_RE.test(n)); } catch (_) { return; }
+      const skip = (node, e) => warn("history.sweep_failed", { node, error: e.code || String(e) });
       for (const node of nodes) {
-        if (alive && !alive.has(node)) { removeNode(node); continue; }
-        for (const f of fs.readdirSync(nodeDir(node)).filter((x) => x.endsWith(".ring"))) {
-          const file = path.join(nodeDir(node), f), hdr = Buffer.alloc(HEADER);
-          const fd = fs.openSync(file, "r");
-          try { fs.readSync(fd, hdr, 0, HEADER, 0); } finally { fs.closeSync(fd); }
-          if (minute - hdr.readInt32LE(8) > SWEEP_MIN) {
-            fs.rmSync(file, { force: true });
-            fs.rmSync(file.slice(0, -5) + ".name", { force: true });
-            if (known.has(node)) known.get(node).files.delete(f);
-          }
+        let files;
+        try {
+          if (alive && !alive.has(node)) { removeNode(node); continue; }
+          files = fs.readdirSync(nodeDir(node)).filter((x) => x.endsWith(".ring"));
+        } catch (e) { skip(node, e); continue; }
+        for (const f of files) {
+          try {
+            const file = path.join(nodeDir(node), f), hdr = Buffer.alloc(HEADER);
+            const fd = fs.openSync(file, "r");
+            try { fs.readSync(fd, hdr, 0, HEADER, 0); } finally { fs.closeSync(fd); }
+            if (minute - hdr.readInt32LE(8) > SWEEP_MIN) {
+              fs.rmSync(file, { force: true });
+              fs.rmSync(file.slice(0, -5) + ".name", { force: true });
+              if (known.has(node)) known.get(node).files.delete(f);
+            }
+          } catch (e) { skip(node, e); }
         }
       }
     },
