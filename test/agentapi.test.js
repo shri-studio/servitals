@@ -269,6 +269,8 @@ test("history: a push becomes series the page can ask for, and they outlive a re
     assert.deepStrictEqual(lastData(h.points), [12, 12, 12]);
     assert.deepStrictEqual(lastData(JSON.parse((await get(`node=${c.id}&series=mem&range=24h`)).body).points), [25, 25, 25]);
     assert.strictEqual((await get("series=load1&range=1h")).status, 404);
+    const long = await get("series=ctr.web.cpu&range=7d");
+    assert.deepStrictEqual([long.status, JSON.parse(long.body).error], [404, "containers keep 24 h"], "says why a long container range is empty");
     assert.strictEqual((await get("series=cpu&range=2h")).status, 400);
     assert.strictEqual((await get("node=bbbbbbbbbbbb&series=cpu&range=1h")).status, 404);
     assert.strictEqual((await request(hub.port, { path: "/__ctl/history?series=cpu&range=1h" })).status, 401, "logged in only");

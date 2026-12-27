@@ -32,7 +32,7 @@ const os = require("os");
 const { createNodeStore, localAgentEnv } = require("./lib/nodes");
 const { createAgentApi } = require("./lib/agentapi");
 const { view: snapshotView } = require("./lib/snapshot");
-const { createHistory, seriesOf } = require("./lib/history");
+const { createHistory, seriesOf, keeps } = require("./lib/history");
 const { createAlerts, isObj } = require("./lib/alerts");
 const alertRules = require("./lib/alertrules");
 const { createOutbound } = require("./lib/proxy");
@@ -925,7 +925,8 @@ async function handle(req, res) {
       const range = q.get("range") || "24h";
       if (!/^(1h|24h|7d|30d|90d)$/.test(range)) return json(400, { error: "range is 1h, 24h, 7d, 30d or 90d" });
       const r = history.query(id, series, range);
-      return r ? json(200, r) : json(404, { error: "no such series" });
+      if (r) return json(200, r);
+      return json(404, { error: keeps(series, range) ? "no such series" : "containers keep 24 h" });
     }
 
     // the fleet: every node with its status and the numbers a card shows

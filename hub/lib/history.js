@@ -60,6 +60,8 @@ function fileOf(name) {
 }
 const hashed = (file) => file.startsWith("h-");
 const shapeOf = (name) => (name.startsWith("ctr.") ? { tiers: 1, fields: 1 } : { tiers: 3, fields: 3 });
+// does the series keep this range? container series keep only the 1-minute ring (24 h)
+const keeps = (name, range) => RANGES[range][0] < shapeOf(name).tiers;
 
 function createHistory(dir, { now = Date.now, log = null, maxSeries = MAX_SERIES } = {}) {
   fs.mkdirSync(dir, { recursive: true });
@@ -223,7 +225,7 @@ function createHistory(dir, { now = Date.now, log = null, maxSeries = MAX_SERIES
     query(node, name, range) {
       if (!NODE_RE.test(node) || !Object.prototype.hasOwnProperty.call(RANGES, range)) return null;
       const [tier, count] = RANGES[range], shape = shapeOf(name);
-      if (tier >= shape.tiers) return null;
+      if (!keeps(name, range)) return null;
       const cur = open.get(node + " " + name);
       let buf = null;
       try { buf = fs.readFileSync(path.join(nodeDir(node), fileOf(name))); } catch (_) { if (!cur) return null; }
@@ -291,4 +293,4 @@ function createHistory(dir, { now = Date.now, log = null, maxSeries = MAX_SERIES
   };
 }
 
-module.exports = { createHistory, seriesOf, RANGES };
+module.exports = { createHistory, seriesOf, keeps, RANGES };
