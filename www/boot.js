@@ -2,6 +2,12 @@
 /* style, mode, density and kiosk before the first paint, so the page never
    flashes the default look (the hub's defaults apply once config.json loads) */
 (function () {
+  // this build's id (the hub puts it in the page, hex only): every file asked for later carries it,
+  // so after an upgrade no cache in between (the browser's, the worker's, a proxy's) can hand back an
+  // old copy; app.js reads it from here
+  var b = document.querySelector && document.querySelector('meta[name="servitals-build"]');
+  var v = b && /^[0-9a-f]{10}$/.test(b.content) ? "?v=" + b.content : "";
+  try { window.svBuildQuery = v; } catch (e) { /* no window: a test */ }
   var d = document.documentElement, get = function (k) {
     try { return localStorage.getItem("servitals." + k); } catch (e) { return null; }
   };
@@ -19,9 +25,6 @@
   if (kiosk === "1" || (kiosk !== "0" && get("hub.kiosk") === "1")) d.setAttribute("data-kiosk", "");
   if (style && style !== "classic" && /^[a-z0-9-]{1,32}$/.test(style)) {
     d.setAttribute("data-style", style);
-    // with this build's id (the hub puts it in the page), so an upgrade never keeps an old style
-    var b = document.querySelector && document.querySelector('meta[name="servitals-build"]');
-    var v = b && /^[0-9a-f]{10}$/.test(b.content) ? "?v=" + b.content : "";
     document.write('<link rel="stylesheet" id="style-css" href="styles/' + style + '.css' + v + '">');
   }
 })();

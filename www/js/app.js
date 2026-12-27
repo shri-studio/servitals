@@ -1195,9 +1195,8 @@ function closeSettings() {
    One promise per file; a failure forgets it, so the next use tries again. A file that ran
    is never added twice (its declarations would clash): only its setup runs again. */
 const lazy = {};
-// this build's id, from the page the hub served: files loaded later carry it too, so a
-// browser never pairs this page with a copy kept from an older build
-const buildQuery = (() => { const m = document.querySelector('meta[name="servitals-build"]'); return m ? "?v=" + m.content : ""; })();
+// this build's id, checked by boot.js: files loaded later carry it too (see there)
+const buildQuery = window.svBuildQuery || "";
 function lazyScript(src, init) {
   lazy[src] = lazy[src] || new Promise((ok, fail) => {
     const setup = () => {

@@ -7,8 +7,8 @@ const os = require("node:os");
 const path = require("node:path");
 const { startHub, login, cookieFrom, request } = require("./helpers/hub");
 
-const WWW = path.join(__dirname, "..", "www");
-const VERSION = fs.readFileSync(path.join(__dirname, "..", "VERSION"), "utf8").trim();
+const { WWW } = require("./helpers/page");
+const { VERSION } = require("../hub/lib/version");
 
 async function pageOf(env) {
   const hub = await startHub({ UPSTREAM: "", ...env });
@@ -56,4 +56,15 @@ test("the build id goes right after <head>, whatever the charset line looks like
   const { buildTransform } = require("../hub/lib/build");
   const out = buildTransform("0123456789")["/index.html"]('<!doctype html><html><head lang="en"><meta charset=utf-8 /><script src="boot.js"></script></head>');
   assert.match(out, /<head lang="en">\n<meta name="servitals-build" content="0123456789">/);
+});
+
+test("the rewritten page answers 304 to the etag it sent", async () => {
+  const hub = await startHub({ UPSTREAM: "" });
+  try {
+    const cookie = cookieFrom(await login(hub.port));
+    const first = await request(hub.port, { path: "/", headers: { cookie } });
+    assert.ok(first.headers.etag);
+    const again = await request(hub.port, { path: "/", headers: { cookie, "if-none-match": first.headers.etag } });
+    assert.strictEqual(again.status, 304);
+  } finally { await hub.stop(); }
 });
