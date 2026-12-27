@@ -462,3 +462,15 @@ test("the summary sent by an event right after quiet hours is not sent again aft
   await again.flush();
   assert.deepStrictEqual(s.sent.map((r) => JSON.parse(r.body).title), ["after quiet hours: 1 held", "critical: offline on nas"]);
 });
+
+test("a full hold keeps knowing an alert fired inside the window: its later end is not told as one from before", async () => {
+  const s = setup({ channels: [ntfy()], quiet: { from: "23:00", to: "07:00" } });
+  s.clock.t = at("23:30");
+  s.n.onEvent(ev("firing", "warning", { sub: "/r" }));
+  s.n.onEvent(ev("repeat", "warning", { sub: "/r" }));
+  for (let i = 0; i < 499; i++) s.n.onEvent(ev("firing", "warning", { sub: "/f" + i }));   // 501 held: the trim runs once
+  s.n.onEvent(ev("resolved", "warning", { sub: "/r" }));
+  s.clock.t = at("07:00", 1); s.n.tick();
+  await s.n.flush();
+  assert.ok(!/resolved: disk full \/r on/.test(JSON.parse(s.sent[0].body).message), "fired and ended inside: the alert log only");
+});

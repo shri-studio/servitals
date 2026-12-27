@@ -249,7 +249,8 @@ function checkChannels(input, old = { channels: [] }) {
       // a saved secret, or a $SERVITALS_NOTIFY_ name left as it was, goes only where it
       // went: the address changed, and it must be typed again
       const kept = f.secret && (v === SECRET || (was && ENVREF.test(v) && v === was.config[k]));
-      if (kept && (moved || (v === SECRET && (!was || was.config[k] === undefined)))) throw new Error(`${at}: ${k}: type it again`);
+      if (kept && (moved || (v === SECRET && (!was || was.config[k] === undefined))))
+        throw new Error(`${at}: ${k}: type it again` + (v === SECRET ? "" : " (the value, or another $SERVITALS_NOTIFY_ name)"));
       if (kept && v === SECRET) v = was.config[k];
       if (v === undefined || v === "") {
         if (!f.optional) throw new Error(`${at}: ${k}: needed`);
@@ -424,15 +425,17 @@ function createNotifier({ dir, outbound, now = Date.now, log = { info() {}, warn
     }
   }
   // what held events come to: per alert, its last event; none for one that fired and
-  // ended inside the window (the alert log only)
+  // ended inside the window (the alert log only). A kept event of an alert that fired
+  // inside says so (inside), so a trimmed hold still knows it.
   function told(held) {
     const last = new Map(), firedInside = new Set();
     for (const e of held) {
       const k = keyOf(e);
       last.set(k, e);
-      if (e.kind === "firing") firedInside.add(k);
+      if (e.kind === "firing" || e.inside) firedInside.add(k);
     }
-    return [...last.entries()].filter(([k, e]) => e.kind !== "resolved" || !firedInside.has(k)).map(([, e]) => e);
+    return [...last.entries()].filter(([k, e]) => e.kind !== "resolved" || !firedInside.has(k))
+      .map(([k, e]) => (firedInside.has(k) && e.kind !== "firing" ? { ...e, inside: true } : e));
   }
   // quiet hours over: one summary of what still fires and of ends told before the window;
   // saved at once, so a restart does not send it twice
