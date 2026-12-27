@@ -72,3 +72,40 @@ test("a host that denies the cpu and memory files still reports what it can (a p
   fs.rmSync(dir, { recursive: true, force: true });
   fs.rmSync(root, { recursive: true, force: true });
 });
+
+test("review: when the network interface goes away (renamed, unplugged), the next tick picks the new one", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "sv-root-"));
+  const put = (f, text) => { fs.mkdirSync(path.join(root, path.dirname(f)), { recursive: true }); fs.writeFileSync(path.join(root, f), text); };
+  const route = (iface) => `Iface\tDestination\tGateway\tFlags\n${iface}\t00000000\t0101A8C0\t0003\n`;
+  put("etc/hostname", "box\n");
+  put("proc/1/net/route", route("eth0"));
+  put("sys/class/net/eth0/statistics/rx_bytes", "1\n");
+  const stub = fs.mkdtempSync(path.join(os.tmpdir(), "sv-stub-"));
+  fs.writeFileSync(path.join(stub, "vnstat"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sv-agent-"));
+  const out = path.join(dir, "data.json");
+  const child = require("node:child_process").spawn("bash", [path.join(__dirname, "..", "agent", "collect.sh")], {
+    env: { ...process.env, PATH: `${stub}:${process.env.PATH}`, HOST_ROOT: root, OUT_FILE: out, STATE_DIR: dir, INTERVAL: "3600",
+           NET_IFACE: "", DISKS: "/", COLLECT_DOCKER: "0", COLLECT_PROCESSES: "0", COLLECT_UBUNTU: "0", COLLECT_HARDWARE: "0" },
+    stdio: "ignore",
+  });
+  const iface = async (want) => {
+    for (let i = 0; i < 100; i++) {
+      try { const n = JSON.parse(fs.readFileSync(out, "utf8")).net; if (n && n.iface === want) return; } catch { /* not written yet */ }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    assert.fail(`no snapshot with ${want}: ${fs.existsSync(out) ? fs.readFileSync(out, "utf8") : "none"}`);
+  };
+  try {
+    await iface("eth0");
+    fs.rmSync(path.join(root, "sys/class/net/eth0"), { recursive: true });
+    put("sys/class/net/eth1/statistics/rx_bytes", "2\n");
+    put("proc/1/net/route", route("eth1"));
+    fs.writeFileSync(path.join(dir, "wake"), "");
+    await iface("eth1");
+  } finally {
+    child.kill();
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -50,15 +50,21 @@ group() {
 }
 
 collect() {  # $1 = destination file
-  local host mem=null cpu=null temp=null disks=null io=null net=null docker=null pressure=null processes=null ubuntu=null hardware=null
+  local host mem=null cpu=null temp=null disks=null io=null net=null docker=null pressure=null processes=null ubuntu=null hardware=null list
   host=$(host_json)
   if on "${COLLECT_MEM:-1}"; then group mem mem_json; fi
   if on "${COLLECT_CPU:-1}"; then group cpu cpu_json; fi
   if on "${COLLECT_PRESSURE:-1}"; then group pressure pressure_json; fi
   if on "${COLLECT_TEMP:-1}"; then group temp temp_json; fi
-  if on "${COLLECT_DISKS:-1}"; then group disks disks_json; group io io_json; fi
+  if on "${COLLECT_DISKS:-1}"; then
+    list=$(disk_list)   # DISKS=auto reads mountinfo once for both groups
+    group disks disks_json "$list"; group io io_json "$list"
+  fi
   if on "${COLLECT_NET:-1}"; then
-    [ -n "$IFACE" ] || IFACE=$(pick_iface)   # resolve once; retry only if still unknown
+    # kept between ticks; picked again when unknown or gone (renamed, unplugged)
+    if [ -z "$IFACE" ] || { [ -z "$IFACE_ENV" ] && [ ! -e "$HOST/sys/class/net/$IFACE" ]; }; then
+      IFACE=$(pick_iface)
+    fi
     group net net_json "$IFACE"
   fi
   if on "${COLLECT_DOCKER:-1}"; then group docker docker_json; fi
@@ -102,7 +108,7 @@ if [ -z "${OUT_FILE:-}" ]; then
   hub_args
   agent_log info agent.hub url="$HUB_URL" node="$NODE_ID"
 fi
-IFACE=$(pick_iface)
+IFACE=""   # the network interface, picked by the first tick
 
 if [ "${ONCE:-0}" = 1 ]; then
   tick

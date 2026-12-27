@@ -11,8 +11,9 @@ MOUNT_UNESC='function unesc(s,   o, i) { o = ""; while ((i = index(s, "\\")) > 0
 mount_infos() {  # $1 = mountpoints, one per line -> "mountpoint<TAB>fstype source maj:min" each
   # One pass for all of them. A mountpoint can appear several times (cifs stacked
   # on autofs); its LAST line is the mount on top, the one a path lookup reaches.
-  awk -v list="$1" "$MOUNT_UNESC"'
-    BEGIN { n = split(list, ms, "\n"); for (i = 1; i <= n; i++) want[ms[i]] = 1 }
+  # The list goes through the environment: awk -v would read a backslash in it as an escape.
+  SV_LIST=$1 awk "$MOUNT_UNESC"'
+    BEGIN { n = split(ENVIRON["SV_LIST"], ms, "\n"); for (i = 1; i <= n; i++) want[ms[i]] = 1 }
     { mp = unesc($5) }
     mp in want { for (i = 7; i <= NF; i++) if ($i == "-") { v[mp] = $(i+1) " " unesc($(i+2)) " " $3; break } }
     END { for (m in v) print m "\t" v[m] }' "$HOST/proc/1/mountinfo" 2>/dev/null
@@ -33,12 +34,16 @@ auto_disks() {  # real filesystems from mountinfo, comma separated: DISKS=auto
   ' "$HOST/proc/1/mountinfo" 2>/dev/null
 }
 
-disks_json() {
+disk_list() {  # the DISKS entries, comma separated, with auto resolved
+  if [ "$DISKS" = auto ]; then auto_disks; else printf '%s' "$DISKS"; fi
+}
+
+disks_json() {  # [list]: disk_list's answer (collect.sh resolves it once per tick for disks and io)
   local lines="" m p info fstype src majmin link dev base parent model rota k v
   local bs blocks bfree bavail size used avail pct t="${STAT_TIMEOUT:-5}"
   [[ $t =~ ^[0-9]+$ ]] && [ "$t" -ge 1 ] || t=5
-  local list=$DISKS
-  if [ "$list" = auto ]; then list=$(auto_disks); fi
+  local list
+  if [ $# -gt 0 ]; then list=$1; else list=$(disk_list); fi
   # each entry trimmed in bash (no fork per disk), then one mountinfo pass for all
   local -a MS=() words=()
   local -A info_of=()
@@ -100,15 +105,15 @@ disks_json() {
          + (if (.[10] // "") != "" then { device: .[10] } else {} end) end ]'
 }
 
-io_json() {  # bytes read and written by the devices behind the DISKS entries, each device once
+io_json() {  # [list]: bytes read and written by the devices behind the DISKS entries, each device once
   [ -r "$HOST/proc/diskstats" ] || { echo null; return; }
   [ -r "$HOST/proc/1/mountinfo" ] || { echo "[]"; return; }
-  local list=$DISKS
-  if [ "$list" = auto ]; then list=$(auto_disks); fi
+  local list
+  if [ $# -gt 0 ]; then list=$1; else list=$(disk_list); fi
   # one pass: the device number of each wanted mountpoint (the last line wins, as in
-  # mount_info), then the counters of those devices; diskstats counts 512-byte sectors
-  awk -v list="$list" "$MOUNT_UNESC"'
-    BEGIN { n = split(list, ms, ","); for (i = 1; i <= n; i++) { gsub(/^[ \t]+|[ \t]+$/, "", ms[i]); want[ms[i]] = 1 } }
+  # mount_infos), then the counters of those devices; diskstats counts 512-byte sectors
+  SV_LIST=$list awk "$MOUNT_UNESC"'
+    BEGIN { n = split(ENVIRON["SV_LIST"], ms, ","); for (i = 1; i <= n; i++) { gsub(/^[ \t]+|[ \t]+$/, "", ms[i]); want[ms[i]] = 1 } }
     FNR == NR { mp = unesc($5); if (mp in want) num[mp] = $3; next }
     FNR == 1 { for (m in num) if (num[m] !~ /^0:/) dev[num[m]] = 1 }
     ($1 ":" $2) in dev { printf "%s\t%.0f\t%.0f\n", $3, $6 * 512, $10 * 512 }

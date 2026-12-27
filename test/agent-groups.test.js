@@ -209,6 +209,30 @@ test("io_json: bytes read and written by the devices behind the reported disks, 
   assert.deepStrictEqual(json(runGroup(noMounts, "io_json", { DISKS: "/" })), [], "no mountinfo (Android): nothing to match");
 });
 
+// each awk the agent must run under: gawk, mawk and busybox (whichever this machine has)
+function awkBins() {
+  const out = [];
+  for (const [name, cmd] of [["gawk", "gawk"], ["mawk", "mawk"], ["busybox", "busybox"]]) {
+    const real = spawnSync("bash", ["-c", `command -v ${cmd}`], { encoding: "utf8" }).stdout.trim();
+    if (!real) continue;
+    const bin = fs.mkdtempSync(path.join(os.tmpdir(), "sv-awk-"));
+    fs.writeFileSync(path.join(bin, "awk"), `#!/bin/sh\nexec "${real}"${name === "busybox" ? " awk" : ""} "$@"\n`, { mode: 0o755 });
+    out.push([name, `${bin}:${process.env.PATH}`]);
+  }
+  return out;
+}
+
+test("review: a mountpoint with a backslash is found by disks_json and io_json, under every awk", () => {
+  const host = fakeHost({ ...BASE, "proc/diskstats": DISKSTATS,
+    "proc/1/mountinfo": "25 1 8:17 / /mnt/back\\134slash rw - ext4 /dev/sdb1 rw\n", "mnt/back\\slash/x": "x" });
+  for (const [name, PATH] of awkBins()) {
+    const d = json(runGroup(host, "disks_json", { DISKS: "/mnt/back\\slash", PATH }));
+    assert.deepStrictEqual([d[0].mount, d[0].mounted, d[0].source], ["/mnt/back\\slash", true, "/dev/sdb1"], name);
+    assert.deepStrictEqual(json(runGroup(host, "io_json", { DISKS: "/mnt/back\\slash", PATH })),
+      [{ device: "sdb1", readBytes: 200 * 512, writeBytes: 100 * 512 }], name);
+  }
+});
+
 test("net_json without an interface is null", () => {
   assert.strictEqual(runGroup(fakeHost(BASE), 'net_json ""').stdout.trim(), "null");
 });
