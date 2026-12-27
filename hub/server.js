@@ -31,7 +31,7 @@ const { createNodeStore, localAgentEnv } = require("./lib/nodes");
 const { createAgentApi } = require("./lib/agentapi");
 const { view: snapshotView } = require("./lib/snapshot");
 const { createHistory, seriesOf } = require("./lib/history");
-const { createAlerts } = require("./lib/alerts");
+const { createAlerts, isObj } = require("./lib/alerts");
 const alertRules = require("./lib/alertrules");
 const { createOutbound } = require("./lib/proxy");
 const { createNotifier } = require("./lib/notify");
@@ -614,8 +614,13 @@ function proxy(req, res) {
   const p = http.request(opts, (pr) => {
     res.writeHead(pr.statusCode, pr.headers);
     pr.pipe(res);
+    // the upstream went away mid-answer: end the page's request too, never leave it hanging
+    pr.on("close", () => { if (!pr.complete) res.destroy(); });
   });
-  p.on("error", () => { res.writeHead(502, { "content-type": "text/plain" }); res.end("upstream unavailable"); });
+  p.on("error", () => {
+    if (res.headersSent) return res.destroy();   // the answer already started: cut it off
+    res.writeHead(502, { "content-type": "text/plain" }); res.end("upstream unavailable");
+  });
   req.pipe(p);
 }
 
@@ -629,6 +634,8 @@ function dockerApi(method, path) {
       let n = 0;
       pr.on("data", c => { n += c.length; if (n <= 524288) chunks.push(c); });
       pr.on("end", () => resolve({ status: pr.statusCode, buf: Buffer.concat(chunks) }));
+      // the daemon went away mid-answer: no "end" comes (resolve is idempotent)
+      pr.on("close", () => { if (!pr.complete) resolve({ status: 502, buf: Buffer.from("docker closed the connection") }); });
     });
     r.on("error", (e) => resolve({ status: 502, buf: Buffer.from(String(e)) }));
     r.on("timeout", () => { r.destroy(); resolve({ status: 504, buf: Buffer.from("timeout") }); });
@@ -775,7 +782,6 @@ async function handle(req, res) {
     try { saved = JSON.parse(fs.readFileSync(CONFIG_F, "utf8")); } catch (_) { /* nothing saved yet */ }
     const out = saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
     const c = confd.get();
-    const isObj = (v) => v && typeof v === "object" && !Array.isArray(v);
     for (const [k, v] of Object.entries(c.settings)) out[k] = isObj(v) && isObj(out[k]) ? { ...out[k], ...v } : v;
     out._managed = c.managed;
     res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
@@ -927,8 +933,9 @@ async function handle(req, res) {
     // one node's latest view
     const nm = /^\/__ctl\/node\/([a-z2-7]{12})$/.exec(pathname);
     if (req.method === "GET" && nm) {
-      const n = nodes.list().map(withFile).find((x) => x.id === nm[1]);
-      if (!n) return json(404, { error: "no such node" });
+      const found = nodes.list().find((x) => x.id === nm[1]);
+      if (!found) return json(404, { error: "no such node" });
+      const n = withFile(found);
       const rec = latest.get(n.id);
       if (!rec) return json(503, { error: "no snapshot yet", node: { ...n, status: "waiting" } });
       res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
@@ -1031,6 +1038,14 @@ async function handle(req, res) {
         return json(400, { error: "favicon must be a base64 data:image URI" });
       if (obj.portainerUrl && !/^https?:\/\/[^\s"'<>]+$/i.test(obj.portainerUrl))
         return json(400, { error: "portainerUrl must be an http(s) URL" });
+      // a bad entry here would break the settings panel on every browser (spec 10.4)
+      const place = (w) => isObj(w) && typeof w.name === "string" && w.name.length <= 200 &&
+        Number.isFinite(w.latitude) && Math.abs(w.latitude) <= 90 && Number.isFinite(w.longitude) && Math.abs(w.longitude) <= 180;
+      const clock = (c) => isObj(c) && typeof c.label === "string" && c.label.length <= 100 && typeof c.tz === "string" && c.tz.length <= 64;
+      if (obj.weather !== undefined && !(Array.isArray(obj.weather) && obj.weather.length <= 20 && obj.weather.every(place)))
+        return json(400, { error: "weather: a list of places with a name, latitude and longitude" });
+      if (obj.clocks !== undefined && !(Array.isArray(obj.clocks) && obj.clocks.length <= 20 && obj.clocks.every(clock)))
+        return json(400, { error: "clocks: a list of clocks with a label and a time zone" });
       try {
         writeFileAtomic(CONFIG_F, JSON.stringify(obj, null, 2) + "\n");
         log.audit("config.saved", { ip });
