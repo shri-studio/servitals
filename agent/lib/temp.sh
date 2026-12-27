@@ -11,11 +11,12 @@ in_range() { [[ $1 =~ ^-?[0-9]+$ ]] && [ "$1" -ge -50 ] && [ "$1" -le 150 ]; }
 line_of() { REPLY=""; { IFS= read -r REPLY < "$1"; } 2>/dev/null; }
 
 # millidegrees in file $1 -> whole degrees in REPLY, rounded as printf "%.0f" does
-# (half to even); empty when the file holds no integer. No awk per sensor.
+# (half to even); empty when the file holds no integer, or one of more than 9 digits
+# (far outside any range, and past 18 bash arithmetic wraps it). No awk per sensor.
 deg_of() {
   local v s=1 q r
   line_of "$1"; v=$REPLY; REPLY=""
-  [[ $v =~ ^-?[0-9]+$ ]] || return 0
+  [[ $v =~ ^-?[0-9]{1,9}$ ]] || return 0
   if [ "${v:0:1}" = - ]; then s=-1; v=${v#-}; fi
   v=$((10#$v)); q=$((v / 1000)); r=$((v % 1000))
   if [ "$r" -gt 500 ] || { [ "$r" -eq 500 ] && [ $((q % 2)) -eq 1 ]; }; then q=$((q + 1)); fi
