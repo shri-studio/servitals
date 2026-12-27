@@ -145,6 +145,9 @@ test("the page renames, tags and revokes a node; revoking is LAN-only and never 
     assert.strictEqual((await revoke(c.id, "192.168.1.10")).status, 200);
     const cfg = JSON.parse(fs.readFileSync(path.join(hub.dataDir, "config.json"), "utf8"));
     assert.deepStrictEqual([cfg.title, cfg.nodePanels], ["t", { [local.id]: { panels: { mem: true } } }], "its panel set is gone, the rest kept");
+    assert.strictEqual((await ctlPost(hub.port, cookie, "/__ctl/config", JSON.stringify({ title: "t", nodePanels: panels }))).status, 200);
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(hub.dataDir, "config.json"), "utf8")).nodePanels, { [local.id]: { panels: { mem: true } } },
+                           "a settings dialog opened before the revoke does not bring it back");
     assert.strictEqual(await node(c.id), undefined, "gone from the fleet");
     assert.strictEqual((await signed(hub, c, { body: snap() })).status, 401, "its agent is refused");
     assert.ok(!fs.existsSync(path.join(hub.dataDir, "snapshots", c.id + ".json")), "its snapshot is gone");

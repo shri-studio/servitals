@@ -789,7 +789,8 @@ async function handle(req, res) {
   if (req.url === "/__auth/logout") {
     if (req.method !== "POST") { res.writeHead(405, { allow: "POST" }); return res.end("POST only"); }
     log.audit("auth.logout", { ip });
-    // the offline copy of the page goes too (the browser honours this over HTTPS and on localhost)
+    // the browser's HTTP cache of the hub's files goes too (honoured over HTTPS and on localhost);
+    // the service worker's offline copy is removed by the page's own logout script
     res.writeHead(302, { "set-cookie": sessionCookie(secure, true), "clear-site-data": "\"cache\"", location: "/" });
     return res.end();
   }
@@ -999,7 +1000,7 @@ async function handle(req, res) {
         const name = body.name !== undefined ? nodes.check(body.name) : before.name;
         if (body.tags !== undefined) {
           if (!Array.isArray(body.tags) || !body.tags.every((t) => typeof t === "string")) throw new Error("tags: a list of words");
-          nodes.check(name, body.tags);
+          nodes.checkTags(body.tags);
         }
         if (body.name !== undefined) nodes.rename(id, name);
         if (body.tags !== undefined) nodes.setTags(id, body.tags);
@@ -1072,6 +1073,8 @@ async function handle(req, res) {
       if (obj.portainerUrl && !/^https?:\/\/[^\s"'<>]+$/i.test(obj.portainerUrl))
         return json(400, { error: "portainerUrl must be an http(s) URL" });
       cleanLists(obj);
+      // a page opened before a revoke still holds that server's panel set: it is not saved again
+      if (isObj(obj.nodePanels)) for (const id of Object.keys(obj.nodePanels)) if (!nodes.get(id)) delete obj.nodePanels[id];
       try {
         writeFileAtomic(CONFIG_F, JSON.stringify(obj, null, 2) + "\n");
         log.audit("config.saved", { ip });
@@ -1123,12 +1126,15 @@ process.on("unhandledRejection", (e) => log.error("process.unhandled_rejection",
 process.on("uncaughtException",  (e) => log.error("process.uncaught_exception", { error: String(e && e.stack || e) }));
 // pushes stop first (no new connections; open long polls answered), then the
 // history is written, so a push still in flight is not lost (spec 7)
+// (a second SIGTERM changes nothing: it must not cut the wait for pushes in flight short)
+let stopping = false, done = false;
 process.on("SIGTERM", () => {
-  let done = false;
+  if (stopping) return;
+  stopping = true;
   const exit = () => { if (done) return; done = true; historyFlush(); process.exit(0); };
   server.close(exit);
-  server.closeIdleConnections();
   agentApi.close();   // answer open long polls so close() is not held up by them
+  server.closeIdleConnections();   // after them: their sockets are idle now
   setTimeout(exit, 3000).unref();
 });
 

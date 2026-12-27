@@ -15,12 +15,18 @@ test("node ids are 12 base32 characters", () => {
 });
 
 test("names refuse control, bidi override and zero-width characters; other Unicode is fine", () => {
-  for (const ok of ["nas", "büro-server", "サーバー", "my box (2)", "x".repeat(64)]) assert.ok(NAME.test(ok), ok);
+  for (const ok of ["nas", "büro-server", "サーバー", "my box (2)", "dev \u{1F469}\u200D\u{1F4BB}", "x".repeat(64)]) assert.ok(NAME.test(ok), ok);
   for (const bad of ["", "x".repeat(65), "a\u0007b", "a\u007fb", "a\u0085b", "evil\u202Etxt.exe", "a\u2066b\u2069", "a\u200Fb",
-                     "a\u061Cb", "a\u200Bb", "a\u200Db", "a\u2060b", "\uFEFFnas"]) {
+                     "a\u061Cb", "a\u200Bb", "a\u2060b", "\uFEFFnas"]) {
     assert.ok(!NAME.test(bad), JSON.stringify(bad));
   }
   assert.throws(() => createNodeStore(tmpfile()).check("nas\u202E"), /name: 1-64 printable characters/);
+  // a name saved before this rule does not block a change of tags
+  const f = tmpfile();
+  fs.writeFileSync(f, JSON.stringify({ abcdefghijkm: { name: "old\u202Ename", secret: "ab".repeat(32), created: 1 } }));
+  const store = createNodeStore(f);
+  store.setTags("abcdefghijkm", ["prod"]);
+  assert.deepStrictEqual(store.get("abcdefghijkm").tags, ["prod"]);
 });
 
 test("ensureLocal creates one local node, once, in a private file", () => {

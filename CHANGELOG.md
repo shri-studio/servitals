@@ -213,7 +213,10 @@ All notable changes to this project are documented here. The format follows
   other mistake (the key was dropped silently); the hub remembers only the
   files bad at the last read, so the memory of logged files stays bounded.
 - Server names refuse bidi marks and overrides (U+202E and friends),
-  zero-width characters and C1 control characters.
+  zero-width spaces and C1 control characters (zero-width joiners stay, for
+  emoji). A name saved before keeps its tags editable.
+- A settings save from a page opened before a server was revoked no longer
+  brings that server's panel set back.
 - A flapping sensor (bad, good, bad) logs `api.groups_dropped` once an hour
   at most, not on every bad push.
 - On SIGTERM the hub stops taking pushes before it writes the history, so a
@@ -388,8 +391,9 @@ All notable changes to this project are documented here. The format follows
 - A retried link poll after approval gets the same answer for 10 minutes
   (the agent's reply may have been lost) instead of `410`, which left a
   linked server the agent never knew about.
-- Logout answers `Clear-Site-Data: "cache"`, so the browser drops the copy
-  of the page it kept for offline use.
+- Logout answers `Clear-Site-Data: "cache"`, so the browser drops the hub's
+  files from its HTTP cache (over HTTPS or on localhost). The offline copy the
+  service worker keeps is still removed by the page's logout script.
 - A login or save must use one of the hub's names: PUBLIC_URL's, one in the
   new `ALLOWED_HOSTS`, an IP address, localhost or a local name (`nas`,
   `nas.local`, `.lan`, `.home`, `.home.arpa`, `.internal`, `.intranet`,

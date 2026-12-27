@@ -12,8 +12,9 @@ const { writeFileAtomic } = require("./fsutil");
 const B32 = "abcdefghijklmnopqrstuvwxyz234567";
 const NODE_ID = /^[a-z2-7]{12}$/;
 // printable: no control characters (C0, DEL, C1), no bidi marks or overrides (a name
-// that reads backwards) and no zero-width characters (two names that look alike)
-const NAME = /^[^\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]{1,64}$/;
+// that reads backwards) and no zero-width spaces (two names that look alike). The
+// zero-width joiners U+200C and U+200D stay: emoji such as 👩‍💻 and some scripts need them.
+const NAME = /^[^\u0000-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]{1,64}$/;
 const TAG = /^[a-z0-9][a-z0-9._-]{0,31}$/;
 const newNodeId = () => [...crypto.randomBytes(12)].map((b) => B32[b & 31]).join("");
 
@@ -76,9 +77,12 @@ function createNodeStore(file) {
   }
 
   // throws with a message for the person when a name or tag is not allowed
+  function checkTags(tags) {
+    for (const t of tags) if (!TAG.test(t)) throw new Error(`tag "${t}": lowercase letters, digits, dot, dash, underscore`);
+  }
   function check(name, tags = []) {
     const clean = checkName(name);
-    for (const t of tags) if (!TAG.test(t)) throw new Error(`tag "${t}": lowercase letters, digits, dot, dash, underscore`);
+    checkTags(tags);
     return clean;
   }
 
@@ -103,7 +107,7 @@ function createNodeStore(file) {
   const rename = (id, name) => change(id, (n) => { n.name = checkName(name); });
   const setTags = (id, tags) => change(id, (n) => {
     if (!Array.isArray(tags) || !tags.every((t) => typeof t === "string")) throw new Error("tags: a list of words");
-    check(n.name, tags);
+    checkTags(tags);   // not the stored name: one saved under older rules keeps its tags editable
     n.tags = [...new Set(tags)];
   });
   const revoke = (id) => change(id, (n) => {
@@ -137,7 +141,7 @@ function createNodeStore(file) {
     }));
   }
 
-  return { get, localId, ensureLocal, check, add, rename, setTags, revoke, rotate, list, all: load };
+  return { get, localId, ensureLocal, check, checkTags, add, rename, setTags, revoke, rotate, list, all: load };
 }
 
 const localAgentEnv = (hubUrl, id, secret) => `HUB_URL=${hubUrl}\nNODE_ID=${id}\nNODE_SECRET=${secret}\n`;
