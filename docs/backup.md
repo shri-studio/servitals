@@ -46,10 +46,18 @@ sudo servitals-ctl restore --etc /root/servitals-2026-09-28.tar.gz   # also hub.
 
 `restore` reads the whole file first (and asks for the passphrase of an
 encrypted one); a wrong passphrase, a damaged file, or a backup made by a
-newer servitals stops it before anything changes. Then it stops the hub,
-moves the current state to `/var/lib/servitals.before-restore-…`, puts the
-backup in place, gives the files to the hub's user and starts the hub.
-Earlier daily backups stay. Every browser logs in again only if the backup
+newer servitals stops it before anything changes. Then it stops the hub and
+checks that it stopped, moves the current state to
+`/var/lib/servitals.before-restore-…`, puts the backup in place, gives the
+files to the hub's user, starts the hub and checks that it runs. Earlier
+daily backups stay; of the copies made before each restore, the 3 newest
+stay. With `--etc`, `hub.env` is replaced and `conf.d` is replaced whole (a
+file added since the backup goes); the current ones are kept in the `etc`
+folder of that copy.
+
+On a Docker install there is no `servitals.service`: stop the hub first
+(`docker compose stop gateway`), run `bin/servitals-ctl restore --stopped
+<file>`, then `docker compose start gateway`. Every browser logs in again only if the backup
 holds another session key.
 
 Agents keep their own credentials, so a restore that brings back the same

@@ -569,6 +569,24 @@ test("servitals-ctl rotate vapid: the keys and the subscriptions made with them 
 });
 
 // a hub's state and /etc/servitals, as tests make them
+// a systemctl that logs its calls and knows whether the hub runs (is-active is not logged);
+// `quirk` breaks one thing: "stop-ignored", "stop-fails", "start-fails" or "start-dies"
+function fakeSystemctl(calls, quirk = "") {
+  const stopped = `${calls}.stopped`;
+  return `#!/bin/sh
+case "$1" in is-active) [ ! -e ${stopped} ]; exit ;; esac
+echo "$@" >> ${calls}
+case "$1 ${quirk}" in
+  "stop stop-fails") exit 5 ;;
+  "stop stop-ignored") ;;
+  "stop "*) touch ${stopped} ;;
+  "start start-fails") exit 1 ;;
+  "start start-dies") ;;
+  "start "*) rm -f ${stopped} ;;
+esac
+exit 0
+`;
+}
 function hubFiles() {
   const state = tmp(), etc = tmp();
   fs.writeFileSync(path.join(state, "nodes.json"), '{"a":1}\n', { mode: 0o600 });
@@ -583,7 +601,7 @@ function hubFiles() {
   fs.writeFileSync(path.join(etc, "conf.d", "10-site.json"), '{"settings":{"title":"lab"}}');
   const calls = path.join(tmp(), "calls");
   const stub = path.join(path.dirname(calls), "systemctl");
-  fs.writeFileSync(stub, `#!/bin/sh\necho "$@" >> ${calls}\n`, { mode: 0o755 });
+  fs.writeFileSync(stub, fakeSystemctl(calls), { mode: 0o755 });
   return { state, etc, calls, env: { STATE_DIR: state, ETC_DIR: etc, SYSTEMCTL: stub } };
 }
 const list = (file) => spawnSync("tar", ["-tzf", file], { encoding: "utf8" });
@@ -758,7 +776,7 @@ test("review: restore keeps the state dir's own mode, never touches backups, and
   assert.strictEqual(fs.statSync(h.state).mode & 0o777, 0o750);
   assert.strictEqual(fs.readFileSync(path.join(h.state, "backups", "old.tar.gz"), "utf8"), "x");
   const failing = path.join(tmp(), "systemctl");
-  fs.writeFileSync(failing, '#!/bin/sh\n[ "$1" = start ] && exit 1\nexit 0\n', { mode: 0o755 });
+  fs.writeFileSync(failing, fakeSystemctl(path.join(path.dirname(failing), "calls"), "start-fails"), { mode: 0o755 });
   r = run("servitals-ctl", ["restore", out], { ...h.env, SYSTEMCTL: failing });
   assert.strictEqual(r.status, 1);
   assert.match(r.stderr, /the hub did not start again/);
@@ -792,4 +810,115 @@ test("review: daily backups skip the hub's temp files and never prune an admin's
   const newest = fs.readdirSync(path.join(h.state, "backups")).filter((n) => /^servitals-\d/.test(n)).sort().pop();
   const names = list(path.join(h.state, "backups", newest)).stdout;
   assert.doesNotMatch(names, /\.tmp/);
+});
+
+const HERE = fs.readFileSync(path.join(__dirname, "..", "VERSION"), "utf8").trim();
+const bump = (v) => v.replace(/(\d+)$/, (n) => String(Number(n) + 1));   // 0.1.0 -> 0.1.1
+
+test("restore: a pre-release of this version is older, a pre-release of the next one is newer", () => {
+  const h = hubFiles();
+  for (const [version, ok] of [[`${HERE}-rc1`, true], [`${HERE}-beta2`, true], [HERE, true],
+    [`${bump(HERE)}-rc1`, false], [bump(HERE), false], ["0.0.9", true], ["0.0.10", true]]) {
+    const r = run("servitals-ctl", ["restore", craftedBackup([["state/nodes.json"]], { format: 1, version })], h.env);
+    assert.strictEqual(r.status, ok ? 0 : 1, `${version}: ${r.stderr}`);
+    if (!ok) assert.match(r.stderr, /newer than this one/, version);
+  }
+});
+
+test("restore --etc replaces conf.d (a file added since the backup goes) and keeps the old /etc files", () => {
+  const h = hubFiles();
+  const out = path.join(tmp(), "hub.tar.gz");
+  assert.strictEqual(run("servitals-ctl", ["backup", out], h.env).status, 0);
+  fs.writeFileSync(path.join(h.etc, "conf.d", "99-later.json"), "{}");
+  fs.writeFileSync(path.join(h.etc, "hub.env"), "PORT=1\n");
+  const r = run("servitals-ctl", ["restore", "--etc", out], h.env);
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.deepStrictEqual(fs.readdirSync(path.join(h.etc, "conf.d")), ["10-site.json"]);
+  const kept = /the state before the restore is in (\S+)/.exec(r.stdout)[1];
+  assert.strictEqual(fs.readFileSync(path.join(kept, "etc", "conf.d", "99-later.json"), "utf8"), "{}");
+  assert.strictEqual(fs.readFileSync(path.join(kept, "etc", "hub.env"), "utf8"), "PORT=1\n");
+  assert.match(r.stdout, new RegExp(`^and the files of ${h.etc} before it in ${kept}/etc$`, "m"));
+});
+
+test("restore checks that systemd really stopped and started the hub; a Docker install stops it itself", () => {
+  const h = hubFiles();
+  const out = path.join(tmp(), "hub.tar.gz");
+  assert.strictEqual(run("servitals-ctl", ["backup", out], h.env).status, 0);
+  fs.writeFileSync(path.join(h.state, "nodes.json"), '{"changed":true}\n');
+  const unchanged = () => assert.strictEqual(fs.readFileSync(path.join(h.state, "nodes.json"), "utf8"), '{"changed":true}\n');
+  const quirky = (quirk) => {
+    const d = tmp(), sc = path.join(d, "systemctl");
+    fs.writeFileSync(sc, fakeSystemctl(path.join(d, "calls"), quirk), { mode: 0o755 });
+    return { ...h.env, SYSTEMCTL: sc };
+  };
+  let r = run("servitals-ctl", ["restore", out], quirky("stop-ignored"));
+  assert.strictEqual(r.status, 1);
+  assert.match(r.stderr, /still running after systemctl stop; nothing changed/);
+  unchanged();
+  r = run("servitals-ctl", ["restore", out], quirky("stop-fails"));
+  assert.strictEqual(r.status, 1);
+  assert.match(r.stderr, /could not stop servitals\.service; nothing changed/);
+  assert.match(r.stderr, /docker compose stop gateway/);
+  assert.match(r.stderr, /restore --stopped/);
+  unchanged();
+  r = run("servitals-ctl", ["restore", out], quirky("start-dies"));
+  assert.strictEqual(r.status, 1);
+  assert.match(r.stderr, /the hub did not start again/);
+  // Docker: the admin stopped the gateway; nothing is stopped or started here
+  fs.writeFileSync(path.join(h.state, "nodes.json"), '{"changed":true}\n');
+  r = run("servitals-ctl", ["restore", "--stopped", out], { ...h.env, SYSTEMCTL: "false" });
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.strictEqual(fs.readFileSync(path.join(h.state, "nodes.json"), "utf8"), '{"a":1}\n');
+  assert.match(r.stdout, /start the hub again: docker compose start gateway/);
+});
+
+test("restore keeps only the 3 newest safety copies of the state", () => {
+  const h = hubFiles();
+  const out = path.join(tmp(), "hub.tar.gz");
+  assert.strictEqual(run("servitals-ctl", ["backup", out], h.env).status, 0);
+  const mine = `${h.state}.before-restore-mine`;
+  fs.mkdirSync(mine);   // not one restore made: never removed
+  const copies = () => fs.readdirSync(path.dirname(h.state))
+    .filter((n) => n.startsWith(`${path.basename(h.state)}.before-restore-2`)).sort();
+  const seen = [];
+  for (let i = 0; i < 5; i++) {
+    const r = run("servitals-ctl", ["restore", out], h.env);
+    assert.strictEqual(r.status, 0, r.stderr);
+    seen.push(path.basename(/the state before the restore is in (\S+)/.exec(r.stdout)[1]));
+  }
+  assert.deepStrictEqual(copies(), seen.slice(-3).sort());
+  assert.ok(fs.existsSync(mine));
+});
+
+test("node rotate says what happened to the hub's own agent, and runs the node store once per server", () => {
+  const state = tmp(), etc = tmp();
+  fs.writeFileSync(path.join(etc, "hub.env"), "PUBLIC_URL=https://hub.example\n");
+  fs.writeFileSync(path.join(state, "nodes.json"), JSON.stringify({
+    localnodeid2: { name: "hub", secret: "11".repeat(32), local: true, created: 1 },
+    remotenode22: { name: "nas", secret: "22".repeat(32), created: 2 },
+    remotenode33: { name: "pi", secret: "33".repeat(32), created: 3 },
+  }));
+  // the agent here reports to another node: nothing to update in place
+  fs.writeFileSync(path.join(etc, "agent-credentials.env"), `NODE_ID=othernodeid2\nNODE_SECRET=${"44".repeat(32)}\n`, { mode: 0o600 });
+  const bin = tmp(), log = path.join(bin, "node.log");
+  fs.writeFileSync(path.join(bin, "node"), `#!/bin/sh\necho "$3" >> ${log}\nexec "${process.execPath}" "$@"\n`, { mode: 0o755 });
+  const calls = path.join(bin, "calls"), stub = path.join(bin, "systemctl");
+  fs.writeFileSync(stub, fakeSystemctl(calls), { mode: 0o755 });
+  const r = run("servitals-ctl", ["node", "rotate", "--all"], { STATE_DIR: state, ETC_DIR: etc, SYSTEMCTL: stub, PATH: `${bin}:${process.env.PATH}` });
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.doesNotMatch(r.stdout, /was updated/);
+  assert.match(r.stdout, /rotated "hub" \(localnodeid2\): its agent's credentials name another node; on this host run:\n  sudo servitals-agent join https:\/\/hub\.example localnodeid2:[0-9a-f]{64}/);
+  assert.strictEqual((r.stdout.match(/sudo servitals-agent join/g) || []).length, 3);
+  assert.ok(!fs.existsSync(calls), "no agent restart: nothing changed for it");
+  assert.deepStrictEqual(fs.readFileSync(log, "utf8").trim().split("\n"), ["list", "rotate", "rotate", "rotate"]);
+});
+
+test("config check reads CONFD_DIR from hub.env", () => {
+  const etc = tmp(), dir = path.join(etc, "elsewhere");
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, "10-x.json"), "{ nope");
+  fs.writeFileSync(path.join(etc, "hub.env"), `PORT=20002\nCONFD_DIR='${dir}'\n`);
+  const r = run("servitals-ctl", ["config", "check"], { ETC_DIR: etc });
+  assert.strictEqual(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /^error +10-x\.json/m);
 });

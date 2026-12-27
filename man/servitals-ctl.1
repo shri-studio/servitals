@@ -47,7 +47,8 @@ Add or remove the docker group for the hub, for the container buttons.
 .TP
 .BR "node rotate" " \fIid\fR|\-\-all"
 A new secret for a server; the old one keeps working for 24 hours. Prints a
-join line to run on that server; the hub's own agent is updated at once.
+join line to run on that server; the hub's own agent is updated at once when
+its credentials name the hub's node (else a join line for this host too).
 .TP
 .BR "backup" " [" \-\-encrypt "] \fIfile\fR"
 Write one tar (mode 0600) of the hub's state, /etc/servitals/hub.env and
@@ -59,11 +60,16 @@ asks for a passphrase (or reads SERVITALS_BACKUP_PASSPHRASE) and uses openssl.
 A daily backup by systemd timer, the 7 newest kept in
 .IR /var/lib/servitals/backups .
 .TP
-.BR "restore" " [" \-\-etc "] \fIfile\fR"
-Check the backup, stop the hub, move the current state aside, restore, and
-start the hub.
+.BR "restore" " [" \-\-etc "] [" \-\-stopped "] \fIfile\fR"
+Check the backup, stop the hub (and check that it stopped), move the current
+state aside, restore, and start the hub (and check that it runs). The 3
+newest copies of the state before a restore are kept.
 .B \-\-etc
-also restores hub.env and conf.d.
+also restores hub.env and replaces conf.d; the current ones are kept with the
+copy of the state.
+.B \-\-stopped
+neither stops nor starts the hub, for a Docker install: stop the gateway
+first.
 .TP
 .B rotate session\-key
 A new session signing key; the hub restarts and every browser logs in again.
@@ -79,10 +85,11 @@ Docker install in
 .IR dir .
 .TP
 .BR "config check" " [" \fIdir\fR ]
-Check the configuration files in
-.I /etc/servitals/conf.d
-(or
-.IR dir ):
+Check the configuration files in the directory the hub reads (CONFD_DIR in
+hub.env, else
+.IR /etc/servitals/conf.d )
+or in
+.IR dir :
 one line per file,
 .B ok
 or

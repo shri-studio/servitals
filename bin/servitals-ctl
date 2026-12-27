@@ -17,7 +17,7 @@
 #   servitals-ctl rotate session-key   a new session signing key; every session ends
 #   servitals-ctl rotate vapid         new Web Push keys; every device enables notifications again
 #   servitals-ctl backup [--encrypt] <file>  one private tar of the hub's state and /etc/servitals
-#   servitals-ctl restore [--etc] <file>     put a backup back (stops and starts the hub)
+#   servitals-ctl restore [--etc] [--stopped] <file>  put a backup back (stops and starts the hub)
 #   servitals-ctl backup enable|disable      daily backups, the 7 newest kept in the state dir
 # State: STATE_DIR, else DATA_DIR, else ./data of a Docker checkout, else /var/lib/servitals.
 set -euo pipefail
@@ -275,23 +275,38 @@ env_has() {  # file KEY=value
 
 # rotate one node's secret. The hub's own agent gets the new secret at once;
 # every other server needs the printed join line within 24 hours.
-rotate_node() {  # id
-  local id=$1 out secret is_local name creds="$ETC_DIR/agent-credentials.env" f
+rotate_node() {  # id local name
+  local id=$1 is_local=$2 name=$3 out secret creds="$ETC_DIR/agent-credentials.env" docker=""
   out=$(nodes_js rotate "$id") || exit 1
   secret=$(jq -r .secret <<< "$out")
-  { read -r is_local; read -r name; } < <(nodes_js list | jq -r --arg id "$id" 'first(.[] | select(.id == $id)) | .local, .name') || true
   if [ "$is_local" = true ]; then
-    for f in "$creds" "$DATA_DIR/local-agent.env"; do
-      if [ -f "$f" ] && env_has "$f" "NODE_ID=$id"; then
-        env_set "$f" NODE_SECRET "$secret"
+    # local-agent.env is what a Docker agent reads, and what a restore pairs the agent with
+    if [ -f "$DATA_DIR/local-agent.env" ] && env_has "$DATA_DIR/local-agent.env" "NODE_ID=$id"; then
+      env_set "$DATA_DIR/local-agent.env" NODE_SECRET "$secret"
+      # a Docker checkout's state: the agent container reads this file
+      if [ "$DATA_DIR" -ef "$ROOT/data" ]; then docker=1; fi
+    fi
+    if [ -f "$creds" ] && env_has "$creds" "NODE_ID=$id"; then
+      env_set "$creds" NODE_SECRET "$secret"
+      if "${SYSTEMCTL:-systemctl}" try-restart servitals-agent.service >/dev/null 2>&1; then
+        echo "rotated \"$name\" ($id): the hub's own agent was updated and restarted"
+      else
+        echo "rotated \"$name\" ($id): the hub's own agent was updated; restart it: sudo systemctl restart servitals-agent"
       fi
-    done
-    "${SYSTEMCTL:-systemctl}" try-restart servitals-agent.service >/dev/null 2>&1 || true
-    echo "rotated \"$name\" ($id): the hub's own agent was updated"
+      return
+    fi
+    if [ -f "$creds" ]; then
+      echo "rotated \"$name\" ($id): its agent's credentials name another node; on this host run:"
+    elif [ -n "$docker" ]; then
+      echo "rotated \"$name\" ($id): $DATA_DIR/local-agent.env was updated; restart the agent container: docker compose restart agent"
+      return
+    else
+      echo "rotated \"$name\" ($id): no agent credentials on this host; the old secret keeps working for 24 hours. Here run:"
+    fi
   else
     echo "rotated \"$name\" ($id); the old secret keeps working for 24 hours. On that server run:"
-    echo "  sudo servitals-agent join $(hub_url) $id:$secret"
   fi
+  echo "  sudo servitals-agent join $(hub_url) $id:$secret"
 }
 
 cmd_node() {
@@ -330,9 +345,13 @@ cmd_node() {
       ;;
     rotate)
       [ $# -eq 1 ] || die "usage: servitals-ctl node rotate <id|--all>"
-      local ids
-      if [ "$1" = --all ]; then ids=$(nodes_js list | jq -r '.[].id'); else ids=$1; fi
-      for id in $ids; do rotate_node "$id"; done
+      local todo is_local name
+      # one list for all: id, local and name of each server to rotate
+      todo=$(nodes_js list | jq -r --arg id "$1" '.[] | select($id == "--all" or .id == $id) | [.id, .local, .name] | @tsv') || exit 1
+      [ -n "$todo" ] || [ "$1" = --all ] || die "no server with the id $1"
+      while IFS=$'\t' read -r -u 3 id is_local name; do
+        [ -z "$id" ] || rotate_node "$id" "$is_local" "$name"
+      done 3<<< "$todo"
       ;;
     *) die "usage: servitals-ctl node add|list|rename|revoke|rotate" ;;
   esac
@@ -340,6 +359,20 @@ cmd_node() {
 
 # ---- backups (spec 17): one private tar of the hub's state and /etc/servitals
 sv_version() { head -n 1 "$ROOT/VERSION" 2>/dev/null || echo 0; }
+
+# true when version $1 is newer than $2. Like semver, a pre-release comes before its
+# release (1.0.0-rc1 < 1.0.0), which sort -V alone gets the wrong way round
+version_gt() {  # a b
+  local a=${1%%-*} b=${2%%-*} pa="" pb=""
+  [[ $1 != *-* ]] || pa=${1#*-}
+  [[ $2 != *-* ]] || pb=${2#*-}
+  if [ "$a" = "$b" ]; then
+    [ -n "$pa" ] || { [ -n "$pb" ]; return; }   # the release is newer than its pre-releases
+    [ -n "$pb" ] || return 1
+    a=$pa b=$pb
+  fi
+  [ "$a" != "$b" ] && [ "$(printf '%s\n%s\n' "$a" "$b" | sort -V | tail -n 1)" = "$a" ]
+}
 
 # the passphrase: SERVITALS_BACKUP_PASSPHRASE, else asked on the terminal
 backup_passphrase() {  # [twice]
@@ -442,16 +475,18 @@ check_members() {  # archive.tar.gz
 }
 
 cmd_restore() {
-  local with_etc=0 in="" pass made here keep archive
+  local with_etc=0 stopped=0 in="" pass made here keep archive
+  local usage="usage: servitals-ctl restore [--etc] [--stopped] <file>"
   while [ $# -gt 0 ]; do
     case "$1" in
       --etc) with_etc=1 ;;
-      -*) die "usage: servitals-ctl restore [--etc] <file>" ;;
+      --stopped) stopped=1 ;;
+      -*) die "$usage" ;;
       *) in=$1 ;;
     esac
     shift
   done
-  [ -n "$in" ] && [ -f "$in" ] || die "usage: servitals-ctl restore [--etc] <file>"
+  [ -n "$in" ] && [ -f "$in" ] || die "$usage"
   [ -d "$DATA_DIR" ] || die "no hub state directory $DATA_DIR"
   # globals, not locals: the EXIT trap runs after this function has returned
   RESTORE_DIR=$(mktemp -d)
@@ -484,7 +519,7 @@ cmd_restore() {
   [ "$(jq -r .format "$RESTORE_DIR/x/manifest.json")" = 1 ] || die "$in has a backup format this servitals does not know"
   made=$(jq -r '.version // "0"' "$RESTORE_DIR/x/manifest.json")
   here=$(sv_version)
-  if [ "$(printf '%s\n%s\n' "$made" "$here" | sort -V | tail -n 1)" != "$here" ]; then
+  if version_gt "$made" "$here"; then
     die "$in was made by servitals $made, newer than this one ($here); update servitals first"
   fi
   # the restored tree waits next to the state directory (same filesystem), owned like it
@@ -493,26 +528,64 @@ cmd_restore() {
   find "$NEW_DIR" -mindepth 1 -exec chown --reference="$DATA_DIR" {} + 2>/dev/null || true
   rm -rf "$NEW_DIR/backups"   # the backups directory is never replaced
 
-  "${SYSTEMCTL:-systemctl}" stop "$UNIT" >/dev/null 2>&1 || true
+  [ "$stopped" = 1 ] || hub_stop
   keep=$(mktemp -d "$DATA_DIR.before-restore-$(date +%Y%m%d-%H%M%S)-XXXX")   # 0700, never an old one
   # from here on only mv; on any failure the old state goes back and the hub starts again
   if ! { find "$DATA_DIR" -mindepth 1 -maxdepth 1 ! -name backups -exec mv -t "$keep" {} + &&
          find "$NEW_DIR" -mindepth 1 -maxdepth 1 -exec mv -t "$DATA_DIR" {} +; }; then
     find "$DATA_DIR" -mindepth 1 -maxdepth 1 ! -name backups -exec rm -rf {} +
     find "$keep" -mindepth 1 -maxdepth 1 -exec mv -t "$DATA_DIR" {} +
-    "${SYSTEMCTL:-systemctl}" start "$UNIT" >/dev/null 2>&1 || true
+    [ "$stopped" = 1 ] || "${SYSTEMCTL:-systemctl}" start "$UNIT" >/dev/null 2>&1 || true
     die "the restore failed; the state before it is back"
   fi
-  if [ "$with_etc" = 1 ]; then
-    # the admin's password hash: private, also when restored to a fresh /etc/servitals
-    if [ -f "$RESTORE_DIR/x/etc/hub.env" ]; then install -m 600 "$RESTORE_DIR/x/etc/hub.env" "$ETC_DIR/hub.env"; fi
-    if [ -d "$RESTORE_DIR/x/etc/conf.d" ]; then install -d -m 755 "$ETC_DIR/conf.d"; cp -R "$RESTORE_DIR/x/etc/conf.d/." "$ETC_DIR/conf.d/"; fi
-  fi
+  if [ "$with_etc" = 1 ]; then restore_etc "$RESTORE_DIR/x/etc" "$keep/etc"; fi
   restore_local_agent
-  "${SYSTEMCTL:-systemctl}" start "$UNIT" >/dev/null 2>&1 ||
-    die "restored $in, but the hub did not start again: journalctl -u servitals"
-  echo "restored $in (made by servitals $made)$([ "$with_etc" = 1 ] && echo ", with /etc/servitals")"
+  prune_safety_copies
+  if [ "$stopped" = 1 ]; then
+    echo "restored $in (made by servitals $made)$([ "$with_etc" = 1 ] && echo ", with /etc/servitals")"
+    echo "start the hub again: docker compose start gateway (or however it runs here)"
+  else
+    { "${SYSTEMCTL:-systemctl}" start "$UNIT" >/dev/null 2>&1 && "${SYSTEMCTL:-systemctl}" is-active --quiet "$UNIT"; } ||
+      die "restored $in, but the hub did not start again: journalctl -u servitals"
+    echo "restored $in (made by servitals $made)$([ "$with_etc" = 1 ] && echo ", with /etc/servitals")"
+  fi
   echo "the state before the restore is in $keep"
+  if [ -d "$keep/etc" ]; then echo "and the files of $ETC_DIR before it in $keep/etc"; fi
+}
+
+# stop the hub and make sure it is stopped: a hub still running would write its
+# old state over the restored one. Without the unit (Docker) the admin stops it.
+hub_stop() {
+  "${SYSTEMCTL:-systemctl}" stop "$UNIT" >/dev/null 2>&1 ||
+    die "could not stop $UNIT; nothing changed. On a Docker install stop the hub first
+  (docker compose stop gateway), then run: servitals-ctl restore --stopped <file>"
+  ! "${SYSTEMCTL:-systemctl}" is-active --quiet "$UNIT" ||
+    die "$UNIT is still running after systemctl stop; nothing changed"
+}
+
+# with --etc: hub.env and conf.d from the backup, conf.d replaced whole (a file
+# added since would otherwise stay and win); the current ones are kept in $2
+restore_etc() {  # from keep
+  install -d -m 700 "$2"
+  if [ -f "$1/hub.env" ]; then
+    if [ -f "$ETC_DIR/hub.env" ]; then cp -p "$ETC_DIR/hub.env" "$2/"; fi
+    # the admin's password hash: private, also when restored to a fresh /etc/servitals
+    install -m 600 "$1/hub.env" "$ETC_DIR/hub.env"
+  fi
+  if [ -d "$1/conf.d" ]; then
+    if [ -d "$ETC_DIR/conf.d" ]; then mv "$ETC_DIR/conf.d" "$2/conf.d"; fi
+    install -d -m 755 "$ETC_DIR/conf.d"
+    cp -R "$1/conf.d/." "$ETC_DIR/conf.d/"
+  fi
+}
+
+# the state before each restore is kept; the 3 newest of those copies stay
+prune_safety_copies() {
+  # a glob, not find in the parent: other entries there may come and go meanwhile
+  local -a all=("$DATA_DIR".before-restore-[0-9]*-[0-9]*-????)
+  [ -e "${all[0]}" ] || return 0
+  find "${all[@]}" -maxdepth 0 -type d -printf '%T@ %p\n' | sort -rn | tail -n +4 | cut -d' ' -f2- |
+    while IFS= read -r old; do rm -rf -- "$old"; done
 }
 
 # the hub's own agent must hold the restored hub's credentials for its node
@@ -553,7 +626,10 @@ cmd_rotate() {
 
 cmd_config() {
   case "${1:-}" in
-    check) node "$ROOT/hub/lib/confd.js" check "${2:-$ETC_DIR/conf.d}" ;;
+    check)
+      # the directory the hub reads: CONFD_DIR in hub.env, else the default
+      local dir=${2:-$(env_get "$ETC_DIR/hub.env" CONFD_DIR 2>/dev/null || true)}
+      node "$ROOT/hub/lib/confd.js" check "${dir:-$ETC_DIR/conf.d}" ;;
     *) die "usage: servitals-ctl config check [dir]" ;;
   esac
 }
