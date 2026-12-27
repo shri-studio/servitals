@@ -5,7 +5,8 @@
 # pressure: the kernel's pressure stall information (PSI, /proc/pressure). For cpu,
 # memory and io: the share of the last 10 seconds in which some tasks ("some") or
 # all of them ("full") waited for that resource. A busy disk shows here even when
-# the cpu looks idle. null without PSI (kernels before 4.20, or booted with psi=0).
+# the cpu looks idle. null without PSI (kernels before 4.20, or booted with psi=0),
+# or when no file holds a line it can read.
 
 pressure_json() {
   local dir="$HOST/proc/pressure"
@@ -19,5 +20,5 @@ pressure_json() {
     [inputs | split(" ") | select(length == 3 and (.[2] | test("^[0-9]+(\\.[0-9]+)?$")))] as $l
     | def one($r): ([$l[] | select(.[0] == $r)] | if length == 0 then null
         else (map({(.[1]): (.[2] | tonumber)}) | add) as $v | {some: ($v.some // null), full: ($v.full // null)} end);
-      {cpu: one("cpu"), mem: one("memory"), io: one("io")}'
+      if $l == [] then null else {cpu: one("cpu"), mem: one("memory"), io: one("io")} end'
 }

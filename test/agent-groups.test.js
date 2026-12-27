@@ -90,11 +90,11 @@ test("a source that is missing or denied gives null for its group, never an erro
   for (const g of ["cpu_json", "mem_json"]) assert.strictEqual(runGroup(odd, g).stdout.trim(), "null", `${g}: no usable line`);
 });
 
-test("cpu_json is 0 on the first tick and a delta afterwards", () => {
+test("cpu_json is null on the first tick and a delta afterwards", () => {
   const host = fakeHost(BASE);
   const state = fs.mkdtempSync(path.join(os.tmpdir(), "sv-state-"));
   assert.deepStrictEqual(json(runGroup(host, "cpu_json", { STATE: state })),
-    { usage: 0, iowait: 0, steal: 0, cores: 2, per: [0, 0], load: [0.5, 0.4, 0.3] });
+    { usage: null, iowait: null, steal: null, cores: 2, per: [0, 0], load: [0.5, 0.4, 0.3] });
   fs.writeFileSync(path.join(host, "proc/stat"),
     "cpu  200 0 200 1600 0 0 0 0 0 0\ncpu0 100 0 100 800 0 0 0 0 0 0\ncpu1 100 0 100 800 0 0 0 0 0 0\n");
   const second = json(runGroup(host, "cpu_json", { STATE: state }));
@@ -115,13 +115,14 @@ test("cpu_json: time waiting on disk (iowait) and taken by the hypervisor (steal
   assert.strictEqual(d.steal, 5);
 });
 
-test("cpu_json after an upgrade: a state file from the older agent gives 0, not an error", () => {
+test("cpu_json after an upgrade: a state file from the older agent gives null iowait and steal, not an error", () => {
   const host = fakeHost(BASE);
   const state = fs.mkdtempSync(path.join(os.tmpdir(), "sv-state-"));
-  fs.writeFileSync(path.join(state, "cpu"), "1000 800\n");   // total idle, as the older agent wrote it
+  fs.writeFileSync(path.join(state, "cpu"), "900 750\n");   // total idle, as the older agent wrote it
   const d = json(runGroup(host, "cpu_json", { STATE: state }));
-  assert.strictEqual(d.iowait, 0);
-  assert.strictEqual(d.steal, 0);
+  assert.strictEqual(d.usage, 50, "of 100 ticks, 50 idle");
+  assert.strictEqual(d.iowait, null);
+  assert.strictEqual(d.steal, null);
   assert.strictEqual(fs.readFileSync(path.join(state, "cpu"), "utf8").trim().split(" ").length, 2, "the older agent's file keeps its shape");
 });
 

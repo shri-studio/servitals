@@ -5,11 +5,11 @@
 # cpu: total and per-core usage from /proc/stat deltas, the share spent waiting on
 # disk (iowait) and taken by the hypervisor (steal), load averages
 
-# a share of dt in whole percent, 0..100
-share() { local p=0; [ "$2" -gt 0 ] && p=$(( (100 * $1) / $2 )); [ "$p" -lt 0 ] && p=0; [ "$p" -gt 100 ] && p=100; echo "$p"; }
+# a share of dt in whole percent, 0..100, into REPLY (no subshell per share)
+cpu_share() { REPLY=$(( (100 * $1) / $2 )); [ "$REPLY" -lt 0 ] && REPLY=0; [ "$REPLY" -gt 100 ] && REPLY=100; }
 
 cpu_json() {
-  local line idle total wait steal v pct=0 iowait=0 stolen=0 dt pt pi pw ps
+  local line idle total wait steal v pct=null iowait=null stolen=null dt pt pi pw ps
   # missing or denied (Android forbids /proc/stat to apps): null, like any group without its source
   line=$(grep '^cpu ' "$HOST/proc/stat" 2>/dev/null)
   # cpu user nice system idle iowait irq softirq steal guest guest_nice: guest and
@@ -19,15 +19,17 @@ cpu_json() {
   idle=$(( $5 + $6 )); wait=$6; steal=${9:-0}
   total=0; shift
   for v in "${@:1:8}"; do total=$((total + v)); done
-  if [ -f "$STATE/cpu" ]; then
-    read -r pt pi < "$STATE/cpu"
-    dt=$((total - pt))
-    pct=$(share $((dt - (idle - pi))) "$dt")
+  # the shares need a previous tick, and time since it: null on the first tick, and
+  # after a reboot (the counters start again below the saved ones)
+  dt=0
+  if [ -f "$STATE/cpu" ]; then read -r pt pi < "$STATE/cpu"; dt=$((total - ${pt:-total})); fi
+  if [ "$dt" -gt 0 ]; then
+    cpu_share $((dt - (idle - pi))) "$dt"; pct=$REPLY
     # iowait and steal counters live in their own file, so "cpu" keeps the shape an
     # older agent reads (a rollback keeps working); without it they start next tick
     if [ -f "$STATE/cpu-wait" ]; then
       read -r pw ps < "$STATE/cpu-wait"
-      iowait=$(share $((wait - pw)) "$dt"); stolen=$(share $((steal - ps)) "$dt")
+      cpu_share $((wait - pw)) "$dt"; iowait=$REPLY; cpu_share $((steal - ps)) "$dt"; stolen=$REPLY
     fi
   fi
   echo "$total $idle" > "$STATE/cpu"
