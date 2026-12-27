@@ -7,7 +7,8 @@
  *   <dir>/channels.json (mode 0600, it holds tokens):
  *     { channels: [{ id: "ch_…", type, name, min, on, digest?, config }],
  *       quiet: null | { from: "HH:MM", to: "HH:MM" }, digestAt: "HH:MM" }
- *   <dir>/notify-state.json: what quiet hours hold, the digest so far, the last digest day.
+ *   <dir>/notify-state.json: what quiet hours hold, the digest so far, the last digest day,
+ *     per channel the messages still to send.
  * Times are the hub's local time. A config value "$SERVITALS_NOTIFY_<NAME>" is read from
  * the environment when sent (tokens out of the file); no other name, so a page session
  * cannot send the hub's own settings (AUTH_PASS…) anywhere. What it reads is checked as
@@ -15,7 +16,8 @@
  * 100 waiting); a send that fails is tried again after 2, 10 and 30 s (a 4xx other than
  * 408 and 429 is not), then logged alert.notify_failed; a channel's last error is kept
  * for the page. Never logged: tokens, and URLs (a webhook URL is a secret).
- * Not kept across a restart: sends under way. The digest is emptied at its time even
+ * What waits to be sent, and the send under way, is kept in notify-state.json and sent
+ * after a restart (the one under way may go twice). The digest is emptied at its time even
  * when no channel is on (the events stay in the alert log).
  *   createNotifier({ dir, outbound, now, log, sleep, env }) → { onEvent(e), tick(), test(id),
  *     setConfig(input), view(), flush() }
@@ -323,6 +325,7 @@ function createNotifier({ dir, outbound, now = Date.now, log = { info() {}, warn
     if (Array.isArray(f.held)) st.held = f.held;
     if (Array.isArray(f.digest)) st.digest = f.digest;
     if (typeof f.digestDay === "string") st.digestDay = f.digestDay;
+    if (isObj(f.queues)) st.queues = f.queues;
   } catch (_) { /* first start */ }
   let saved = JSON.stringify(st);
   const save = () => {
@@ -401,29 +404,54 @@ function createNotifier({ dir, outbound, now = Date.now, log = { info() {}, warn
     const k = keyOf(items[i].event);
     return items.filter((x, l) => l < i || l > j || !x.event || keyOf(x.event) !== k);
   }
-  // per channel, one message at a time in order: an end never overtakes its start
-  const queues = {};   // id → { items, running }
+  // per channel, one message at a time in order: an end never overtakes its start. What
+  // waits and the one being sent are saved (st.queues), so a restart sends them still.
+  const queues = {};   // id → { items, sending, running }
+  function keepQueues() {
+    const out = {};
+    for (const [id, q] of Object.entries(queues)) {
+      const all = q.sending ? [q.sending, ...q.items] : q.items;
+      if (all.length) out[id] = all;
+    }
+    if (Object.keys(out).length) st.queues = out; else delete st.queues;
+    save();
+  }
+  function drain(id) {
+    const q = queues[id];
+    if (q.running) return;
+    const run = (async () => {
+      await null;   // start after run is set
+      while (q.items.length) {
+        q.sending = q.items.shift();
+        const cur = cfg.channels.find((c) => c.id === id && c.on);   // changed or turned off meanwhile
+        if (cur) await send(cur, q.sending);
+        q.sending = null;
+        keepQueues();
+      }
+      q.running = null;
+      pending.delete(run);
+    })();
+    q.running = run;
+    pending.add(run);
+  }
+  const queueOf = (id) => (queues[id] = queues[id] || { items: [], sending: null, running: null });
   function deliver(m, to) {
     for (const ch of cfg.channels.filter((c) => c.on && to(c))) {
-      const q = queues[ch.id] = queues[ch.id] || { items: [], running: null };
+      const q = queueOf(ch.id);
       q.items.push({ txn: "sv" + now().toString(36) + crypto.randomBytes(4).toString("hex"), ...m });
       if (q.items.length > MAX_QUEUE) { q.items = trimQueue(q.items); log.warn("alert.notify_dropped", { channel: ch.id }); }
-      if (!q.running) {
-        const run = (async () => {
-          await null;   // start after run is set
-          while (q.items.length) {
-            const next = q.items.shift();
-            const cur = cfg.channels.find((c) => c.id === ch.id && c.on);   // changed or turned off meanwhile
-            if (cur) await send(cur, next);
-          }
-          q.running = null;
-          pending.delete(run);
-        })();
-        q.running = run;
-        pending.add(run);
-      }
+      keepQueues();
+      drain(ch.id);
     }
   }
+  // what a restart left to send: on its way again (a channel gone meanwhile: it goes)
+  for (const [id, items] of Object.entries(st.queues || {})) {
+    const ok = Array.isArray(items) ? items.filter((m) => isObj(m) && typeof m.title === "string" && typeof m.text === "string").slice(-MAX_QUEUE) : [];
+    if (!ok.length || !cfg.channels.some((c) => c.id === id)) continue;
+    queueOf(id).items = ok;
+    drain(id);
+  }
+  keepQueues();
   // what held events come to: per alert, its last event; none for one that fired and
   // ended inside the window (the alert log only). A kept event of an alert that fired
   // inside says so (inside), so a trimmed hold still knows it.

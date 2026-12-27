@@ -480,3 +480,27 @@ test("a full hold keeps knowing an alert fired inside the window: its later end 
   await s.n.flush();
   assert.ok(!/resolved: disk full \/r on/.test(JSON.parse(s.sent[0].body).message), "fired and ended inside: the alert log only");
 });
+
+test("sends waiting or under way survive a restart: kept in notify-state.json, sent after the start, in order", async () => {
+  let down = true;
+  const s = setup({ channels: [ntfy()] }, { fail: () => (down ? 503 : 0), sleep: () => (down ? new Promise(() => {}) : Promise.resolve()) });
+  s.n.onEvent(ev("firing", "warning"));
+  s.n.onEvent(ev("resolved", "warning"));
+  await new Promise((r) => setImmediate(r));
+  assert.strictEqual(s.sent.length, 1, "the first try failed; the hub stops while it waits to try again");
+  const kept = JSON.parse(fs.readFileSync(path.join(s.dir, "notify-state.json"), "utf8")).queues.ch_n;
+  assert.deepStrictEqual(kept.map((m) => m.event.kind), ["firing", "resolved"]);
+  down = false;
+  const again = s.make();
+  await again.flush();
+  assert.deepStrictEqual(s.sent.slice(1).map((r) => JSON.parse(r.body).title.split(":")[0]), ["warning", "resolved"]);
+  assert.strictEqual(JSON.parse(fs.readFileSync(path.join(s.dir, "notify-state.json"), "utf8")).queues, undefined, "sent: none kept");
+  // a channel removed while the hub was down: what waited for it goes
+  const t = setup({ channels: [ntfy()] }, { fail: () => 503, sleep: () => new Promise(() => {}) });
+  t.n.onEvent(ev("firing", "warning"));
+  await new Promise((r) => setImmediate(r));
+  const f = path.join(t.dir, "channels.json");
+  fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, "utf8")), channels: [] }));
+  const n2 = t.make(); await n2.flush();
+  assert.strictEqual(t.sent.length, 1);
+});
