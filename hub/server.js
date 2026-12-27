@@ -25,6 +25,7 @@ const { VERSION } = require("./lib/version");
 const { createStatic } = require("./lib/static");
 const { tr } = require("./lib/i18n");
 const { writeFileAtomic } = require("./lib/fsutil");
+const { pipeline } = require("node:stream");
 const { readText, readJson } = require("./lib/body");
 const os = require("os");
 const { createNodeStore, localAgentEnv } = require("./lib/nodes");
@@ -144,9 +145,6 @@ const confd = createConfd(CONFD_DIR, { log });
   const c = confd.get();
   log.info("config.confd", { dir: CONFD_DIR, files: c.files.length, skipped: c.files.filter((f) => !f.ok).length });
 }
-// a node as the page sees it: tags and name from conf.d win. Entries for its id and
-// for its name merge (the id's win); an entry found by the name pins the name,
-// because a rename would detach it.
 // weather places and clocks the page can draw: a bad entry used to make the settings panel
 // unopenable on every browser, so bad ones are dropped (on save, and from a file saved
 // before this check), never refused, so a save always goes through
@@ -154,11 +152,15 @@ const goodPlace = (w) => isObj(w) && typeof w.name === "string" &&
   Number.isFinite(w.latitude) && Math.abs(w.latitude) <= 90 && Number.isFinite(w.longitude) && Math.abs(w.longitude) <= 180;
 const goodClock = (c) => isObj(c) && typeof c.label === "string" && typeof c.tz === "string";
 function cleanLists(cfg) {
-  if (cfg.weather !== undefined) cfg.weather = Array.isArray(cfg.weather) ? cfg.weather.filter(goodPlace) : [];
-  if (cfg.clocks !== undefined) cfg.clocks = Array.isArray(cfg.clocks) ? cfg.clocks.filter(goodClock) : [];
+  for (const [k, ok] of [["weather", goodPlace], ["clocks", goodClock]]) {
+    if (cfg[k] !== undefined) cfg[k] = Array.isArray(cfg[k]) ? cfg[k].filter(ok) : [];
+  }
   return cfg;
 }
 
+// a node as the page sees it: tags and name from conf.d win. Entries for its id and
+// for its name merge (the id's win); an entry found by the name pins the name,
+// because a rename would detach it.
 function withFile(n) {
   const all = confd.get().nodes;
   const byName = Object.prototype.hasOwnProperty.call(all, n.name) ? all[n.name] : null;
@@ -625,9 +627,8 @@ function proxy(req, res) {
   };
   const p = http.request(opts, (pr) => {
     res.writeHead(pr.statusCode, pr.headers);
-    pr.pipe(res);
-    // the upstream went away mid-answer: end the page's request too, never leave it hanging
-    pr.on("close", () => { if (!pr.complete) res.destroy(); });
+    // pipeline, not pipe: an upstream that goes away mid-answer ends the page's request too
+    pipeline(pr, res, () => {});
   });
   p.on("error", () => {
     if (res.headersSent) return res.destroy();   // the answer already started: cut it off
@@ -645,9 +646,9 @@ function dockerApi(method, path) {
       const chunks = [];
       let n = 0;
       pr.on("data", c => { n += c.length; if (n <= 524288) chunks.push(c); });
-      pr.on("end", () => resolve({ status: pr.statusCode, buf: Buffer.concat(chunks) }));
-      // the daemon went away mid-answer: no "end" comes (resolve is idempotent)
-      pr.on("close", () => { if (!pr.complete) resolve({ status: 502, buf: Buffer.from("docker closed the connection") }); });
+      // complete, or the daemon went away mid-answer
+      pr.on("close", () => resolve(pr.complete ? { status: pr.statusCode, buf: Buffer.concat(chunks) }
+        : { status: 502, buf: Buffer.from("docker closed the connection") }));
     });
     r.on("error", (e) => resolve({ status: 502, buf: Buffer.from(String(e)) }));
     r.on("timeout", () => { r.destroy(); resolve({ status: 504, buf: Buffer.from("timeout") }); });
