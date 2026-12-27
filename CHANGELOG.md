@@ -162,6 +162,9 @@ All notable changes to this project are documented here. The format follows
   resends a too-large snapshot without its lists.
 
 ### Fixed
+- Web Push: one new key pair in 256 had a 31-byte private key (a leading
+  zero byte dropped), which the hub refused at its next start, turning push
+  off for good. New keys are always 32 bytes, and such a file still loads.
 - Request bodies are decoded once, so non-ASCII text split across network
   chunks (titles, labels, rule names) is no longer saved as `�`. Every JSON
   save answers `413` when it is too large.

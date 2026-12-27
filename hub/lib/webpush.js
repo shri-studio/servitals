@@ -22,10 +22,13 @@ const unb64u = (s) => Buffer.from(String(s), "base64url");
 const hmac = (key, data) => crypto.createHmac("sha256", key).update(data).digest();
 
 // a P-256 key pair as base64url: the public key as an uncompressed point, the private as d
+// a P-256 private key as its 32 bytes: getPrivateKey() drops leading zero bytes
+// (1 key in 256), and a 31-byte key would be refused at the next start
+const d32 = (buf) => (buf.length >= 32 ? buf : Buffer.concat([Buffer.alloc(32 - buf.length), buf]));
 function newKeys() {
   const ecdh = crypto.createECDH("prime256v1");
   ecdh.generateKeys();
-  return { publicKey: b64u(ecdh.getPublicKey()), privateKey: b64u(ecdh.getPrivateKey()) };
+  return { publicKey: b64u(ecdh.getPublicKey()), privateKey: b64u(d32(ecdh.getPrivateKey())) };
 }
 // new keys only on the first run: other keys would silently end every subscription, so a
 // file that cannot be read is an error (EVAPID) for the hub to log
@@ -37,11 +40,12 @@ function loadVapid(file) {
   if (text !== undefined) {
     let k = null;
     try { k = JSON.parse(text); } catch (_) { /* below */ }
-    if (!k || typeof k.publicKey !== "string" || typeof k.privateKey !== "string" || unb64u(k.publicKey).length !== 65 || unb64u(k.privateKey).length !== 32) {
+    if (!k || typeof k.publicKey !== "string" || typeof k.privateKey !== "string" || unb64u(k.publicKey).length !== 65 || !(unb64u(k.privateKey).length >= 30 && unb64u(k.privateKey).length <= 32)) {
       throw Object.assign(new Error("vapid.json: not a key pair"), { code: "EVAPID" });
     }
     try { fs.chmodSync(file, 0o600); } catch (_) { /* read-only */ }
-    return k;
+    // a file written before keys were padded may hold 30 or 31 bytes: the same key
+    return { publicKey: k.publicKey, privateKey: b64u(d32(unb64u(k.privateKey))) };
   }
   const k = newKeys();
   writeFileAtomic(file, JSON.stringify(k) + "\n", 0o600);

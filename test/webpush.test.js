@@ -95,3 +95,22 @@ test("the VAPID subject: the first good one of VAPID_SUBJECT, PUBLIC_URL and the
   assert.strictEqual(createPushStore(f).origin(), "https://dash.example.org", "known after a restart");
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test("a private key with a leading zero byte is kept as 32 bytes, and an old 31-byte file still loads", () => {
+  const { newKeys: make } = require("../hub/lib/webpush");
+  for (let i = 0; i < 3000; i++) {
+    const k = make();
+    assert.strictEqual(Buffer.from(k.privateKey, "base64url").length, 32, "every new private key is 32 bytes");
+  }
+  // an old file whose key lost its leading zero: find such a key, store it short
+  const crypto = require("node:crypto");
+  let e;
+  do { e = crypto.createECDH("prime256v1"); e.generateKeys(); } while (e.getPrivateKey().length === 32);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sv-push-"));
+  const f = path.join(dir, "vapid.json");
+  fs.writeFileSync(f, JSON.stringify({ publicKey: e.getPublicKey().toString("base64url"), privateKey: e.getPrivateKey().toString("base64url") }));
+  const k = loadVapid(f);
+  assert.strictEqual(Buffer.from(k.privateKey, "base64url").length, 32);
+  assert.match(vapidHeader({ endpoint: "https://push.example/x", subject: "mailto:a@b.example", keys: k }), /^vapid t=/);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
