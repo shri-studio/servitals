@@ -57,7 +57,8 @@ collect() {  # $1 = destination file
   if on "${COLLECT_PRESSURE:-1}"; then group pressure pressure_json; fi
   if on "${COLLECT_TEMP:-1}"; then group temp temp_json; fi
   if on "${COLLECT_DISKS:-1}"; then
-    list=$(disk_list)   # DISKS=auto reads mountinfo once for both groups
+    list=$DISKS
+    if [ "$list" = auto ]; then list=$(auto_disks); fi   # one mountinfo pass for both groups
     group disks disks_json "$list"; group io io_json "$list"
   fi
   if on "${COLLECT_NET:-1}"; then

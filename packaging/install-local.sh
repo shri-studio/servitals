@@ -114,7 +114,6 @@ if [ ! -e "$ETC/hub.env" ]; then
      esac
      printf '%s\n' "$line"
    done < "$SRC/packaging/etc/hub.env" > "$ETC/hub.env")
-  chmod 600 "$ETC/hub.env"
 fi
 # root-only: HUB_HEADERS tokens and proxy passwords go here (systemd reads it as root)
 [ -e "$ETC/agent.env" ] || install -m 600 "$SRC/packaging/etc/agent.env" "$ETC/agent.env"

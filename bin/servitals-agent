@@ -18,6 +18,8 @@ else
   AGENT_HOME=/usr/lib/servitals-agent
 fi
 UNIT=servitals-agent.service
+# shellcheck source=/dev/null
+. "$AGENT_HOME/lib/api.sh"   # load_credentials, hub_args
 
 die() { echo "servitals-agent: $*" >&2; exit 1; }
 
@@ -166,8 +168,6 @@ cmd_link() {
   STATE=$WORK_DIR
   # shellcheck source=/dev/null
   . "$AGENT_HOME/lib/log.sh"
-  # shellcheck source=/dev/null
-  . "$AGENT_HOME/lib/api.sh"
   hub_args
   secret=$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')
   host=$(hostname 2>/dev/null | tr -d '\000-\037\177' | head -c 64)
@@ -216,17 +216,10 @@ cmd_link() {
   echo "Not your account? Run: sudo servitals-agent unlink"
 }
 
-# HUB_URL, NODE_ID and NODE_SECRET from the credentials file, parsed as the agent does
-read_credentials() {
-  # shellcheck source=/dev/null
-  . "$AGENT_HOME/lib/api.sh"
-  load_credentials "$CREDENTIALS_FILE" || true
-}
-
 cmd_unlink() {
   [ -e "$CREDENTIALS_FILE" ] || die "not paired: nothing to unlink"
   [ -r "$CREDENTIALS_FILE" ] || die "run with sudo to change $CREDENTIALS_FILE"
-  read_credentials
+  load_credentials "$CREDENTIALS_FILE" || true
   "${SYSTEMCTL:-systemctl}" disable --now servitals-agent.service >/dev/null 2>&1 || true
   rm -f "$CREDENTIALS_FILE" || die "could not remove $CREDENTIALS_FILE"
   # remembered, so that upgrading the hub package does not pair this agent again
@@ -237,7 +230,7 @@ cmd_unlink() {
 
 cmd_status() {
   local at="" status="" err=""
-  read_credentials
+  load_credentials "$CREDENTIALS_FILE" || true
   if [ -e "$CREDENTIALS_FILE" ] && [ ! -r "$CREDENTIALS_FILE" ]; then
     echo "hub:       (run with sudo to read $CREDENTIALS_FILE)"
   else

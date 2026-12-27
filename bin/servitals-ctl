@@ -139,19 +139,27 @@ env_get() {  # file key -> value of the last KEY= line, quotes and CR removed; n
     | tr -d '\r' | sed -e "s/^'\(.*\)'$/\1/" -e 's/^"\(.*\)"$/\1/'
 }
 
-env_set() {  # file key value: replace KEY= (or a commented "# KEY=") line, else append
-  local f=$1 k=$2 v=$3 tmp line done=0
-  tmp=$(mktemp "$f.XXXXXX")
+# each KEY= (or a commented "# KEY=") line replaced once, else appended; one
+# atomic rewrite. Pure bash: a secret given to sed or grep would sit on its
+# command line, readable in /proc/*/cmdline by any local user.
+env_set() {  # file KEY value [KEY value]...
+  atomic_write "$1" env_rewrite "$@"
+}
+env_rewrite() {  # file KEY value...: prints env_set's result
+  local f=$1 line i
+  shift
+  local -a kv=("$@") seen=()
   while IFS= read -r line || [ -n "$line" ]; do
-    if [ "$done" = 0 ] && { [[ $line == "$k="* ]] || [[ $line == "# $k="* ]]; }; then
-      printf '%s=%s\n' "$k" "$v"; done=1
-    else
-      printf '%s\n' "$line"
-    fi
-  done < "$f" > "$tmp"
-  [ "$done" = 1 ] || printf '%s=%s\n' "$k" "$v" >> "$tmp"
-  chmod --reference="$f" "$tmp"; chown --reference="$f" "$tmp" 2>/dev/null || true
-  mv "$tmp" "$f"
+    for ((i = 0; i < ${#kv[@]}; i += 2)); do
+      if [ -z "${seen[i]:-}" ] && { [[ $line == "${kv[i]}="* ]] || [[ $line == "# ${kv[i]}="* ]]; }; then
+        line="${kv[i]}=${kv[i+1]}"; seen[i]=1; break
+      fi
+    done
+    printf '%s\n' "$line"
+  done < "$f"
+  for ((i = 0; i < ${#kv[@]}; i += 2)); do
+    [ -n "${seen[i]:-}" ] || printf '%s=%s\n' "${kv[i]}" "${kv[i+1]}"
+  done
 }
 
 copy_state() {  # src name: into DATA_DIR, owned like DATA_DIR, private
@@ -255,8 +263,7 @@ nodes_js() {  # run the node store CLI, then give the file back to the hub's use
   return "$rc"
 }
 
-# true when file $1 has the line $2. Like env_set, pure bash: a secret given to
-# grep or sed would sit on its command line, readable in /proc/*/cmdline by anyone.
+# true when file $1 has the line $2; pure bash, like env_set
 env_has() {  # file KEY=value
   local line
   while IFS= read -r line || [ -n "$line" ]; do [ "$line" != "$2" ] || return 0; done < "$1"
@@ -266,12 +273,10 @@ env_has() {  # file KEY=value
 # rotate one node's secret. The hub's own agent gets the new secret at once;
 # every other server needs the printed join line within 24 hours.
 rotate_node() {  # id
-  local id=$1 out secret entry is_local name creds="$ETC_DIR/agent-credentials.env" f
+  local id=$1 out secret is_local name creds="$ETC_DIR/agent-credentials.env" f
   out=$(nodes_js rotate "$id") || exit 1
   secret=$(jq -r .secret <<< "$out")
-  entry=$(nodes_js list | jq -c --arg id "$id" 'first(.[] | select(.id == $id))')
-  is_local=$(jq -r .local <<< "$entry")
-  name=$(jq -r .name <<< "$entry")
+  { read -r is_local; read -r name; } < <(nodes_js list | jq -r --arg id "$id" 'first(.[] | select(.id == $id)) | .local, .name') || true
   if [ "$is_local" = true ]; then
     for f in "$creds" "$DATA_DIR/local-agent.env"; do
       if [ -f "$f" ] && env_has "$f" "NODE_ID=$id"; then
@@ -515,8 +520,7 @@ restore_local_agent() {
   id=$(sed -n 's/^NODE_ID=//p' "$local_env"); secret=$(sed -n 's/^NODE_SECRET=//p' "$local_env")
   [[ $id =~ ^[a-z2-7]{12}$ && $secret =~ ^[0-9a-f]{64}$ ]] || return 0
   if ! env_has "$creds" "NODE_ID=$id" || ! env_has "$creds" "NODE_SECRET=$secret"; then
-    env_set "$creds" NODE_ID "$id"
-    env_set "$creds" NODE_SECRET "$secret"
+    env_set "$creds" NODE_ID "$id" NODE_SECRET "$secret"
     "${SYSTEMCTL:-systemctl}" try-restart servitals-agent.service >/dev/null 2>&1 || true
     echo "the hub's own agent now uses the restored credentials"
   fi
