@@ -37,8 +37,11 @@ function createNodeStore(file) {
     return nodes;
   }
 
+  // write the changed list; when the write fails, memory goes back to the last saved copy,
+  // so a change that never reached the file cannot linger (and be saved later)
   function save() {
-    writeFileAtomic(file, JSON.stringify(nodes, null, 2) + "\n", 0o600);
+    try { writeFileAtomic(file, JSON.stringify(nodes, null, 2) + "\n", 0o600); }
+    catch (e) { mtime = -2; load(); throw e; }
     mtime = fs.statSync(file).mtimeMs;
   }
 

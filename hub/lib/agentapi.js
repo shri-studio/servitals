@@ -53,13 +53,16 @@ function createAgentApi({ nodes, log, onSnapshot, maxBody = 256 * 1024, now = Da
       }
     } catch (_) { /* first start, or an unreadable file: the skew window still bounds replays */ }
   }
-  // never backwards: two overlapping requests can pass the replay check in one
-  // order and finish reading their bodies in the other
+  // the replay check again, now that the body is read: an overlapping request (a copy
+  // sent while the original was still in flight) may have been accepted meanwhile.
+  // false: refuse it; the mark never moves back
   function acceptTs(key, ts) {
-    lastTs.set(key, Math.max(lastTs.get(key) || 0, ts));
-    if (!replayFile) return;
+    if (ts <= (lastTs.get(key) || 0)) return false;
+    lastTs.set(key, ts);
+    if (!replayFile) return true;
     try { writeFileAtomic(replayFile, JSON.stringify(Object.fromEntries(lastTs)), 0o600); }
     catch (e) { log.warn("api.replay_write_failed", { error: e.code || String(e) }); }
+    return true;
   }
   const failures = new Map();   // client address -> { n, until }
   function failed(ip) {
@@ -71,7 +74,8 @@ function createAgentApi({ nodes, log, onSnapshot, maxBody = 256 * 1024, now = Da
     if (failures.size > FAIL_TRACKED) trimFailures(t);
   }
   // bounded memory under a flood from many addresses: expired entries go first,
-  // then the oldest that are not blocked, so a flood never lifts an earned limit
+  // then the oldest that are not blocked, so a flood lifts an earned limit only once every
+  // tracked address is blocked (memory stays bounded)
   function trimFailures(t) {
     for (const drop of [(f) => f.until < t, (f) => f.n < FAIL_LIMIT, () => true]) {
       for (const [k, f] of failures) {
@@ -167,7 +171,7 @@ function createAgentApi({ nodes, log, onSnapshot, maxBody = 256 * 1024, now = Da
       try { raw = JSON.parse(body.toString("utf8")); } catch (_) { raw = undefined; }
       const checked = validate(raw);
       if (!checked.ok) return fail(res, 422, "invalid_snapshot", { body: { path: checked.path } });
-      acceptTs(key, ts);
+      if (!acceptTs(key, ts)) return fail(res, 401, "replay");
       lastPush.set(id, hubMs);
       if (!seen.has(id)) { seen.add(id); log.info("api.first_push", { node: id }); }
       onSnapshot(id, checked.value);
@@ -181,7 +185,7 @@ function createAgentApi({ nodes, log, onSnapshot, maxBody = 256 * 1024, now = Da
       return reply(res, 200, secret, tsRaw, { ok: true });
     }
 
-    acceptTs(key, ts);
+    if (!acceptTs(key, ts)) return fail(res, 401, "replay");
     const prev = waiters.get(id);
     if (prev) finishWait(id, prev, 204);   // a reconnecting agent is never locked out
     const w = { res, secret, ts: tsRaw };

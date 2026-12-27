@@ -113,3 +113,16 @@ test("add keeps each tag once, as setTags does", () => {
   const { id } = store.add("web1", ["web", "web", "eu"]);
   assert.deepStrictEqual(store.list().find((n) => n.id === id).tags, ["web", "eu"]);
 });
+
+test("a node whose save failed is not kept in memory: a retry adds it once", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sv-nodes-"));
+  const store = createNodeStore(path.join(dir, "nodes.json"));
+  store.ensureLocal("hub");
+  const before = store.list().length;
+  fs.chmodSync(dir, 0o500);
+  try { assert.throws(() => store.add("nas")); } finally { fs.chmodSync(dir, 0o700); }
+  assert.strictEqual(store.list().length, before, "the failed add left nothing behind");
+  store.add("nas");
+  assert.strictEqual(store.list().length, before + 1);
+  fs.rmSync(dir, { recursive: true, force: true });
+});

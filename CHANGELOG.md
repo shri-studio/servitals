@@ -170,9 +170,12 @@ All notable changes to this project are documented here. The format follows
   save answers `413` when it is too large.
 - A malformed session cookie or container name answers 400 or the login
   page instead of 500.
-- Agent API: two overlapping requests from one node never move its replay
-  mark back, so a captured request stays refused; a flood of failing
-  addresses no longer resets the slow-down of an address that earned it.
+- Agent API: a captured request sent again while the original is still in
+  flight is refused, and overlapping requests never move the replay mark
+  back; a flood of failing addresses no longer resets the slow-down of an
+  address that earned it while unblocked entries remain to drop.
+- A node whose save failed (a full disk) is not kept in memory, so retrying
+  an approval adds it once.
 - Linking: an approval the hub fails to save leaves the code usable, so the
   person can try again instead of the agent waiting out ten minutes; tags
   given twice when linking are kept once.

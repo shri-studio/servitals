@@ -571,6 +571,17 @@ test("overlapping waits never move the replay mark back: the newer timestamp sta
   api.close();
 });
 
+test("a captured request replayed while the original is still in flight is refused", async () => {
+  const api = inProcess();
+  const t = Date.now();
+  const first = fakeCall(api, { ts: t }), copy = fakeCall(api, { ts: t });
+  first.finish(); await tick();
+  copy.finish();
+  const r = await copy.res.answer;
+  assert.deepStrictEqual([r.status, JSON.parse(r.body).error], [401, "replay"]);
+  api.close();
+});
+
 test("a flood of failing addresses does not reset the limit of one that earned it", () => {
   let t = 1e12;
   const api = inProcess({ now: () => t });
