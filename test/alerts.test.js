@@ -20,7 +20,8 @@ function setup() {
   return { c, a, events, dir };
 }
 const N = { id: "nodeaaaaaaaa", name: "nas", tags: [] };
-const view = (extra) => ({ interval: 60, ...extra });
+// a push every 10 minutes: the tests skip ahead minutes at a time without a gap
+const view = (extra) => ({ interval: 600, ...extra });
 const kinds = (events) => events.map((e) => `${e.kind}:${e.rule}${e.sub ? ":" + e.sub : ""}`);
 
 test("the default rules are the ones spec 8.2 lists", () => {
@@ -360,4 +361,71 @@ test("a resolve or a repeat carries the severity the alert fired with, also when
   assert.deepStrictEqual([a.firing()[0].severity, a.badges()[N.id].worst], ["info", "info"], "the page shows it as it fired");
   c.at(24 * 60 + 1); a.evaluate(N, view({ ubuntu: { security: 0 } }));
   assert.deepStrictEqual(events.map((e) => `${e.kind}:${e.severity}`), ["firing:info", "repeat:info", "resolved:info"]);
+});
+
+test("a gap in the pushes (the server was off) restarts a rule's wait: no firing on a condition nobody saw hold", () => {
+  const { c, a, events } = setup();
+  const cpu = (usage, extra) => view({ cpu: { usage }, interval: 60, ...extra });
+  c.at(0); a.evaluate(N, cpu(99));
+  c.at(1); a.evaluate(N, cpu(99));
+  c.at(16); a.evaluate(N, cpu(99));                     // 15 minutes of silence between
+  assert.deepStrictEqual(kinds(events), [], "the wait starts again after the gap");
+  for (let m = 17; m <= 30; m++) { c.at(m); a.evaluate(N, cpu(99)); }
+  assert.deepStrictEqual(kinds(events), [], "14 minutes held since the gap");
+  c.at(31); a.evaluate(N, cpu(99));
+  assert.deepStrictEqual(kinds(events), ["firing:cpu"], "15 minutes seen, in one stretch");
+  // a push a little late is not a gap: within three intervals, as the fleet calls a server online
+  const s = setup();
+  s.c.at(0); s.a.evaluate(N, cpu(99, { interval: 300 }));
+  s.c.at(14); s.a.evaluate(N, cpu(99, { interval: 300 }));
+  s.c.at(15); s.a.evaluate(N, cpu(99, { interval: 300 }));
+  assert.deepStrictEqual(kinds(s.events), ["firing:cpu"]);
+});
+
+test("state.json carries a version: an older file (none) is read, a newer one is left alone and not overwritten", () => {
+  const { c, a, dir } = setup();
+  c.at(0); a.evaluate(N, view({ ubuntu: { rebootRequired: true } }));
+  const file = path.join(dir, "state.json");
+  const saved = JSON.parse(fs.readFileSync(file, "utf8"));
+  assert.strictEqual(saved.version, 1);
+  delete saved.version;                                  // a file from before versions
+  fs.writeFileSync(file, JSON.stringify(saved));
+  assert.deepStrictEqual(createAlerts(dir, { now: c.now }).firing().map((f) => f.rule), ["reboot_required"]);
+  const newer = JSON.stringify({ ...saved, version: 2, instances: { x: { rule: "cpu", node: N.id, state: "firing", shape: "new" } } });
+  fs.writeFileSync(file, newer);
+  const warned = [];
+  const b = createAlerts(dir, { now: c.now, warn: (e) => warned.push(e) });
+  assert.deepStrictEqual(b.firing(), [], "a shape it does not know is not read");
+  assert.ok(warned.includes("alerts.state_newer"));
+  c.at(1); b.evaluate(N, view({ ubuntu: { rebootRequired: true } }));
+  b.mute({ node: N.id, until: c.t + MIN });
+  assert.strictEqual(fs.readFileSync(file, "utf8"), newer, "kept for the newer hub");
+  assert.strictEqual(b.firing().length, 1, "judged all the same, in memory");
+});
+
+test("a mute request is checked in the engine: a known rule or node, for or until, at most a year", () => {
+  const { parseMute } = require("../hub/lib/alerts");
+  const now = 1790000000000, YEAR = 366 * 24 * 60 * MIN;
+  const ctx = { ruleIds: ["cpu", "memory"], hasNode: (id) => id === N.id, now };
+  assert.deepStrictEqual(parseMute({ rule: "cpu", for: 60000 }, ctx), { mute: { rule: "cpu", until: now + 60000 } });
+  assert.deepStrictEqual(parseMute({ node: N.id, until: now + 5 }, ctx), { mute: { node: N.id, until: now + 5 } });
+  assert.deepStrictEqual(parseMute({ rule: "c_gone", until: 0 }, ctx), { mute: { rule: "c_gone", until: 0 } }, "an unmute of a rule removed since");
+  for (const bad of [null, "x", {}, { until: now + 5 }, { rule: "c_gone", for: 1000 }, { rule: "c_gone", until: now + 5 },
+    { rule: "BAD ID", until: 0 }, { node: "nope", for: 1000 }, { rule: "cpu", node: "nope", for: 1000 },
+    { rule: "cpu", for: 0 }, { rule: "cpu", for: "60000" }, { rule: "cpu", for: YEAR + 1 }, { rule: "cpu", for: 1000, until: now + 5 },
+    { rule: "cpu", until: now + YEAR + 1 }, { rule: "cpu", until: "soon" }, { rule: "cpu" }]) {
+    assert.match(parseMute(bad, ctx).error || "", /known rule or node/, JSON.stringify(bad));
+  }
+});
+
+test("memory is judged as the page shows it, a whole percent: 89.6% is 90% and meets 90", () => {
+  const { valuesOf } = require("../hub/lib/alerts");
+  assert.deepStrictEqual(valuesOf("mem", { mem: { total: 1000, used: 896 } }, new Set()), [{ sub: "", value: 90 }]);
+  assert.deepStrictEqual(valuesOf("mem", { mem: { total: 1000, used: 894 } }, new Set()), [{ sub: "", value: 89 }]);
+});
+
+test("the engine checks a mute request against its own rules and clock", () => {
+  const { c, a } = setupWith([{ id: "c_ups", name: "ups", metric: "security_updates", op: ">=", threshold: 1, for: 0, clear: null, severity: "info" }]);
+  assert.deepStrictEqual(a.parseMute({ rule: "c_ups", for: MIN }, () => false), { mute: { rule: "c_ups", until: c.t + MIN } });
+  assert.ok(a.parseMute({ node: "nodebbbbbbbb", for: MIN }, () => false).error);
 });

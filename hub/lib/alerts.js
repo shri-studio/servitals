@@ -13,15 +13,18 @@
  * State and mutes live in <dir>/state.json, every event in <dir>/events.jsonl (the
  * alert log, the last 1000).
  *   createAlerts(dir, { now, onEvent, warn, rules }) → { evaluate(node, view), check(nodes), setRules(rules), ruleIds(),
- *     firing(), recent(n), mute({ rule | node, until }), mutes(), badges(), forget(node), log(event) }
+ *     firing(), recent(n), parseMute(body, hasNode), mute({ rule | node, until }), mutes(), badges(), forget(node), log(event) }
  */
 const fs = require("fs");
 const path = require("path");
 const { writeFileAtomic } = require("./fsutil");
+const { status } = require("./fleet");
 
 const MIN = 60000;
 const DAY = 24 * 60 * MIN;
 const LOG_MAX = 1000;
+const STATE_VERSION = 1;   // the shape of state.json; a file without one is version 1
+const YEAR = 366 * DAY;
 const rule = (id, metric, threshold, forMin, severity, extra = {}) =>
   ({ id, metric, op: ">=", threshold, for: forMin * MIN, clear: null, severity, repeat: DAY, ...extra });
 const DEFAULT_RULES = [
@@ -41,6 +44,7 @@ const isObj = (o) => o !== null && typeof o === "object" && !Array.isArray(o);
 const OPS = { ">=": (a, b) => a >= b, "<=": (a, b) => a <= b, "==": (a, b) => a === b };
 const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
+// mem is a whole percent, as the page shows it (89.6% is 90% and meets 90).
 // a metric's values in a node's view: [{ sub, value }], or null when the push lacks the
 // group (a crashed docker daemon sends [], a dropped group or a failed sensor read sends
 // nothing): then the rule's alerts stay as they are. Only a real list ends one: a disk
@@ -49,7 +53,7 @@ function valuesOf(metric, v, running) {
   switch (metric) {
     case "disk.used": return Array.isArray(v.disks)
       ? v.disks.filter((d) => d.mounted !== false && num(d.pct) !== null).map((d) => ({ sub: d.mount, value: d.pct })) : null;
-    case "mem": return v.mem && num(v.mem.total) > 0 && num(v.mem.used) !== null ? [{ sub: "", value: Math.round((v.mem.used * 1000) / v.mem.total) / 10 }] : null;
+    case "mem": return v.mem && num(v.mem.total) > 0 && num(v.mem.used) !== null ? [{ sub: "", value: Math.round((v.mem.used * 100) / v.mem.total) }] : null;
     case "cpu": return v.cpu && num(v.cpu.usage) !== null ? [{ sub: "", value: v.cpu.usage }] : null;
     case "temp": return v.temp && num(v.temp.package) !== null ? [{ sub: "", value: v.temp.package }] : null;
     // a container counts once it was seen running: down while not running, or unhealthy
@@ -81,11 +85,17 @@ function createAlerts(dir, { now = Date.now, onEvent = () => {}, warn = () => {}
   fs.mkdirSync(dir, { recursive: true });
   const stateFile = path.join(dir, "state.json"), logFile = path.join(dir, "events.jsonl");
   let st = { instances: {}, running: {}, mutes: { rules: {}, nodes: {} } };
+  // a state file of a newer hub (a downgrade) is neither read nor overwritten: the alerts
+  // start empty and live in memory, and the newer hub finds its file as it left it
+  let keep = false;
   try {
     const f = JSON.parse(fs.readFileSync(stateFile, "utf8"));
-    if (isObj(f.instances)) st.instances = f.instances;
-    if (isObj(f.running)) st.running = f.running;
-    if (isObj(f.mutes) && isObj(f.mutes.rules) && isObj(f.mutes.nodes)) st.mutes = f.mutes;
+    if (f.version !== undefined && f.version !== STATE_VERSION) { keep = true; warn("alerts.state_newer", { version: f.version }); }
+    else {
+      if (isObj(f.instances)) st.instances = f.instances;
+      if (isObj(f.running)) st.running = f.running;
+      if (isObj(f.mutes) && isObj(f.mutes.rules) && isObj(f.mutes.nodes)) st.mutes = f.mutes;
+    }
   } catch (_) { /* first start */ }
   // the log, a line at a time: a line torn by a crash is skipped, not the whole log
   let events = [];
@@ -96,11 +106,12 @@ function createAlerts(dir, { now = Date.now, onEvent = () => {}, warn = () => {}
     }
     events = events.slice(-LOG_MAX);
   } catch (_) { /* none yet */ }
-  // state is written when it changed; a value that moves on every push is not state
+  // state is written when it changed; what moves on every push (the value, when it was
+  // last seen) is not state
   let saved = "";
   const save = () => {
-    const text = JSON.stringify(st, (k, v) => (k === "value" ? undefined : v));
-    if (text === saved) return;
+    const text = JSON.stringify({ version: STATE_VERSION, ...st }, (k, v) => (k === "value" || k === "seen" ? undefined : v));
+    if (keep || text === saved) return;
     writeFileAtomic(stateFile, text);
     saved = text;
   };
@@ -138,8 +149,10 @@ function createAlerts(dir, { now = Date.now, onEvent = () => {}, warn = () => {}
     if (!inst.notified && !quiet(inst, r, t)) { tell("firing", inst, r, t); inst.notified = true; inst.lastNotified = t; }
     else if (inst.notified && t - inst.lastNotified >= r.repeat && !quiet(inst, r, t)) { tell("repeat", inst, r, t); inst.lastNotified = t; }
   }
-  // one instance, one value (null: its disk or container is gone, so it ends)
-  function judge(r, node, sub, value, t) {
+  // one instance, one value (null: its disk or container is gone, so it ends). interval (s):
+  // judged from a push, whose rule waits out its time only over pushes seen while the node
+  // was online; after a gap (or a hub restart) the wait starts again
+  function judge(r, node, sub, value, t, interval) {
     const key = `${r.id}|${node.id}|${sub}`;
     let inst = st.instances[key];
     const holds = value !== null && OPS[r.op](value, r.threshold);
@@ -160,7 +173,8 @@ function createAlerts(dir, { now = Date.now, onEvent = () => {}, warn = () => {}
       return;
     }
     if (!holds) { delete st.instances[key]; return; }
-    if (inst.state === "ok") { inst.state = "pending"; inst.since = t; }
+    if (inst.state === "ok" || (interval !== undefined && status(inst.seen, interval, t) !== "online")) { inst.state = "pending"; inst.since = t; }
+    inst.seen = t;
     if (t - inst.since >= r.for) {
       inst.state = "firing"; inst.firedAt = t; inst.severity = r.severity; inst.threshold = r.threshold;
       inst.notified = tell("firing", inst, r, t);
@@ -212,7 +226,7 @@ function createAlerts(dir, { now = Date.now, onEvent = () => {}, warn = () => {}
         if (vals === null) continue;   // the push lacks the group: its alerts stay as they are
         if (r.sub) vals = vals.filter((x) => x.sub === r.sub);
         const seen = new Set(vals.map((x) => x.sub));
-        for (const x of vals) judge(r, node, x.sub, x.value, t);
+        for (const x of vals) judge(r, node, x.sub, x.value, t, v.interval);
         for (const inst of Object.values(st.instances)) {
           if (inst.rule === r.id && inst.node === node.id && !seen.has(inst.sub)) judge(r, node, inst.sub, null, t);
         }
@@ -254,6 +268,8 @@ function createAlerts(dir, { now = Date.now, onEvent = () => {}, warn = () => {}
       });
     },
     recent(n = 50) { return events.slice(-n).reverse(); },
+    // a mute request checked against the rules there are (parseMute below)
+    parseMute(body, hasNode) { return parseMute(body, { ruleIds: rules.map((r) => r.id), hasNode, now: now() }); },
     // a mute until now or earlier is an unmute
     mute({ rule: id, node, until }) {
       if (!id && !node) throw new Error("mute needs a rule or a node");
@@ -307,4 +323,21 @@ function createAlerts(dir, { now = Date.now, onEvent = () => {}, warn = () => {}
   };
 }
 
-module.exports = { createAlerts, DEFAULT_RULES, valuesOf, forNode, SEVERITY, isObj, MIN, DAY };
+// a mute request (POST /__ctl/alerts/mute): { rule | node, for (ms) | until (ms since 1970) },
+// at most a year ahead; until now or earlier unmutes, also a rule removed since (its mute went
+// with it). ruleIds: the rules there are; hasNode(id): a known node. → { mute } or { error }
+function parseMute(b, { ruleIds, hasNode, now }) {
+  b = isObj(b) ? b : {};
+  const unmute = b.for === undefined && Number(b.until) <= now;
+  const okRule = typeof b.rule === "string" && (ruleIds.includes(b.rule) || (unmute && /^[a-z0-9_]{1,32}$/.test(b.rule)));
+  const okNode = typeof b.node === "string" && !!hasNode(b.node);
+  const okFor = b.for === undefined || (typeof b.for === "number" && b.for > 0 && b.for <= YEAR);
+  const until = b.for !== undefined ? now + b.for : Number(b.until);
+  if ((!okRule && !okNode) || (b.rule !== undefined && !okRule) || (b.node !== undefined && !okNode)
+      || !okFor || (b.for !== undefined && b.until !== undefined) || !Number.isFinite(until) || until > now + YEAR) {
+    return { error: "mute needs a known rule or node, and for (ms, at most a year) or until (ms, at most a year ahead)" };
+  }
+  return { mute: okRule ? { rule: b.rule, until } : { node: b.node, until } };
+}
+
+module.exports = { createAlerts, parseMute, DEFAULT_RULES, valuesOf, forNode, SEVERITY, isObj, MIN, DAY };

@@ -846,21 +846,10 @@ async function handle(req, res) {
     if (req.method === "POST" && pathname === "/__ctl/alerts/mute") {
       const { code, error, body } = await readJson(req, 1024);
       if (code) return json(code, { error });
-      const b = body && typeof body === "object" ? body : {};
-      // a rule there is; an unmute also for one removed since (its mute went with it)
-      const unmute = b.for === undefined && Number(b.until) <= Date.now();
-      const okRule = typeof b.rule === "string" && (alerts.ruleIds().includes(b.rule) || (unmute && /^[a-z0-9_]{1,32}$/.test(b.rule)));
-      const okNode = typeof b.node === "string" && !!nodes.get(b.node);
-      const YEAR = 366 * 86400000;
-      const okFor = b.for === undefined || (typeof b.for === "number" && b.for > 0 && b.for <= YEAR);
-      const until = b.for !== undefined ? Date.now() + b.for : Number(b.until);
-      if ((!okRule && !okNode) || (b.rule !== undefined && !okRule) || (b.node !== undefined && !okNode)
-          || !okFor || (b.for !== undefined && b.until !== undefined)
-          || !Number.isFinite(until) || until > Date.now() + YEAR) {
-        return json(400, { error: "mute needs a known rule or node, and for (ms, at most a year) or until (ms, at most a year ahead)" });
-      }
-      alerts.mute(okRule ? { rule: b.rule, until } : { node: b.node, until });
-      log.audit("alert.muted", { ip, ...(okRule ? { rule: b.rule } : { node: b.node }), until });
+      const m = alerts.parseMute(body, (id) => !!nodes.get(id));
+      if (m.error) return json(400, { error: m.error });
+      alerts.mute(m.mute);
+      log.audit("alert.muted", { ip, ...m.mute });
       return json(200, { ok: true });
     }
 
