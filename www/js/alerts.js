@@ -79,14 +79,15 @@ function alertsHtml(d, names) {
 // fetch and draw; a late answer never draws over a newer one
 async function loadAlerts() {
   const seq = ++alertsSeq;
-  let d = null, gone = false;
+  let d = null, state = "down";
   try {
     const r = await fetch("/__ctl/alerts?t=" + Date.now());
-    gone = hubStateOf(r) === "login";   // the session ended: say so, not "could not load"
-    d = r.ok && !gone ? await r.json() : null;
+    state = hubStateOf(r);   // the session ended or the hub refused: say so, not "could not load"
+    d = r.ok && state === "ok" ? await r.json() : null;
   } catch (e) { d = null; }
   if (seq !== alertsSeq) return;
-  if (!d) { $("#alerts-body").innerHTML = `<div class="muted">${esc(gone ? tr("status.loggedOut") : tr("alerts.failed"))}</div>`; return; }
+  const why = state === "login" ? tr("status.loggedOut") : state === "refused" ? tr("status.refused") : tr("alerts.failed");
+  if (!d) { $("#alerts-body").innerHTML = `<div class="muted">${esc(why)}</div>`; return; }
   const names = Object.fromEntries(fleetNodes.map(n => [n.id, n.name]));
   alertRuleInfo = d.rules && typeof d.rules === "object" ? d.rules : {};
   $("#alerts-body").innerHTML = alertsHtml(d, names);

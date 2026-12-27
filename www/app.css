@@ -520,10 +520,6 @@ button.svc-main { width: 100%; background: none; border: 0; font: inherit; color
 .modal .geo-results { margin-top: 6px; }
 #overlay .modal .geo-results button { display: block; width: 100%; text-align: left; white-space: normal; border: 0; background: none; padding: 3px 6px; color: var(--fg); }
 #overlay .modal .geo-results button:hover, #overlay .modal .geo-results button:focus-visible { background: var(--track); color: var(--fg-bright); }
-.modal textarea {
-  width: 100%; height: 160px; background: var(--bg); border: var(--border-w, 1px) solid var(--border);
-  color: var(--fg); font-family: inherit; font-size: 12px; padding: 8px; margin-top: 8px;
-}
 .hidden { display: none !important; }
 /* what used to be style attributes (a strict CSP allows none) */
 .row.mt8 { margin-top: 8px; }

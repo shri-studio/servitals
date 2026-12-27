@@ -1588,3 +1588,7 @@ test("small page edges: shares round at their ends, a bad forecast date, the the
   for (const status of ["discharging", "DISCHARGING", " Discharging"]) assert.match(hardwareHtml({ battery: { capacity: 15, status } }), /hl-red/, status);
   assert.doesNotMatch(pageSrc("cardValue"), /"↻"/, "the mark comes from the dictionary");
 });
+
+test("the alerts view says when the hub refused this browser, as the status line does", () => {
+  assert.match(pageSrc("loadAlerts"), /state === "refused" \? tr\("status\.refused"\)/);
+});
