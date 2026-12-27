@@ -162,6 +162,22 @@ All notable changes to this project are documented here. The format follows
   resends a too-large snapshot without its lists.
 
 ### Fixed
+- Alerts: a rule waiting out its time (for example 15 minutes of high CPU)
+  counted the time across a gap in the pushes, so a server back after being
+  off fired at once on a condition nobody saw hold. The wait now runs only over
+  pushes that arrive while the server is online (within three intervals); a
+  gap, or a hub restart, starts it again.
+- Alerts: memory is judged as the page shows it, a whole percent, so 89.6%
+  (shown as 90%) meets a threshold of 90.
+- Alerts: `state.json` now carries a version. A file without one is read as
+  before; one written by a newer hub (after a downgrade) is neither read nor
+  overwritten, and the alerts start empty.
+- Alert channels: messages waiting to be sent, and the one being tried again,
+  survive a restart (kept in `notify-state.json`, at most 100 per channel) and
+  are sent after the start; the one under way at a stop may arrive twice.
+- Email channels: the "to" field refused addresses with an apostrophe
+  (`o'brien@example.org`) that the mail client sends to; both now use one
+  address check.
 - After an upgrade a browser could pair the new page with scripts and the
   word list it had kept from before, showing raw keys such as `panel.hist`
   and settings without the new panels. The hub now names every file the
