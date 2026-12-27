@@ -39,6 +39,13 @@ ETC_DIR="${ETC_DIR:-/etc/servitals}"
 
 die() { echo "servitals-ctl: $*" >&2; exit 1; }
 docker_checkout() { [ "$DATA_DIR" -ef "$ROOT/data" ]; }   # the state of a Docker install's checkout
+# the conf.d the hub reads: CONFD_DIR in hub.env, else the checkout's conf.d that
+# the Docker gateway mounts, else /etc/servitals/conf.d
+confd_dir() {
+  local d
+  d=$(env_get "$ETC_DIR/hub.env" CONFD_DIR 2>/dev/null || true)
+  if [ -n "$d" ]; then echo "$d"; elif docker_checkout; then echo "$ROOT/conf.d"; else echo "$ETC_DIR/conf.d"; fi
+}
 
 # replace $1 atomically with what the command after it prints, keeping the file's
 # mode; when the command fails, the file stays as it was
@@ -402,7 +409,7 @@ backup_passphrase() {  # [twice]
 }
 
 cmd_backup() {
-  local encrypt=0 auto=0 out="" pass
+  local encrypt=0 auto=0 out="" pass confd
   case "${1:-}" in
     enable)
       install -d -m 700 "$DATA_DIR/backups"
@@ -450,7 +457,8 @@ cmd_backup() {
       fi
     done
   if [ -r "$ETC_DIR/hub.env" ]; then cp -p "$ETC_DIR/hub.env" "$BACKUP_DIR/etc/"; fi
-  if [ -d "$ETC_DIR/conf.d" ]; then cp -rp "$ETC_DIR/conf.d" "$BACKUP_DIR/etc/"; fi
+  confd=$(confd_dir)
+  if [ -d "$confd" ]; then cp -rp "$confd/." "$BACKUP_DIR/etc/conf.d"; fi
   jq -n --arg v "$(sv_version)" --arg h "$(hostname 2>/dev/null || echo unknown)" --arg t "$(date -u +%FT%TZ)" \
     '{format: 1, version: $v, created: $t, host: $h}' > "$BACKUP_DIR/manifest.json"
   # written next to its place and renamed: a backup that fails leaves nothing behind
@@ -486,7 +494,7 @@ check_members() {  # archive.tar.gz
 }
 
 cmd_restore() {
-  local with_etc=0 stopped=0 in="" pass made here keep archive
+  local with_etc=0 stopped=0 in="" pass made here keep archive etc_failed=""
   local usage="usage: servitals-ctl restore [--etc] [--stopped] <file>"
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -539,7 +547,12 @@ cmd_restore() {
   find "$NEW_DIR" -mindepth 1 -exec chown --reference="$DATA_DIR" {} + 2>/dev/null || true
   rm -rf "$NEW_DIR/backups"   # the backups directory is never replaced
 
-  [ "$stopped" = 1 ] || hub_stop
+  if [ "$stopped" = 1 ]; then
+    ! "${SYSTEMCTL:-systemctl}" is-active --quiet "$UNIT" 2>/dev/null ||
+      die "$UNIT is running; --stopped is for a hub stopped by hand (Docker). Leave it out"
+  else
+    hub_stop
+  fi
   keep=$(mktemp -d "$DATA_DIR.before-restore-$(date +%Y%m%d-%H%M%S)-XXXX")   # 0700, never an old one
   # from here on only mv; on any failure the old state goes back and the hub starts again
   if ! { find "$DATA_DIR" -mindepth 1 -maxdepth 1 ! -name backups -exec mv -t "$keep" {} + &&
@@ -549,14 +562,16 @@ cmd_restore() {
     [ "$stopped" = 1 ] || hub_start || true
     die "the restore failed; the state before it is back"
   fi
-  if [ "$with_etc" = 1 ]; then restore_etc "$RESTORE_DIR/x/etc" "$keep/etc"; fi
-  restore_local_agent
-  keep_newest 3 "$DATA_DIR".before-restore-[0-9]*-[0-9]*-????   # the 3 newest safety copies stay
+  # the state is in place: whatever fails now, the hub starts again and the admin is told
+  if [ "$with_etc" = 1 ]; then restore_etc "$RESTORE_DIR/x/etc" "$keep/etc" || etc_failed=1; fi
+  restore_local_agent || true
   [ "$stopped" = 1 ] || hub_start || die "restored $in, but the hub did not start again: journalctl -u servitals"
+  [ -z "$etc_failed" ] || die "restored the state from $in, but not all of /etc/servitals; the files before it are in $keep/etc"
   echo "restored $in (made by servitals $made)$([ "$with_etc" = 1 ] && echo ", with /etc/servitals")"
   [ "$stopped" != 1 ] || echo "start the hub again: docker compose start gateway (or however it runs here)"
   echo "the state before the restore is in $keep"
   if [ -d "$keep/etc" ]; then echo "and the files of $ETC_DIR before it in $keep/etc"; fi
+  keep_newest 3 "$DATA_DIR".before-restore-[0-9]*-[0-9]*-???? || true   # the 3 newest safety copies stay
 }
 
 # stop the hub and make sure it is stopped: a hub still running would write its
@@ -573,23 +588,24 @@ hub_start() {  # and true only when it runs
 }
 
 # with --etc: hub.env and conf.d from the backup, conf.d replaced whole (a file
-# added since would otherwise stay and win); the current ones are kept in $2
+# added since would otherwise stay and win); the current ones are kept in $2.
+# Called in an || list, where set -e is off: every step says when it fails
 restore_etc() {  # from keep
-  install -d -m 700 "$2"
+  local confd
+  confd=$(confd_dir)
+  install -d -m 700 "$2" || return 1
   if [ -f "$1/hub.env" ]; then
     # the admin's password hash: it keeps the current file's mode and owner
     # (0640 root:_servitals from the package), else 0600 on a fresh /etc/servitals
     if [ -f "$ETC_DIR/hub.env" ]; then
-      cp -p "$ETC_DIR/hub.env" "$2/"
-      atomic_write "$ETC_DIR/hub.env" cat "$1/hub.env"
+      cp -p "$ETC_DIR/hub.env" "$2/" && atomic_write "$ETC_DIR/hub.env" cat "$1/hub.env" || return 1
     else
-      install -m 600 "$1/hub.env" "$ETC_DIR/hub.env"
+      install -m 600 "$1/hub.env" "$ETC_DIR/hub.env" || return 1
     fi
   fi
   if [ -d "$1/conf.d" ]; then
-    if [ -d "$ETC_DIR/conf.d" ]; then mv "$ETC_DIR/conf.d" "$2/conf.d"; fi
-    install -d -m 755 "$ETC_DIR/conf.d"
-    cp -R "$1/conf.d/." "$ETC_DIR/conf.d/"
+    if [ -d "$confd" ]; then mv "$confd" "$2/conf.d" || return 1; fi
+    install -d -m 755 "$confd" && cp -R "$1/conf.d/." "$confd/" || return 1
   fi
 }
 
@@ -633,9 +649,7 @@ cmd_rotate() {
 cmd_config() {
   case "${1:-}" in
     check)
-      # the directory the hub reads: CONFD_DIR in hub.env, else the default
-      local dir=${2:-$(env_get "$ETC_DIR/hub.env" CONFD_DIR 2>/dev/null || true)}
-      node "$ROOT/hub/lib/confd.js" check "${dir:-$ETC_DIR/conf.d}" ;;
+      node "$ROOT/hub/lib/confd.js" check "${2:-$(confd_dir)}" ;;
     *) die "usage: servitals-ctl config check [dir]" ;;
   esac
 }

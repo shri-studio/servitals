@@ -241,7 +241,8 @@ All notable changes to this project are documented here. The format follows
   It now prints a join line in that case, says when the agent needs a
   restart (Docker), and reads the server list once.
 - `config check` checked `/etc/servitals/conf.d` even when `hub.env` sets
-  `CONFD_DIR`.
+  `CONFD_DIR`; it, backups and `restore --etc` now use the `conf.d` the hub
+  reads (`CONFD_DIR`, else the checkout's on a Docker install).
 - The Docker example had no `conf.d`: the gateway now mounts `./conf.d`
   read-only. `install-local.sh` refreshes `conf.d/README` on every run.
 - The package installed `/etc/servitals/hub.env`, with the admin's password

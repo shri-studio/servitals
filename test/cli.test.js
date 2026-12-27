@@ -918,3 +918,22 @@ test("config check reads CONFD_DIR from hub.env", () => {
   assert.strictEqual(r.status, 1, r.stdout + r.stderr);
   assert.match(r.stdout, /^error +10-x\.json/m);
 });
+
+test("review: --stopped refuses a hub that runs; a failed /etc step still starts the hub and says so", () => {
+  const h = hubFiles();
+  const out = path.join(tmp(), "hub.tar.gz");
+  assert.strictEqual(run("servitals-ctl", ["backup", out], h.env).status, 0);
+  fs.writeFileSync(path.join(h.state, "nodes.json"), '{"changed":true}\n');
+  let r = run("servitals-ctl", ["restore", "--stopped", out], h.env);   // the stub's hub runs
+  assert.strictEqual(r.status, 1);
+  assert.match(r.stderr, /servitals\.service is running; --stopped is for a hub stopped by hand/);
+  assert.strictEqual(fs.readFileSync(path.join(h.state, "nodes.json"), "utf8"), '{"changed":true}\n');
+  fs.chmodSync(h.etc, 0o555);   // conf.d cannot be moved aside
+  try {
+    r = run("servitals-ctl", ["restore", "--etc", out], h.env);
+  } finally { fs.chmodSync(h.etc, 0o755); }
+  assert.strictEqual(r.status, 1);
+  assert.match(r.stderr, /restored the state from .*, but not all of \/etc\/servitals/);
+  assert.deepStrictEqual(fs.readFileSync(h.calls, "utf8").trim().split("\n"), ["stop servitals.service", "start servitals.service"]);
+  assert.strictEqual(fs.readFileSync(path.join(h.state, "nodes.json"), "utf8"), '{"a":1}\n');
+});

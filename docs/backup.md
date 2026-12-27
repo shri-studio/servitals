@@ -57,7 +57,8 @@ folder of that copy.
 
 On a Docker install there is no `servitals.service`: stop the hub first
 (`docker compose stop gateway`), run `bin/servitals-ctl restore --stopped
-<file>`, then `docker compose start gateway`. Every browser logs in again only if the backup
+<file>`, then `docker compose start gateway`. There, backups and `--etc` use
+the checkout's `conf.d`, the one the gateway mounts. Every browser logs in again only if the backup
 holds another session key.
 
 Agents keep their own credentials, so a restore that brings back the same
