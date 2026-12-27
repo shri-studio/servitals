@@ -214,6 +214,8 @@ refuses the snapshot, in an optional group it drops that group (section 4.1, rul
   "fans": [ { "label": "fan1", "rpm": 1200 } ],                     // ≤ 32
   "voltages": [ { "label": "Vcore", "value": 1.216 } ],             // V, -1000..1000, ≤ 32
   "battery": { "capacity": 87, "status": "Discharging" },           // % 0..100, status ≤ 16
+  "batteries": [ { "name": "BAT0", "capacity": 87,                  // ≤ 8, name ≤ 32
+                   "status": "Discharging" } ],
   "disks": [ { "mount": "/srv", "mounted": true, "source": "/dev/sdb1",
                "model": "WD Red", "fstype": "ext4", "rotational": true,
                "size": 0, "used": 0, "avail": 0, "pct": 94,
@@ -244,8 +246,10 @@ Rules that apply to every field:
   not rates of a counter the hub holds.
 - `disks[].device` is the kernel's block device behind the mount (from its
   device number, so LVM and dm show as `dm-N`); it is absent for network
-  shares, btrfs and zfs. `io` holds the counters of those devices, each once,
-  in bytes (`/proc/diskstats` sectors × 512); the hub derives the rates.
+  shares, btrfs and zfs. A name holds a `/` where sysfs writes `!`
+  (`cciss/c0d0p1`, as `/proc/diskstats` has it). `io` holds the counters of
+  those devices, each once, in bytes (`/proc/diskstats` sectors × 512); the
+  hub derives the rates.
 - `processes` holds the five busiest processes by cpu and the five largest by
   memory (`rss` in bytes). `cpuPct` is the share of one core since the
   agent's last tick (as `top` shows it, so above 100 for a busy multi-threaded
@@ -258,8 +262,21 @@ Rules that apply to every field:
   `failedUnits` comes from the agent's own host's systemd and is absent where
   it cannot ask (a container agent, no bus, no answer within 5 s). The group
   is null on a host with neither dpkg nor the agent's own systemd.
-- `fans`, `voltages` and `battery` are null on a host without them. A fan is
-  listed when it spins or has a name (boards list empty headers at 0 rpm).
+- `fans`, `voltages`, `battery` and `batteries` are null on a host without
+  them. A fan is listed when it spins or has a name (boards list empty
+  headers at 0 rpm). Chips come in the kernel's order (hwmon2 before
+  hwmon10); an input without a label (or with an empty one) is named after
+  its chip, or the chip's directory when the chip has no name, and two rows
+  of the same name each add their chip's directory, as in `it87 fan1 (hwmon2)`.
+- `batteries` lists every system battery (a ThinkPad has BAT0 and BAT1);
+  `battery` is all of them as one: stored energy over full energy (or
+  charge) when every battery reports it, else the mean capacity, and
+  `Discharging` while any drains, else `Charging` while any charges. An older
+  agent sends `battery` alone, for its first battery.
+- `cpu.usage`, `cpu.iowait` and `cpu.steal` are null when there is nothing to
+  compare yet: the agent's first tick, and the first after a reboot.
+  `pressure` is null without PSI, or when no pressure file holds a line the
+  agent can read.
 - `cpu.usage` is time neither idle nor waiting on I/O; `cpu.iowait` is idle
   time with I/O outstanding. A server stuck on its disk shows a low `usage`
   with a high `iowait` and `pressure.io`.

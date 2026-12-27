@@ -178,6 +178,29 @@ All notable changes to this project are documented here. The format follows
 - Email channels: the "to" field refused addresses with an apostrophe
   (`o'brien@example.org`) that the mail client sends to; both now use one
   address check.
+- Agent: a laptop with two batteries (a ThinkPad's BAT0 and BAT1) showed
+  the first alone. Every battery is now in a new `batteries` list, and
+  `battery` is all of them as one (stored over full energy, or the mean).
+- Agent: hwmon chips come in the kernel's order (hwmon2 before hwmon10);
+  two unlabelled chips of one kind no longer give identical rows (each adds
+  its directory, `it87 fan1 (hwmon2)`); an empty label or a chip without a
+  name file no longer gives an empty or " fan1" label; and a `HOST_ROOT`
+  holding a ":" no longer loses every fan and voltage.
+- Agent: cpu usage, iowait and steal are null on the first tick (and the
+  first after a reboot) rather than a 0 that read as an idle machine; pressure
+  files with nothing readable give a null pressure group, not three nulls.
+- Agent: a group whose output is not valid JSON is null alone; before, one
+  that only started like JSON cost the whole tick.
+- Agent: a cciss device (sysfs `cciss!c0d0p1`) has one name, `cciss/c0d0p1`,
+  in `disks` and `io`, and its model is found; `io` reads the `DISKS` entries
+  exactly as `disks` does, so a disk shown there is never missing from `io`.
+- Agent: the processes group is null, without an error each tick, when the
+  state directory cannot be written (it was two empty lists).
+- Agent: `HOST_ROOT=//` counts as the native host (failed units are asked
+  for); a NUL byte in `/run/reboot-required.pkgs` no longer makes bash warn
+  every tick.
+- Agent: a sensor value too long for bash arithmetic (over 9 digits) is
+  dropped, not wrapped into a plausible temperature.
 - After an upgrade a browser could pair the new page with scripts and the
   word list it had kept from before, showing raw keys such as `panel.hist`
   and settings without the new panels. The hub now names every file the
