@@ -228,7 +228,8 @@ All notable changes to this project are documented here. The format follows
   older than its release.
 - `restore --etc` merged the backup's `conf.d` into the current one, so a
   file added since stayed and still won. It now replaces `conf.d` whole and
-  keeps the current `hub.env` and `conf.d` with the copy of the state.
+  keeps the current `hub.env` and `conf.d` with the copy of the state; the
+  restored `hub.env` keeps the current file's mode and owner.
 - `restore` went on when systemd had not stopped the hub (or there was no
   `servitals.service`, as on a Docker install), and said nothing when the hub
   stopped right after starting. It now checks both and changes nothing when
