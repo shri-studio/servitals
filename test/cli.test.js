@@ -501,14 +501,17 @@ test("servitals-ctl node rotate prints new join lines; the hub's own agent is up
 test("review: node rotate never puts a secret on a command line", () => {
   const state = tmp(), etc = tmp();
   fs.writeFileSync(path.join(state, "nodes.json"), JSON.stringify({ localnodeid2: { name: "hub", secret: "11".repeat(32), local: true, created: 1 } }));
-  fs.writeFileSync(path.join(etc, "agent-credentials.env"), `HUB_URL=http://127.0.0.1:20002\nNODE_ID=localnodeid2\nNODE_SECRET=${"11".repeat(32)}\n`, { mode: 0o600 });
+  // a commented example first and the key twice: readers take the last line, so every live one changes
+  fs.writeFileSync(path.join(etc, "agent-credentials.env"), `# NODE_SECRET=example\nHUB_URL=http://127.0.0.1:20002\nNODE_ID=localnodeid2\nNODE_SECRET=${"11".repeat(32)}\nNODE_SECRET=${"11".repeat(32)}\n`, { mode: 0o600 });
   fs.writeFileSync(path.join(state, "local-agent.env"), `HUB_URL=http://127.0.0.1:20002\nNODE_ID=localnodeid2\nNODE_SECRET=${"11".repeat(32)}\n`, { mode: 0o600 });
   const spy = argvSpy();
   const r = run("servitals-ctl", ["node", "rotate", "localnodeid2"], { STATE_DIR: state, ETC_DIR: etc, SYSTEMCTL: "true", PATH: spy.PATH });
   assert.strictEqual(r.status, 0, r.stderr);
   const secret = JSON.parse(fs.readFileSync(path.join(state, "nodes.json"), "utf8")).localnodeid2.secret;
+  assert.strictEqual(fs.readFileSync(path.join(etc, "agent-credentials.env"), "utf8"),
+    `# NODE_SECRET=example\nHUB_URL=http://127.0.0.1:20002\nNODE_ID=localnodeid2\nNODE_SECRET=${secret}\nNODE_SECRET=${secret}\n`);
   for (const f of [path.join(etc, "agent-credentials.env"), path.join(state, "local-agent.env")]) {
-    assert.strictEqual(fs.readFileSync(f, "utf8"), `HUB_URL=http://127.0.0.1:20002\nNODE_ID=localnodeid2\nNODE_SECRET=${secret}\n`, f);
+    if (f.endsWith("local-agent.env")) assert.strictEqual(fs.readFileSync(f, "utf8"), `HUB_URL=http://127.0.0.1:20002\nNODE_ID=localnodeid2\nNODE_SECRET=${secret}\n`, f);
     assert.strictEqual(fs.statSync(f).mode & 0o777, 0o600, f);
   }
   assert.ok(spy.argv().includes("jq "), "the spy saw jq");

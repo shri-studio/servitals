@@ -139,19 +139,22 @@ env_get() {  # file key -> value of the last KEY= line, quotes and CR removed; n
     | tr -d '\r' | sed -e "s/^'\(.*\)'$/\1/" -e 's/^"\(.*\)"$/\1/'
 }
 
-# each KEY= (or a commented "# KEY=") line replaced once, else appended; one
-# atomic rewrite. Pure bash: a secret given to sed or grep would sit on its
-# command line, readable in /proc/*/cmdline by any local user.
+# every KEY= line replaced (readers take the last one), else the first commented
+# "# KEY=" line, else KEY appended; one atomic rewrite. Pure bash: a secret given
+# to sed or grep would sit on its command line, readable in /proc/*/cmdline.
 env_set() {  # file KEY value [KEY value]...
   atomic_write "$1" env_rewrite "$@"
 }
 env_rewrite() {  # file KEY value...: prints env_set's result
   local f=$1 line i
   shift
-  local -a kv=("$@") seen=()
+  local -a kv=("$@") live=() seen=()
+  while IFS= read -r line || [ -n "$line" ]; do
+    for ((i = 0; i < ${#kv[@]}; i += 2)); do [[ $line != "${kv[i]}="* ]] || live[i]=1; done
+  done < "$f"
   while IFS= read -r line || [ -n "$line" ]; do
     for ((i = 0; i < ${#kv[@]}; i += 2)); do
-      if [ -z "${seen[i]:-}" ] && { [[ $line == "${kv[i]}="* ]] || [[ $line == "# ${kv[i]}="* ]]; }; then
+      if [[ $line == "${kv[i]}="* ]] || { [ -z "${live[i]:-}${seen[i]:-}" ] && [[ $line == "# ${kv[i]}="* ]]; }; then
         line="${kv[i]}=${kv[i+1]}"; seen[i]=1; break
       fi
     done
