@@ -48,7 +48,6 @@ test("a JSON body split inside a multibyte character arrives intact", async () =
   const text = JSON.stringify({ title: "सर्वर" });
   const buf = Buffer.from(text);
   const req = new EventEmitter();
-  req.destroy = () => {};
   const got = readJson(req, 1024);
   req.emit("data", buf.subarray(0, 12));
   req.emit("data", buf.subarray(12));

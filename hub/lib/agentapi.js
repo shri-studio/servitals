@@ -13,6 +13,7 @@ const fs = require("fs");
 const { verifyRequest, signReply } = require("./agentsig");
 const { validate } = require("./snapshot");
 const { writeFileAtomic } = require("./fsutil");
+const { readLimited } = require("./body");
 
 const MAX_SKEW_MS = 120000;
 const PUSH_MIN_MS = 5000;
@@ -39,23 +40,6 @@ const FAIL_WINDOW_MS = 60000;   // ... per minute, then 429 until the minute is 
 function clampWait(v) {
   const n = parseInt(v, 10);
   return Number.isFinite(n) ? Math.min(WAIT_MAX_S, Math.max(WAIT_MIN_S, n)) : WAIT_MAX_S;
-}
-
-// Resolves with the body, or null past `max` bytes. Past the limit the rest is
-// drained and dropped, never buffered.
-function readLimited(req, max) {
-  return new Promise((resolve) => {
-    const chunks = [];
-    let n = 0, over = false;
-    req.on("data", (c) => {
-      if (over) return;
-      n += c.length;
-      if (n > max) { over = true; chunks.length = 0; resolve(null); return; }
-      chunks.push(c);
-    });
-    req.on("end", () => resolve(over ? null : Buffer.concat(chunks)));
-    req.on("error", () => resolve(null));
-  });
 }
 
 function createAgentApi({ nodes, log, onSnapshot, maxBody = 256 * 1024, now = Date.now,

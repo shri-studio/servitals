@@ -6,25 +6,27 @@
  * bytes answers 413 at once; the rest is discarded unread (node closes the
  * connection once the answer is sent).
  */
-function readText(req, max) {
+// the body as a Buffer, or null past max bytes (or when the client went away)
+function readLimited(req, max) {
   return new Promise((resolve) => {
     const chunks = [];
-    let n = 0, big = false, done = false;
-    const finish = () => {
-      if (done) return;
-      done = true;
-      resolve(big ? { code: 413, error: `too large: at most ${Math.round(max / 1024)} KiB` }
-        : { text: Buffer.concat(chunks).toString("utf8") });
-    };
+    let n = 0, over = false;
     req.on("data", (c) => {
-      if (big) return;
+      if (over) return;
       n += c.length;
-      if (n > max) { big = true; chunks.length = 0; finish(); return; }
+      if (n > max) { over = true; chunks.length = 0; resolve(null); return; }
       chunks.push(c);
     });
-    req.on("end", finish);
-    req.on("close", finish);   // a client that went away
+    req.on("end", () => resolve(over ? null : Buffer.concat(chunks)));
+    req.on("error", () => resolve(null));
+    req.on("close", () => resolve(null));   // gone before the end; after "end" this changes nothing
   });
+}
+
+// the body as text: { text }, or { code: 413, error } when too large (or cut short)
+async function readText(req, max) {
+  const buf = await readLimited(req, max);
+  return buf ? { text: buf.toString("utf8") } : { code: 413, error: `too large: at most ${Math.round(max / 1024)} KiB` };
 }
 
 // a JSON body of at most max bytes: { body } or { error, code } (413 too large, 400 not JSON)
@@ -34,4 +36,4 @@ async function readJson(req, max) {
   try { return { body: JSON.parse(got.text) }; } catch (_) { return { code: 400, error: "invalid json" }; }
 }
 
-module.exports = { readText, readJson };
+module.exports = { readLimited, readText, readJson };

@@ -95,7 +95,7 @@ test("logout is POST-only and needs Origin", async () => {
       method: "POST", path: "/__auth/logout", headers: { origin: `http://127.0.0.1:${hub.port}` },
     });
     assert.strictEqual(r.status, 302);
-    assert.match(r.headers["set-cookie"].join(";"), /sv_session=; Path=\/; Max-Age=0/);
+    assert.match(r.headers["set-cookie"].join(";"), /sv_session=; HttpOnly; SameSite=Lax; Path=\/; Max-Age=0/);
   });
 });
 
