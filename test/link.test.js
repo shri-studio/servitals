@@ -39,7 +39,7 @@ test("the code is typed in any case, with or without the dash; lookup shows what
   assert.strictEqual(r.request.secret, undefined, "the secret never reaches the page");
 });
 
-test("poll: pending, then the node id once, then expired", () => {
+test("poll: pending, then the node id (again on a retried poll for 10 minutes), then expired", () => {
   const t = clock(), links = createLinks({ now: t });
   const s = ask(links).body;
   assert.deepStrictEqual(links.poll(s.device_code), { status: 202, body: { status: "pending" } });
@@ -51,6 +51,9 @@ test("poll: pending, then the node id once, then expired", () => {
   assert.strictEqual(d.ok, true);
   assert.deepStrictEqual(links.poll(s.device_code), { status: 200, body: { node_id: "abcdefghijkm", account: "a***n on hub.lan", name: "nas" } });
   t.add(5000);
+  assert.deepStrictEqual(links.poll(s.device_code), { status: 200, body: { node_id: "abcdefghijkm", account: "a***n on hub.lan", name: "nas" } },
+                         "a lost reply is answered again, so the agent does not leave an orphan node");
+  t.add(600e3);
   assert.deepStrictEqual(links.poll(s.device_code), { status: 410, body: { error: "expired" } }, "the device code is spent");
   assert.strictEqual(links.lookup(s.user_code, { ip: "10.0.0.2", account: "admin" }).ok, false, "the user code is single use");
 });

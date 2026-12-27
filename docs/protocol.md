@@ -150,8 +150,9 @@ never count.
 | 410 | `{"error":"expired"}` or `{"error":"denied"}` | stop, tell the person |
 | 429 | `{"error":"slow_down"}` | add 5 s to the interval |
 
-After a `200` the `device_code` is spent; every later request with it gets
-`410`. The node's first push uses the normal signed protocol with the secret
+After the first `200` a poll with the same `device_code` gets the same
+`200` for 10 minutes (an agent whose reply was lost polls again and still
+gets its node id); after that the code is spent and gets `410`. The node's first push uses the normal signed protocol with the secret
 the agent sent in `link/start`.
 
 ### 5.4 `GET /api/v1/relay/wait`

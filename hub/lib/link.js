@@ -17,6 +17,7 @@ const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";   // no 0/O, 1/I/L look-ali
 const TTL_MS = 600e3;
 const INTERVAL_S = 5;
 const KEEP_MS = 2 * TTL_MS;          // answer "expired" (not "unknown") for a while after
+const REPLAY_MS = TTL_MS;            // a retried poll after approval gets the same answer (its reply was lost)
 const MAX_PENDING = 100;
 const PENDING_PER_ADDRESS = 5;                     // a NAT full of servers links fine, 5 at a time
 const START_LIMIT = 20, START_WINDOW_MS = 3600e3;
@@ -95,7 +96,7 @@ function createLinks({ now = Date.now } = {}) {
     do { code = newUserCode(); } while (byUser.has(hash(code)));
     const t = now();
     const req = { deviceHash: hash(device), userHash: hash(code), code, secret, host, os, agent, ip: ip || "", key,
-                  started: t, expires: t + TTL_MS, status: "pending", lastPoll: 0, result: null };
+                  started: t, expires: t + TTL_MS, status: "pending", lastPoll: 0, result: null, answered: 0 };
     byDevice.set(req.deviceHash, req);
     byUser.set(req.userHash, req);
     return { status: 200, body: { device_code: device, user_code: showCode(code), expires_in: TTL_MS / 1000, interval: INTERVAL_S } };
@@ -108,9 +109,12 @@ function createLinks({ now = Date.now } = {}) {
     if (!r || r.status === "spent") return { status: 410, body: { error: "expired" } };
     if (r.status === "denied") return { status: 410, body: { error: "denied" } };
     if (r.status === "approved") {
+      // a reply lost on the way would leave the agent without its node id and the
+      // hub with an orphan node: the same answer is given again for a while
+      if (!r.answered) { r.answered = now(); r.secret = ""; }
+      if (now() - r.answered <= REPLAY_MS) return { status: 200, body: r.result };
       r.status = "spent";
-      r.secret = "";
-      return { status: 200, body: r.result };
+      return { status: 410, body: { error: "expired" } };
     }
     const t = now();
     if (t > r.expires) return { status: 410, body: { error: "expired" } };
