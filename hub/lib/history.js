@@ -106,6 +106,12 @@ function createHistory(dir, { now = Date.now, log = null, maxSeries = MAX_SERIES
   // a file this module wrote, whole: the magic, its shape and its size (buf: at least its header)
   const headerOk = (buf, shape, size) => size === offsets(shape).size && buf.length >= HEADER && buf.toString("latin1", 0, 4) === "SVH1"
     && buf.readUInt8(4) === shape.tiers && buf.readUInt8(5) === shape.fields;
+  // the last minute a ring file's T1 got (its header)
+  function lastMinute(file) {
+    const hdr = Buffer.alloc(HEADER), fd = fs.openSync(file, "r");
+    try { fs.readSync(fd, hdr, 0, HEADER, 0); } finally { fs.closeSync(fd); }
+    return hdr.readInt32LE(8);
+  }
   function sound(fd, shape) {
     const hdr = Buffer.alloc(HEADER);
     return fs.readSync(fd, hdr, 0, HEADER, 0) === HEADER && headerOk(hdr, shape, fs.fstatSync(fd).size);
@@ -272,15 +278,12 @@ function createHistory(dir, { now = Date.now, log = null, maxSeries = MAX_SERIES
           files = fs.readdirSync(nodeDir(node)).filter((x) => x.endsWith(".ring"));
         } catch (e) { skip(node, e); continue; }
         for (const f of files) {
+          const file = path.join(nodeDir(node), f);
           try {
-            const file = path.join(nodeDir(node), f), hdr = Buffer.alloc(HEADER);
-            const fd = fs.openSync(file, "r");
-            try { fs.readSync(fd, hdr, 0, HEADER, 0); } finally { fs.closeSync(fd); }
-            if (minute - hdr.readInt32LE(8) > SWEEP_MIN) {
-              fs.rmSync(file, { force: true });
-              fs.rmSync(file.slice(0, -5) + ".name", { force: true });
-              if (known.has(node)) known.get(node).files.delete(f);
-            }
+            if (minute - lastMinute(file) <= SWEEP_MIN) continue;
+            fs.rmSync(file, { force: true });
+            fs.rmSync(file.slice(0, -5) + ".name", { force: true });
+            if (known.has(node)) known.get(node).files.delete(f);
           } catch (e) { skip(node, e); }
         }
       }

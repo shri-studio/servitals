@@ -194,7 +194,7 @@ const ADAPTERS = {
       // It must fit one push in UTF-8 bytes (any script): the body is cut at a line until it does.
       const e = m.event;
       const make = (n) => JSON.stringify({ title: cut(m.title, 120), body: fit(m.text, n), severity: m.severity,
-        tag: e ? `${e.rule}|${e.node}|${e.sub || ""}`.slice(0, 200) : m.kind, url: e && /^[a-z2-7]{12}$/.test(e.node) ? "/#node=" + e.node : "/" });
+        tag: e ? keyOf(e).slice(0, 200) : m.kind, url: e && /^[a-z2-7]{12}$/.test(e.node) ? "/#node=" + e.node : "/" });
       let n = 1500, p = make(n);
       while (Buffer.byteLength(p) > 3800 && n > 50) { n = Math.floor(n * 0.7); p = make(n); }
       return ctx.push.sendAll(p, m.severity === "critical" || m.severity === "warning" ? "high" : "normal");
@@ -387,10 +387,17 @@ function createNotifier({ dir, outbound, now = Date.now, log = { info() {}, warn
   // a full queue: an alert whose start and end both wait goes whole (neither is told);
   // else the oldest message
   function trimQueue(items) {
-    const ends = (x, k) => x.event && x.event.kind === "resolved" && keyOf(x.event) === k;
-    const i = items.findIndex((m, j) => m.event && m.event.kind === "firing" && items.some((x, l) => l > j && ends(x, keyOf(m.event))));
+    // from the back: the first firing whose alert has a resolve after it, and that resolve
+    const later = new Map();   // key → index of its next resolve
+    let i = -1, j = -1;
+    for (let l = items.length - 1; l >= 0; l--) {
+      const e = items[l].event;
+      if (!e) continue;
+      if (e.kind === "resolved") later.set(keyOf(e), l);
+      else if (e.kind === "firing" && later.has(keyOf(e))) { i = l; j = later.get(keyOf(e)); }
+    }
     if (i < 0) return items.slice(1);
-    const k = keyOf(items[i].event), j = items.findIndex((x, l) => l > i && ends(x, k));
+    const k = keyOf(items[i].event);
     return items.filter((x, l) => l < i || l > j || !x.event || keyOf(x.event) !== k);
   }
   // per channel, one message at a time in order: an end never overtakes its start

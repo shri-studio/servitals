@@ -249,7 +249,7 @@ function createAlerts(dir, { now = Date.now, onEvent = () => {}, warn = () => {}
       const t = now();
       return Object.values(st.instances).filter((i) => i.state === "firing").map((i) => {
         const r = ruleOf(i.rule) || {};
-        return { rule: i.rule, ...(r.name ? { name: r.name } : {}), severity: r.severity, node: i.node, nodeName: i.nodeName, sub: i.sub, value: i.value,
+        return { rule: i.rule, ...(r.name ? { name: r.name } : {}), severity: i.severity || r.severity, node: i.node, nodeName: i.nodeName, sub: i.sub, value: i.value,
                  since: i.since, firedAt: i.firedAt, muted: muted(i, t), quiet: quiet(i, r, t) };
       });
     },
@@ -273,9 +273,10 @@ function createAlerts(dir, { now = Date.now, onEvent = () => {}, warn = () => {}
       for (const i of Object.values(st.instances)) {
         const r = ruleOf(i.rule);
         if (i.state !== "firing" || !r || quiet(i, r, t)) continue;
-        const b = out[i.node] = out[i.node] || { count: 0, worst: r.severity };
+        const sev = i.severity || r.severity;
+        const b = out[i.node] = out[i.node] || { count: 0, worst: sev };
         b.count++;
-        if (SEVERITY.indexOf(r.severity) < SEVERITY.indexOf(b.worst)) b.worst = r.severity;
+        if (SEVERITY.indexOf(sev) < SEVERITY.indexOf(b.worst)) b.worst = sev;
       }
       return out;
     },

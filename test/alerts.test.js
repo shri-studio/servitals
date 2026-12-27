@@ -357,6 +357,7 @@ test("a resolve or a repeat carries the severity the alert fired with, also when
   c.at(0); a.evaluate(N, view({ ubuntu: { security: 2 } }));
   a.setRules(buildRules({ rules: [{ id: "security_updates", severity: "critical" }] }));
   c.at(24 * 60); a.evaluate(N, view({ ubuntu: { security: 2 } }));
+  assert.deepStrictEqual([a.firing()[0].severity, a.badges()[N.id].worst], ["info", "info"], "the page shows it as it fired");
   c.at(24 * 60 + 1); a.evaluate(N, view({ ubuntu: { security: 0 } }));
   assert.deepStrictEqual(events.map((e) => `${e.kind}:${e.severity}`), ["firing:info", "repeat:info", "resolved:info"]);
 });
