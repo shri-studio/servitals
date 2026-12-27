@@ -149,9 +149,9 @@ if (!fs.existsSync(CONFIG_F) && fs.existsSync(LEGACY_CONFIG)) {
 function forgetPanels(id) {
   try {
     const cfg = JSON.parse(fs.readFileSync(CONFIG_F, "utf8"));
-    if (!isObj(cfg) || !isObj(cfg.nodePanels) || !Object.prototype.hasOwnProperty.call(cfg.nodePanels, id)) return;
+    if (!isObj(cfg) || !isObj(cfg.nodePanels) || !Object.hasOwn(cfg.nodePanels, id)) return;
     delete cfg.nodePanels[id];
-    writeFileAtomic(CONFIG_F, JSON.stringify(cfg, null, 2) + "\n");
+    writeJSON(CONFIG_F, cfg);
   } catch (e) { if (e.code !== "ENOENT") log.warn("config.forget_failed", { node: id, error: e.code || String(e) }); }
 }
 
@@ -996,7 +996,7 @@ async function handle(req, res) {
       const before = { ...nodes.get(id) };
       try {
         // check both before changing either
-        const name = body.name !== undefined ? nodes.check(body.name) : nodes.get(id).name;
+        const name = body.name !== undefined ? nodes.check(body.name) : before.name;
         if (body.tags !== undefined) {
           if (!Array.isArray(body.tags) || !body.tags.every((t) => typeof t === "string")) throw new Error("tags: a list of words");
           nodes.check(name, body.tags);
@@ -1124,7 +1124,8 @@ process.on("uncaughtException",  (e) => log.error("process.uncaught_exception", 
 // pushes stop first (no new connections; open long polls answered), then the
 // history is written, so a push still in flight is not lost (spec 7)
 process.on("SIGTERM", () => {
-  const exit = () => { historyFlush(); process.exit(0); };
+  let done = false;
+  const exit = () => { if (done) return; done = true; historyFlush(); process.exit(0); };
   server.close(exit);
   server.closeIdleConnections();
   agentApi.close();   // answer open long polls so close() is not held up by them

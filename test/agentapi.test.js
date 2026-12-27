@@ -5,7 +5,7 @@ const assert = require("node:assert");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { startHub, request, login, cookieFrom, ctlPost } = require("./helpers/hub");
+const { startHub, request, login, cookieFrom, ctlPost, audits } = require("./helpers/hub");
 const { signRequest, signReply } = require("../hub/lib/agentsig");
 
 const PUSH = "/api/v1/agent/push";
@@ -392,9 +392,9 @@ test("alert rules: the page reads and saves them; they apply at once, survive a 
     assert.match(JSON.parse(refused.body).error, /severity/);
     assert.strictEqual((await save({ rules: [own, { id: "reboot_required", off: true }] })).status, 200);
     assert.match(await a.waitLog(/event=alert\.rules_saved/), /event=alert\.rules_saved/);
-    const lastSave = () => fs.readFileSync(path.join(dir, "audit.log"), "utf8").trim().split("\n").map((l) => JSON.parse(l))
-      .filter((e) => e.event === "alert.rules_saved").at(-1);
-    assert.deepStrictEqual([lastSave().rules, lastSave().changed], [2, ["c_upd", "reboot_required"]], "the audit names the rules changed");
+    const lastSave = () => audits(dir).filter((e) => e.event === "alert.rules_saved").at(-1);
+    const saved = lastSave();
+    assert.deepStrictEqual([saved.rules, saved.changed], [2, ["c_upd", "reboot_required"]], "the audit names the rules changed");
     assert.strictEqual((await signed(a, c, { body: snap({ ubuntu: { rebootRequired: true, security: 2 } }) })).status, 200);
     assert.deepStrictEqual((await get("/__ctl/alerts")).firing.map((f) => f.rule).sort(), ["c_upd", "security_updates"], "applied at once");
     assert.strictEqual((await ctlPost(a.port, cookie, "/__ctl/alerts/mute", JSON.stringify({ rule: "c_upd", for: 60000 }))).status, 200,

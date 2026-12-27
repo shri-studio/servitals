@@ -165,4 +165,7 @@ function ctlPost(port, cookie, p, body) {
   return request(port, { method: "POST", path: p, headers, body });
 }
 
-module.exports = { startHub, runHubUntilExit, request, login, cookieFrom, formBody, DEFAULT_PASS, ctlPost };
+// the audit log's entries, oldest first
+const audits = (dataDir) => fs.readFileSync(path.join(dataDir, "audit.log"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+
+module.exports = { audits, startHub, runHubUntilExit, request, login, cookieFrom, formBody, DEFAULT_PASS, ctlPost };

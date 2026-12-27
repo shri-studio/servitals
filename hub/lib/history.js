@@ -225,7 +225,7 @@ function createHistory(dir, { now = Date.now, log = null, maxSeries = MAX_SERIES
     query(node, name, range) {
       if (!NODE_RE.test(node) || !Object.prototype.hasOwnProperty.call(RANGES, range)) return null;
       const [tier, count] = RANGES[range], shape = shapeOf(name);
-      if (!keeps(name, range)) return null;
+      if (tier >= shape.tiers) return null;   // keeps(name, range)
       const cur = open.get(node + " " + name);
       let buf = null;
       try { buf = fs.readFileSync(path.join(nodeDir(node), fileOf(name))); } catch (_) { if (!cur) return null; }

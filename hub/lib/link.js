@@ -108,15 +108,15 @@ function createLinks({ now = Date.now } = {}) {
     const r = byDevice.get(hash(device));
     if (!r || r.status === "spent") return { status: 410, body: { error: "expired" } };
     if (r.status === "denied") return { status: 410, body: { error: "denied" } };
+    const t = now();
     if (r.status === "approved") {
       // a reply lost on the way would leave the agent without its node id and the
       // hub with an orphan node: the same answer is given again for a while
-      if (!r.answered) { r.answered = now(); r.secret = ""; }
-      if (now() - r.answered <= REPLAY_MS) return { status: 200, body: r.result };
+      if (!r.answered) { r.answered = t; r.secret = ""; }
+      if (t - r.answered <= REPLAY_MS) return { status: 200, body: r.result };
       r.status = "spent";
       return { status: 410, body: { error: "expired" } };
     }
-    const t = now();
     if (t > r.expires) return { status: 410, body: { error: "expired" } };
     const early = t - r.lastPoll < (INTERVAL_S - 1) * 1000;
     r.lastPoll = t;

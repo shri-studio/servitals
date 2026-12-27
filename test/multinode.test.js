@@ -6,7 +6,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
-const { startHub, request, login, cookieFrom, ctlPost } = require("./helpers/hub");
+const { startHub, request, login, cookieFrom, ctlPost, audits } = require("./helpers/hub");
 const { signRequest } = require("../hub/lib/agentsig");
 
 const NODES_JS = path.join(__dirname, "..", "hub", "lib", "nodes.js");
@@ -124,8 +124,7 @@ test("the page renames, tags and revokes a node; revoking is LAN-only and never 
     let r = await ctlPost(hub.port, cookie, `/__ctl/node/${c.id}`, JSON.stringify({ name: "  big nas ", tags: ["home", "storage"] }));
     assert.strictEqual(r.status, 200, r.body);
     assert.deepStrictEqual(((n) => [n.name, n.tags])(await node(c.id)), ["big nas", ["home", "storage"]]);
-    const audits = () => fs.readFileSync(path.join(hub.dataDir, "audit.log"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
-    const changed = audits().filter((e) => e.event === "node.changed").at(-1);
+    const changed = audits(hub.dataDir).filter((e) => e.event === "node.changed").at(-1);
     assert.deepStrictEqual([changed.node, changed.name, changed.tags], [c.id, { from: "nas", to: "big nas" }, { from: ["lab"], to: ["home", "storage"] }],
                            "the audit says what changed");
     r = await ctlPost(hub.port, cookie, `/__ctl/node/${c.id}`, JSON.stringify({ tags: ["Bad Tag"] }));
