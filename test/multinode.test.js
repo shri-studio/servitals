@@ -124,6 +124,10 @@ test("the page renames, tags and revokes a node; revoking is LAN-only and never 
     let r = await ctlPost(hub.port, cookie, `/__ctl/node/${c.id}`, JSON.stringify({ name: "  big nas ", tags: ["home", "storage"] }));
     assert.strictEqual(r.status, 200, r.body);
     assert.deepStrictEqual(((n) => [n.name, n.tags])(await node(c.id)), ["big nas", ["home", "storage"]]);
+    const audits = () => fs.readFileSync(path.join(hub.dataDir, "audit.log"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    const changed = audits().filter((e) => e.event === "node.changed").at(-1);
+    assert.deepStrictEqual([changed.node, changed.name, changed.tags], [c.id, { from: "nas", to: "big nas" }, { from: ["lab"], to: ["home", "storage"] }],
+                           "the audit says what changed");
     r = await ctlPost(hub.port, cookie, `/__ctl/node/${c.id}`, JSON.stringify({ tags: ["Bad Tag"] }));
     assert.deepStrictEqual([r.status, /tag/.test(JSON.parse(r.body).error)], [400, true]);
     r = await ctlPost(hub.port, cookie, `/__ctl/node/${c.id}`, JSON.stringify({ name: "" }));

@@ -392,6 +392,9 @@ test("alert rules: the page reads and saves them; they apply at once, survive a 
     assert.match(JSON.parse(refused.body).error, /severity/);
     assert.strictEqual((await save({ rules: [own, { id: "reboot_required", off: true }] })).status, 200);
     assert.match(await a.waitLog(/event=alert\.rules_saved/), /event=alert\.rules_saved/);
+    const lastSave = () => fs.readFileSync(path.join(dir, "audit.log"), "utf8").trim().split("\n").map((l) => JSON.parse(l))
+      .filter((e) => e.event === "alert.rules_saved").at(-1);
+    assert.deepStrictEqual([lastSave().rules, lastSave().changed], [2, ["c_upd", "reboot_required"]], "the audit names the rules changed");
     assert.strictEqual((await signed(a, c, { body: snap({ ubuntu: { rebootRequired: true, security: 2 } }) })).status, 200);
     assert.deepStrictEqual((await get("/__ctl/alerts")).firing.map((f) => f.rule).sort(), ["c_upd", "security_updates"], "applied at once");
     assert.strictEqual((await ctlPost(a.port, cookie, "/__ctl/alerts/mute", JSON.stringify({ rule: "c_upd", for: 60000 }))).status, 200,
@@ -401,6 +404,7 @@ test("alert rules: the page reads and saves them; they apply at once, survive a 
     assert.strictEqual(al.firing.find((f) => f.rule === "c_upd").name, "any update");
     // a mute that outlives its rule can still be undone
     assert.strictEqual((await save({ rules: [{ id: "reboot_required", off: true }] })).status, 200);
+    assert.deepStrictEqual(lastSave().changed, ["c_upd"], "a removed rule counts as changed, an unchanged one does not");
     assert.strictEqual((await ctlPost(a.port, cookie, "/__ctl/alerts/mute", JSON.stringify({ rule: "c_upd", until: 0 }))).status, 200);
     assert.strictEqual((await request(a.port, { path: "/__ctl/alerts/rules" })).status, 401);
   } finally { await a.stop(); }

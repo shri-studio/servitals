@@ -880,9 +880,13 @@ async function handle(req, res) {
       if (rulesIgnored) { try { fs.renameSync(RULES_F, `${RULES_F}.ignored-${Date.now()}`); } catch (_) { /* gone meanwhile */ } rulesIgnored = ""; }
       try { writeFileAtomic(RULES_F, JSON.stringify(clean, null, 2) + "\n"); }
       catch (e) { return json(500, { error: String(e.code || e) }); }
+      // the audit names the rules added, changed or removed
+      const byId = (set) => new Map(set.rules.map((r) => [r.id, JSON.stringify(r)]));
+      const was = byId(savedRules), is = byId(clean);
+      const changed = [...new Set([...was.keys(), ...is.keys()])].filter((k) => was.get(k) !== is.get(k)).sort();
       savedRules = clean;
       alerts.setRules(alertRules.buildRules(clean));
-      log.audit("alert.rules_saved", { ip, rules: clean.rules.length });
+      log.audit("alert.rules_saved", { ip, rules: clean.rules.length, changed });
       return json(200, { ok: true });
     }
 
@@ -989,6 +993,7 @@ async function handle(req, res) {
       for (const k of ["tags", "name"]) {
         if (body[k] !== undefined && managed.includes(k)) return json(409, { error: `${k === "tags" ? "tags are" : "the name is"} managed by a file in conf.d` });
       }
+      const before = { ...nodes.get(id) };
       try {
         // check both before changing either
         const name = body.name !== undefined ? nodes.check(body.name) : nodes.get(id).name;
@@ -999,7 +1004,10 @@ async function handle(req, res) {
         if (body.name !== undefined) nodes.rename(id, name);
         if (body.tags !== undefined) nodes.setTags(id, body.tags);
       } catch (e) { return json(400, { error: e.message }); }
-      log.audit("node.changed", { ip, node: id });
+      const after = nodes.get(id), change = { ip, node: id };
+      if (body.name !== undefined) change.name = { from: before.name, to: after.name };
+      if (body.tags !== undefined) change.tags = { from: before.tags || [], to: after.tags || [] };
+      log.audit("node.changed", change);
       return json(200, { ok: true });
     }
 
