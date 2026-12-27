@@ -41,7 +41,8 @@ disk_entries() {  # $1 = DISKS list -> DISK_ENTRIES: each entry trimmed, in bash
   IFS=',' read -r -d '' -a words <<< "$1"   # -d '': a newline inside the list is not its end
   for m in "${words[@]}"; do
     m="${m#"${m%%[![:space:]]*}"}"; m="${m%"${m##*[![:space:]]}"}"; m=${m//$'\t'/ }   # a tab would split the row
-    [ -n "$m" ] && DISK_ENTRIES+=("$m")
+    # a newline inside one would split the lists and rows below (DISKS=auto skips such mounts too)
+    [ -n "$m" ] && [[ $m != *$'\n'* ]] && DISK_ENTRIES+=("$m")
   done
 }
 

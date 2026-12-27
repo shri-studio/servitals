@@ -74,7 +74,7 @@ collect() {  # $1 = destination file
     --argjson host "$host" --arg mem "$mem" --arg cpu "$cpu" \
     --arg temp "$temp" --arg disks "$disks" --arg io "$io" --arg net "$net" \
     --arg docker "$docker" --arg processes "$processes" --arg ubuntu "$ubuntu" --arg hardware "$hardware" --arg pressure "$pressure" --argjson interval "$INTERVAL" --arg agent "$AGENT_NAME" \
-    'def j: (try fromjson catch null) | if type == "object" or type == "array" then . else null end;
+    'def j: (if test("^\\s*$") then null else (try fromjson catch null) end) | if type == "object" or type == "array" then . else null end;
      {schema: 1, ts: (now * 1000 | floor), interval: $interval, agent: $agent,
       host: ($host + {os: "linux"}), mem: ($mem | j), cpu: ($cpu | j), pressure: ($pressure | j), temp: ($temp | j),
       disks: ($disks | j), io: ($io | j), net: ($net | j), docker: ($docker | j), processes: ($processes | j), ubuntu: ($ubuntu | j)}

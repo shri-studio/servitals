@@ -721,6 +721,8 @@ test("io_json trims the DISKS entries as disks_json does (any space, a tab insid
     const env = { DISKS: "/srv\r\n,/my\tdisk", PATH };
     assert.deepStrictEqual(json(runGroup(host, "disks_json", env)).map((x) => x.mount), ["/srv", "/my disk"], name);
     assert.deepStrictEqual(json(runGroup(host, "io_json", env)).map((x) => x.device), ["sda2", "sdb1"], name);
+    // a newline inside an entry cannot be matched: that entry is left out, never the whole group
+    assert.deepStrictEqual(json(runGroup(host, "disks_json", { DISKS: "/srv,/mnt/a\nb", PATH })).map((x) => x.mount), ["/srv"], name);
   }
 });
 
