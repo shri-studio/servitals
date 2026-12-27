@@ -145,6 +145,16 @@ if (!fs.existsSync(CONFIG_F) && fs.existsSync(LEGACY_CONFIG)) {
   } catch (e) { log.warn("config.migrate_failed", { from: LEGACY_CONFIG, error: e.code || String(e) }); }
 }
 
+// a revoked node's own panel set (settings, "panels for") goes with it
+function forgetPanels(id) {
+  try {
+    const cfg = JSON.parse(fs.readFileSync(CONFIG_F, "utf8"));
+    if (!isObj(cfg) || !isObj(cfg.nodePanels) || !Object.prototype.hasOwnProperty.call(cfg.nodePanels, id)) return;
+    delete cfg.nodePanels[id];
+    writeFileAtomic(CONFIG_F, JSON.stringify(cfg, null, 2) + "\n");
+  } catch (e) { if (e.code !== "ENOENT") log.warn("config.forget_failed", { node: id, error: e.code || String(e) }); }
+}
+
 /* ---------- config as code (spec 12): conf.d files win over the page ---------- */
 const CONFD_DIR = process.env.CONFD_DIR || "/etc/servitals/conf.d";
 const confd = createConfd(CONFD_DIR, { log });
@@ -966,6 +976,8 @@ async function handle(req, res) {
         try { fs.unlinkSync(path.join(SNAP_DIR, id + ".json")); } catch (_) { /* never pushed */ }
         try { history.remove(id); } catch (_) { /* swept later */ }
         try { alerts.forget(id); } catch (_) { /* nothing to forget */ }
+        agentApi.forget(id);
+        forgetPanels(id);
         log.audit("node.revoked", { ip, node: id });
         return json(200, { ok: true });
       }
