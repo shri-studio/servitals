@@ -173,6 +173,20 @@ All notable changes to this project are documented here. The format follows
 - A rules or channels file the hub cannot read (edited by hand, say) is
   reported in its tab and kept aside as `*.ignored-<time>` on the next save,
   never overwritten.
+- Channels: a `$SERVITALS_NOTIFY_…` name left as it was must be typed again
+  when the channel's server, URL or mail host changes, as a masked secret
+  must (a webhook's URL counts for its signing secret); a full send queue
+  drops an alert's start and end together, and a full quiet hours hold first
+  drops alerts that fired and ended inside it, never an older one still
+  firing; the summary sent by an event right after quiet hours is not sent
+  again after a restart.
+- A repeat or an end of an alert carries the severity it fired with, also
+  after its rule's severity changed.
+- Outbound calls: `user:password@` in a channel URL is sent as Basic auth and
+  never in the request line, nor is a `#hash`, direct or through a proxy; a
+  proxy's 2xx answer to CONNECT other than 200 opens the tunnel.
+- A history sweep skips a file or server directory it cannot read instead of
+  stopping.
 - The installed app shows its saved page when the network answers nothing
   for 6 s (instead of a white screen), and shows the fleet again when the hub
   comes back after an offline start.
