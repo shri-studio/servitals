@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 "use strict";
+// a page from before an upgrade lacks what this file uses (app.js's helpers): load the new one
+if (typeof postJson !== "function") location.reload();
 /* the alerts view (spec 8, 10.1): what is firing, the mutes still running and the last
    events, from GET /__ctl/alerts; a rule or a node is muted (and unmuted) with POST
    /__ctl/alerts/mute. Its second tab edits the rules (spec 8.1): the defaults' thresholds,
@@ -111,7 +113,8 @@ async function muteAlert(kind, id, ms) {
 // rows: one per rule, the defaults first: { id, own, name, metric, op, threshold, for, clear,
 // severity, on, scope ("", "node:<id>", "tag:<tag>"), sub, overrides: [{ who, threshold, off }] }
 // seq: each load's number; an answer for an older one is dropped
-const rulesState = { defaults: [], metrics: [], rows: [], dirty: false, seq: 0 };
+// saving: a save on its way; a tab switch meanwhile keeps the rows being saved
+const rulesState = { defaults: [], metrics: [], rows: [], dirty: false, seq: 0, saving: false };
 const YESNO = ["reboot_required", "container.down"];   // true or false: no threshold to set
 const USUAL = { "disk.used": 90, mem: 90, cpu: 95, temp: 85 };   // a new metric's threshold (counts and yes-no: 1)
 const metricLabel = m => tr("alert.metric." + String(m).replace(/[._]([a-z])/g, (x, c) => c.toUpperCase()));
@@ -251,7 +254,7 @@ function drawRules() { $("#rules-body").innerHTML = rulesHtml(rulesState.rows); 
 
 // a load never draws over a newer one, nor over edits made while it was on its way
 async function loadRules(force) {
-  if (rulesState.dirty && !force) { drawRules(); return; }
+  if ((rulesState.dirty || rulesState.saving) && !force) { drawRules(); return; }
   const seq = ++rulesState.seq;
   const d = await getJson("/__ctl/alerts/rules?t=" + Date.now());
   if (seq !== rulesState.seq || rulesState.dirty) return;
@@ -267,8 +270,10 @@ async function loadRules(force) {
 async function saveRules() {
   readRules();
   rulesState.dirty = false;   // set again by any change made while it saves
+  rulesState.saving = true;
   try {
-    const { r, j } = await postJson("/__ctl/alerts/rules", rulesFile(rulesState.rows, rulesState.defaults));
+    const { r, j } = await postJson("/__ctl/alerts/rules", rulesFile(rulesState.rows, rulesState.defaults))
+      .finally(() => { rulesState.saving = false; });
     if (!r.ok) throw new Error(j.error || String(r.status));
     toast(tr("rules.saved"));
     // edits made while it saved stay; the next save sends them
@@ -299,7 +304,7 @@ function rulesAction(act, i, j) {
 
 /* ------------------------------------------------------------------ the channels */
 // rows: { id, type, name, min, on, digest, config: { key: value } }; secrets come as ********
-const chState = { types: {}, status: {}, rows: [], quiet: null, digestAt: "07:00", dirty: false, seq: 0 };
+const chState = { types: {}, status: {}, rows: [], quiet: null, digestAt: "07:00", dirty: false, seq: 0, saving: false };
 
 function chRows(v) {
   return (Array.isArray(v.channels) ? v.channels : []).map(c => ({ id: c.id, type: c.type, name: c.name, min: c.min, on: c.on !== false,
@@ -374,7 +379,7 @@ function readChannels() {
 
 // like loadRules: never over a newer load, nor over edits made meanwhile
 async function loadChannels(force) {
-  if (chState.dirty && !force) { drawChannels(); return; }
+  if ((chState.dirty || chState.saving) && !force) { drawChannels(); return; }
   const seq = ++chState.seq;
   const d = await getJson("/__ctl/alerts/channels?t=" + Date.now());
   if (seq !== chState.seq || chState.dirty) return;
@@ -387,8 +392,10 @@ async function loadChannels(force) {
 async function saveChannels() {
   readChannels();
   chState.dirty = false;   // set again by any change made while it saves
+  chState.saving = true;
   try {
-    const { r, j } = await postJson("/__ctl/alerts/channels", chFile(chState.rows, chState.quiet, chState.digestAt));
+    const { r, j } = await postJson("/__ctl/alerts/channels", chFile(chState.rows, chState.quiet, chState.digestAt))
+      .finally(() => { chState.saving = false; });
     if (!r.ok) throw new Error(j.error || String(r.status));
     toast(tr("ch.savedAll"));
     // edits made while it saved stay; the next save sends them

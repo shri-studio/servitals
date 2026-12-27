@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 "use strict";
+// a page from before an upgrade lacks what this file uses (app.js's helpers): load the new one
+if (typeof postJson !== "function") location.reload();
 /* the settings panel and the login form: loaded by openSettings() in app.js */
 /* ------------------------------------------------------------------ settings UI */
 const COMMON_TZ = ["UTC",

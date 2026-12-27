@@ -211,6 +211,10 @@ All notable changes to this project are documented here. The format follows
   checks the hub's key before dropping the old subscription.
 - A save that gets the login page back (the session ended) or a proxy's
   page says so, never "saved"; the notifications section draws again.
+- A container row keeps the keyboard's focus across a refresh; a tab switch
+  while a rules or channels save is on its way keeps the rows being saved; a
+  page open across an upgrade reloads when it first opens settings, alerts
+  or history.
 - Settings, history and alerts files that loaded without running (the login
   page came back) are asked for again on the next use.
 - Alerts: a saved optional secret can be cleared; a rules or channels save

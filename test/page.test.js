@@ -1389,3 +1389,53 @@ test("review: turning notifications on checks the hub's key before dropping the 
   assert.ok(fn.indexOf("info.publicKey") < fn.indexOf("old.unsubscribe()"), "the key first");
   assert.match(fn, /if \(!info \|\| typeof info\.publicKey !== "string"\) throw/);
 });
+
+test("code review: the hub's own plain-text error is an answer (its status shows); only a login page or a gateway's is not", async () => {
+  const env = {};
+  const lib = appLib(env);
+  const text = (status) => async () => ({ ok: false, status, headers: new Headers({ "content-type": "text/plain" }), json: async () => { throw new SyntaxError("x"); } });
+  for (const status of [500, 403]) {
+    env.fetch = text(status);
+    const { r, j } = await lib.postJson("/__ctl/container/x/restart");
+    assert.deepStrictEqual([r.status, j], [status, {}]);
+  }
+  for (const status of [502, 503, 504]) { env.fetch = text(status); await assert.rejects(lib.postJson("/x"), (e) => e.state === "down"); }
+  env.fetch = text(401);
+  await assert.rejects(lib.postJson("/x"), (e) => e.state === "login");
+});
+
+test("code review: a tab switch while a rules or channels save is on its way never replaces the rows being saved", async () => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  let loads = 0;
+  const s = rulesScope({ $: () => ({ innerHTML: "" }), toast() {},
+    fetch: async (url, opt) => { if (opt) { await gate; return { ok: false, status: 400, json: async () => ({ error: "bad" }) }; } loads++; return answer({ defaults: [], saved: { rules: [] }, channels: [] }); } });
+  s.rulesState.rows = [{ id: "mine", own: true, overrides: [] }];
+  const save = s.saveRules();
+  await s.loadRules();                                     // the rules tab shown again meanwhile
+  release(); await save;
+  assert.deepStrictEqual([loads, s.rulesState.rows.map((r) => r.id), s.rulesState.dirty], [0, ["mine"], true], "the edits stay, still to save");
+  let release2;
+  const gate2 = new Promise((r) => { release2 = r; });
+  const t = rulesScope({ $: () => ({ innerHTML: "" }), $$: () => [], toast() {},
+    fetch: async (url, opt) => { if (opt) { await gate2; return { ok: false, status: 400, json: async () => ({ error: "bad" }) }; } return answer({ ...CH_VIEW, channels: [] }); } });
+  Object.assign(t.chState, { types: CH_VIEW.types, rows: t.chRows(CH_VIEW) });
+  const save2 = t.saveChannels();
+  await t.loadChannels();
+  release2(); await save2;
+  assert.deepStrictEqual([t.chState.rows.length, t.chState.dirty], [2, true]);
+});
+
+test("code review: a container row's button keeps the keyboard's focus across a refresh", () => {
+  const fn = pageSrc("renderDocker");
+  assert.match(fn, /const act = document\.activeElement/);
+  assert.match(fn, /\.focus\(\)/);
+});
+
+test("code review: a page from before an upgrade reloads when a file loaded later needs what only the new app.js has", () => {
+  for (const f of ["settings.js", "alerts.js", "history.js"]) {
+    const src = fs.readFileSync(path.join(__dirname, "..", "www", "js", f), "utf8");
+    assert.match(src, /^if \(typeof postJson !== "function"\) location\.reload\(\);$/m, f);
+    assert.ok(src.indexOf("location.reload()") < src.search(/^(const|let|function) /m), `${f}: before anything else`);
+  }
+});

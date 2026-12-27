@@ -469,14 +469,15 @@ function hubStateOf(r) {
 }
 // the hub's JSON API, for this file and the ones loaded later. postJson: { r, j }, j the
 // answer's JSON or {}; it throws only when the hub cannot be reached. getJson: the JSON, or null.
-// A login page (the session ended) or a proxy's page (the hub is gone) is no answer: it
-// throws too, its message in words and .state "login" or "down", never a quiet "saved".
+// A login page (the session ended) or a gateway's error page (the hub is gone) is no
+// answer: it throws too, its message in words and .state "login" or "down", never a quiet
+// "saved". The hub's own plain-text errors (500, a refused origin) are answers: r.status shows.
 async function postJson(url, body) {
   const r = await fetch(url, body === undefined ? { method: "POST" }
     : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   const state = hubStateOf(r);
   if (state === "login") throw Object.assign(new Error(tr("status.loggedOut")), { state });
-  if (state === "down") throw Object.assign(new Error(tr("status.hubDown")), { state });
+  if (state === "down" && [502, 503, 504].includes(r.status)) throw Object.assign(new Error(tr("status.hubDown")), { state });
   return { r, j: await r.json().catch(() => ({})) };
 }
 async function getJson(url) {
@@ -943,6 +944,9 @@ function renderDocker() {
   const ctl = ctlAllowed && isLocalView();
   $("#docker-list").classList.toggle("ctl", ctl);
   const openNames = new Set($$(".svc.open", $("#docker-list")).map(el => el.dataset.name));
+  // the redraw replaces the rows: the button the keyboard is on gets the focus back
+  const act = document.activeElement, actRow = act && act.closest ? act.closest("#docker-list .svc") : null;
+  const keep = actRow ? { name: actRow.dataset.name, a: act.dataset.a } : null;
 
   const running = up.slice().sort((a, b) => svcSort === "cpu"
     ? (b.cpu || 0) - (a.cpu || 0) : (b.mem || 0) - (a.mem || 0));
@@ -974,6 +978,11 @@ function renderDocker() {
       + `</div>`;
   };
   $("#docker-list").innerHTML = [...shown, ...others].map(row).join("");
+  if (keep) {
+    const r = $$("#docker-list .svc").find(el => el.dataset.name === keep.name);
+    const b = r && $(keep.a ? `button[data-a="${keep.a}"]` : "button.svc-main", r);
+    if (b) b.focus();
+  }
 
   const more = $("#svc-more");
   if (!svcExpanded && hidden > 0) {

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 "use strict";
+// a page from before an upgrade lacks what this file uses (app.js's helpers): load the new one
+if (typeof postJson !== "function") location.reload();
 /* the history panel (spec 7, 10.1): a series, a range, and the chart of its average with
    its low-high band, gaps shaded. Loaded by showHistory() in app.js when a node view
    first shows the panel; the data comes from GET /__ctl/history. */
