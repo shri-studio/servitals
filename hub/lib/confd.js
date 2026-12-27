@@ -70,6 +70,7 @@ const NESTED = ["units", "fleet", "panels", "panelSize"];   // merged key by key
 function checkNode(key, v) {
   const where = `nodes.${key}`;
   if (!NODE_ID.test(key) && !NAME.test(key)) fail("nodes", "a node id or name for each entry");
+  if (key === "__proto__") fail("nodes", '"__proto__" is not a node id or name');   // it would be dropped silently
   if (!isObject(v)) fail(where, "an object");
   onlyKeys(v, where, ["tags", "name"]);
   const out = {};
@@ -152,7 +153,7 @@ function readConfd(dir) {
 // the hub's copy: looks at the directory again at most every 2 s, logs each bad file once
 function createConfd(dir, { log, now = Date.now } = {}) {
   let current = null, lastCheck = -Infinity, signature = "";
-  const logged = new Set();
+  let logged = new Set();   // the bad files of the last read only, so it never grows
   function get() {
     const t = now();
     if (current && t - lastCheck < CHECK_EVERY_MS) return current;
@@ -161,10 +162,14 @@ function createConfd(dir, { log, now = Date.now } = {}) {
     if (current && sig === signature) return current;
     signature = sig;
     current = readConfd(dir);
+    const bad = new Set();
     for (const f of current.files) {
+      if (f.ok) continue;
       const key = `${f.name}:${f.error}`;
-      if (!f.ok && !logged.has(key)) { logged.add(key); if (log) log.warn("config.file_skipped", { file: f.name, error: f.error }); }
+      bad.add(key);
+      if (!logged.has(key) && log) log.warn("config.file_skipped", { file: f.name, error: f.error });
     }
+    logged = bad;
     return current;
   }
   return { get };

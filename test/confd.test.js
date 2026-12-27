@@ -46,6 +46,7 @@ test("a file with any mistake is skipped whole and says where", () => {
     [{ nodes: { nas: { colour: "red" } } }, /nodes\.nas: unknown key "colour"/],
     [{ nodes: { "": { tags: [] } } }, /nodes: a node id or name/],
     [JSON.stringify({ settings: { title: "ok" } }).replace("{", '{"__proto__":{"x":1},'), /unknown key "__proto__"/],
+    ['{"nodes":{"__proto__":{"tags":["x"]}}}', /nodes: "__proto__" is not a node id or name/],
   ];
   for (const [body, want] of cases) {
     const d = dir({ "10-good.json": { settings: { title: "kept" } }, "20-bad.json": body });
@@ -78,6 +79,13 @@ test("the hub's copy follows edits, at most every 2 seconds, and logs each bad f
   assert.strictEqual(c.get().settings.title, "two");
   t += 2001; c.get();
   assert.deepStrictEqual(logged, [["config.file_skipped", "20-b.json"]]);
+  // only the files bad now are remembered (memory stays bounded): fixed, then broken again, it is news
+  fs.writeFileSync(path.join(d, "20-b.json"), "{}");
+  t += 2001; c.get();
+  fs.writeFileSync(path.join(d, "20-b.json"), "{ bad");
+  fs.utimesSync(path.join(d, "20-b.json"), new Date(), new Date(Date.now() + 5000));
+  t += 2001; c.get();
+  assert.deepStrictEqual(logged, [["config.file_skipped", "20-b.json"], ["config.file_skipped", "20-b.json"]]);
 });
 
 test("servitals-ctl config check: one line per file, exit 1 when any file is wrong", () => {
