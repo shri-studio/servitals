@@ -95,14 +95,15 @@ function createOutbound({ env = process.env } = {}) {
       const where = u.pathname + u.search;
       const proxy = proxyFor(u);
       let done = false, sockets = [];
-      const fail = (err, code) => {
+      // the first answer or error wins; one call, one connection: nothing kept open
+      const settle = (err, value) => {
         if (done) return;
         done = true;
         clearTimeout(timer);
         for (const s of sockets) s.destroy();
-        if (code && !err.code) err.code = code;
-        reject(err);
+        if (err) reject(err); else resolve(value);
       };
+      const fail = (err, code) => { if (code && !err.code) err.code = code; settle(err); };
       const timer = setTimeout(() => fail(new Error("timed out"), "ETIMEDOUT"), timeoutMs);
       const onResponse = (res) => {
         const chunks = [];
@@ -112,13 +113,7 @@ function createOutbound({ env = process.env } = {}) {
           if (size > maxBytes) { fail(new Error("answer too big"), "ETOOBIG"); return; }
           chunks.push(c);
         });
-        res.on("end", () => {
-          if (done) return;
-          done = true;
-          clearTimeout(timer);
-          for (const s of sockets) s.destroy();   // one call, one connection: nothing kept open
-          resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString("utf8") });
-        });
+        res.on("end", () => settle(null, { status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString("utf8") }));
         res.on("error", (e) => fail(e));
       };
       // a request Node refuses to build (a header value it cannot send) is an error, not a throw

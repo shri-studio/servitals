@@ -103,11 +103,12 @@ function createHistory(dir, { now = Date.now, log = null, maxSeries = MAX_SERIES
     fs.writeFileSync(file + ".tmp", buf);
     fs.renameSync(file + ".tmp", file);
   }
-  // a file this module wrote, whole: the magic, its shape and its size
+  // a file this module wrote, whole: the magic, its shape and its size (buf: at least its header)
+  const headerOk = (buf, shape, size) => size === offsets(shape).size && buf.length >= HEADER && buf.toString("latin1", 0, 4) === "SVH1"
+    && buf.readUInt8(4) === shape.tiers && buf.readUInt8(5) === shape.fields;
   function sound(fd, shape) {
     const hdr = Buffer.alloc(HEADER);
-    if (fs.readSync(fd, hdr, 0, HEADER, 0) !== HEADER || hdr.toString("latin1", 0, 4) !== "SVH1") return false;
-    return hdr.readUInt8(4) === shape.tiers && hdr.readUInt8(5) === shape.fields && fs.fstatSync(fd).size === offsets(shape).size;
+    return fs.readSync(fd, hdr, 0, HEADER, 0) === HEADER && headerOk(hdr, shape, fs.fstatSync(fd).size);
   }
   // gaps for indices [from, to) of a tier, in at most two writes (the ring may wrap)
   function fillGaps(fd, shape, off, tier, from, to) {
@@ -222,8 +223,7 @@ function createHistory(dir, { now = Date.now, log = null, maxSeries = MAX_SERIES
       try { buf = fs.readFileSync(path.join(nodeDir(node), fileOf(name))); } catch (_) { if (!cur) return null; }
       const off = offsets(shape), step = TIERS[tier].step, len = TIERS[tier].len, f = shape.fields;
       // a torn or foreign file answers like a missing one (the next write makes it again)
-      if (buf && (buf.length !== off.size || buf.toString("latin1", 0, 4) !== "SVH1"
-                  || buf.readUInt8(4) !== shape.tiers || buf.readUInt8(5) !== shape.fields)) {
+      if (buf && !headerOk(buf, shape, buf.length)) {
         if (!cur) return null;
         buf = null;
       }
@@ -288,4 +288,4 @@ function createHistory(dir, { now = Date.now, log = null, maxSeries = MAX_SERIES
   };
 }
 
-module.exports = { createHistory, seriesOf, RANGES, TIERS };
+module.exports = { createHistory, seriesOf, RANGES };

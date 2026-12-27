@@ -204,7 +204,7 @@ const MSG = { kind: "alert", severity: "critical", title: "critical: <b>disk</b>
 const TG = "123456:" + "A".repeat(35), PO = "a".repeat(30), PU = "u".repeat(30);
 
 test("Gotify, Telegram, Discord, Slack, Teams, Pushover and Matrix: each gets the message in its own form, names cannot ping or link", () => {
-  const b = (type, c) => { const r = ADAPTERS[type].build(c, MSG); return { ...r, json: JSON.parse(r.body) }; };
+  const b = (type, c) => ADAPTERS[type].build(c, MSG);
   const g = b("gotify", { server: "https://g.test/", token: "gtk" });
   assert.deepStrictEqual([g.url, g.headers["x-gotify-key"], g.json.priority, g.json.message], ["https://g.test/message", "gtk", 8, "value 96%\nsince 03:10"]);
   const t = b("telegram", { token: TG, chat: "-100123" });
@@ -223,7 +223,7 @@ test("Gotify, Telegram, Discord, Slack, Teams, Pushover and Matrix: each gets th
   assert.deepStrictEqual([x.method, x.url, x.headers.authorization, x.json.msgtype],
     ["PUT", "https://m.test/_matrix/client/v3/rooms/!abc%3Am.test/send/m.room.message/svtx1", "Bearer mtk", "m.text"]);
   const long = ADAPTERS.discord.build({ url: "https://d.test/x" }, { ...MSG, text: "x".repeat(5000) });
-  assert.strictEqual(JSON.parse(long.body).embeds[0].description.length, 3000, "one long line is cut to what the service takes");
+  assert.strictEqual(long.json.embeds[0].description.length, 3000, "one long line is cut to what the service takes");
 });
 
 test("their settings are checked: a token that would change the URL path, a chat, a room, Pushover's keys", () => {
@@ -260,20 +260,20 @@ test("a saved secret goes only where it went: change the server or URL, and the 
 
 test("a long digest is cut at a line, saying how many more; a cut never splits a character; Discord and Teams show names as text", () => {
   const lines = Array.from({ length: 300 }, (_, i) => `fired: security updates on server-${i} · 3`);
-  const p = JSON.parse(ADAPTERS.pushover.build({ token: PO, user: PU }, { ...MSG, severity: "info", text: lines.join("\n") }).body).message;
+  const p = ADAPTERS.pushover.build({ token: PO, user: PU }, { ...MSG, severity: "info", text: lines.join("\n") }).json.message;
   assert.ok(p.length <= 1000, String(p.length));
   const kept = p.split("\n");
   assert.match(kept[kept.length - 1], /^\+\d+ more in the alert log$/);
   assert.strictEqual(kept.length - 1 + Number(/\+(\d+)/.exec(kept[kept.length - 1])[1]), 300, "every line counted");
   assert.deepStrictEqual(kept.slice(0, -1), lines.slice(0, kept.length - 1), "whole lines only");
   const emoji = "x".repeat(3498) + "🔥🔥🔥";
-  const t = JSON.parse(ADAPTERS.telegram.build({ token: TG, chat: "1" }, { ...MSG, title: "", text: emoji }).body).text;
+  const t = ADAPTERS.telegram.build({ token: TG, chat: "1" }, { ...MSG, title: "", text: emoji }).json.text;
   assert.ok(!/[\ud800-\udbff]$|^[\udc00-\udfff]/.test(t.replace(/…$/, "")), "no lone half of a pair");
   const name = { ...MSG, title: "fired: [fix here](https://evil.test) on my_data_disk", text: "*x*" };
-  const d = JSON.parse(ADAPTERS.discord.build({ url: "https://d.test/x" }, name).body).embeds[0];
+  const d = ADAPTERS.discord.build({ url: "https://d.test/x" }, name).json.embeds[0];
   assert.strictEqual(d.title, "fired: \\[fix here\\]\\(https://evil.test\\) on my\\_data\\_disk");
   assert.strictEqual(d.description, "\\*x\\*");
-  const tm = JSON.parse(ADAPTERS.teams.build({ url: "https://t.test/x" }, name).body).attachments[0].content.body[0].text;
+  const tm = ADAPTERS.teams.build({ url: "https://t.test/x" }, name).json.attachments[0].content.body[0].text;
   assert.match(tm, /\\\[fix here\\\]\\\(/);
 });
 

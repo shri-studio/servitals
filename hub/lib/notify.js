@@ -28,8 +28,8 @@ const { writeFileAtomic } = require("./fsutil");
 const { tr } = require("./i18n");
 const childProcess = require("child_process");
 const smtp = require("./smtp");
+const { SEVERITY: SEV, isObj } = require("./alerts");
 
-const SEV = ["critical", "warning", "info"];
 const rank = (s) => (SEV.includes(s) ? SEV.indexOf(s) : 2);
 const SECRET = "********";
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -39,7 +39,6 @@ const RETRIES = [2000, 10000, 30000];
 const MAX_HELD = 500, MAX_DIGEST = 500;
 
 const keyOf = (e) => `${e.rule}|${e.node}|${e.sub || ""}`;   // one alert: its rule, node and disk or container
-const isObj = (o) => o !== null && typeof o === "object" && !Array.isArray(o);
 const httpUrl = (s) => { try { return /^https?:$/.test(new URL(s).protocol); } catch (_) { return false; } };
 
 // a service's address plus a path: the path joins the URL's own path, its query stays, a hash goes
@@ -69,19 +68,22 @@ function fit(text, n) {
 // Markdown as plain text (Discord, Teams): a name cannot make a link or a heading
 const md = (s) => s.replace(/[\\*_~`[\]()>#|]/g, "\\$&");
 const pri = (m, crit, warn, info) => (m.severity === "critical" ? crit : m.severity === "warning" ? warn : info);
+// how a message reads: "ok" (an end, a test), else its severity
+const tone = (m) => (m.resolved || m.kind === "test" ? "ok" : pri(m, "critical", "warning", "info"));
 const COLOR = { critical: 0xd03030, warning: 0xe0a020, info: 0x3070d0 };
 
 /* ------------------------------------------------------------------ channels
-   fields: { name: { secret?, optional?, url?, re? } }; build(config, message) → the request */
+   fields: { name: { secret?, optional?, url?, re? } }; build(config, message) → the request:
+   { method?, url, headers?, json } (sent as JSON), or { url, headers, body } as it is */
 const ADAPTERS = {
   // ntfy's JSON publishing: no header has to carry the title's characters
   ntfy: {
     fields: { server: { optional: true, url: true }, topic: { re: /^[A-Za-z0-9_-]{1,64}$/ }, token: { optional: true, secret: true, header: true } },
     build(c, m) {
       const server = (c.server || "https://ntfy.sh").replace(/\/+$/, "");
-      const tags = m.kind === "test" ? ["white_check_mark"] : m.resolved ? ["white_check_mark"] : m.severity === "critical" ? ["rotating_light"] : ["warning"];
-      return { url: server + "/", headers: { "content-type": "application/json", ...(c.token ? { authorization: "Bearer " + c.token } : {}) },
-        body: JSON.stringify({ topic: c.topic, title: m.title, message: m.text, priority: m.severity === "critical" ? 5 : m.severity === "warning" ? 4 : 3, tags }) };
+      const tags = [{ ok: "white_check_mark", critical: "rotating_light" }[tone(m)] || "warning"];
+      return { url: server + "/", headers: c.token ? { authorization: "Bearer " + c.token } : {},
+        json: { topic: c.topic, title: m.title, message: m.text, priority: pri(m, 5, 4, 3), tags } };
     },
   },
   // a JSON POST to any URL; with a secret, X-Servitals-Signature: sha256=<HMAC of the body>
@@ -96,24 +98,23 @@ const ADAPTERS = {
   gotify: {
     fields: { server: { url: true }, token: { secret: true, header: true } },
     build(c, m) {
-      return { url: at(c.server, "/message"), headers: { "content-type": "application/json", "x-gotify-key": c.token },
-        body: JSON.stringify({ title: cut(m.title, 250), message: fit(m.text, 3500), priority: pri(m, 8, 5, 2) }) };
+      return { url: at(c.server, "/message"), headers: { "x-gotify-key": c.token },
+        json: { title: cut(m.title, 250), message: fit(m.text, 3500), priority: pri(m, 8, 5, 2) } };
     },
   },
   // the bot token is part of the URL path: its form is checked, so it cannot change the path
   telegram: {
     fields: { token: { secret: true, re: /^[0-9]{1,20}:[A-Za-z0-9_-]{20,100}$/ }, chat: { re: /^(-?[0-9]{1,20}|@[A-Za-z0-9_]{5,32})$/ }, server: { optional: true, url: true } },
     build(c, m) {
-      return { url: at(c.server || "https://api.telegram.org", "/bot" + c.token + "/sendMessage"), headers: { "content-type": "application/json" },
-        body: JSON.stringify({ chat_id: c.chat, text: cut(m.title, 250) + "\n" + fit(m.text, 3200), disable_web_page_preview: true }) };
+      return { url: at(c.server || "https://api.telegram.org", "/bot" + c.token + "/sendMessage"),
+        json: { chat_id: c.chat, text: cut(m.title, 250) + "\n" + fit(m.text, 3200), disable_web_page_preview: true } };
     },
   },
   // an embed, and no mentions: a rule or server name with @everyone pings nobody
   discord: {
     fields: { url: { url: true, secret: true } },
     build(c, m) {
-      return { url: c.url, headers: { "content-type": "application/json" },
-        body: JSON.stringify({ allowed_mentions: { parse: [] }, embeds: [{ title: md(cut(m.title, 200)), description: md(fit(m.text, 3000)), color: COLOR[m.severity] || COLOR.info }] }) };
+      return { url: c.url, json: { allowed_mentions: { parse: [] }, embeds: [{ title: md(cut(m.title, 200)), description: md(fit(m.text, 3000)), color: COLOR[m.severity] || COLOR.info }] } };
     },
   },
   // Slack's markup: &, < and > escaped, so a name cannot make a link or a mention
@@ -121,7 +122,7 @@ const ADAPTERS = {
     fields: { url: { url: true, secret: true } },
     build(c, m) {
       const esc = (x) => x.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-      return { url: c.url, headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "*" + esc(cut(m.title, 250)) + "*\n" + esc(fit(m.text, 3200)) }) };
+      return { url: c.url, json: { text: "*" + esc(cut(m.title, 250)) + "*\n" + esc(fit(m.text, 3200)) } };
     },
   },
   // a Teams Workflows webhook takes an Adaptive Card
@@ -129,16 +130,16 @@ const ADAPTERS = {
     fields: { url: { url: true, secret: true } },
     build(c, m) {
       const block = (text, bold) => ({ type: "TextBlock", text: md(text), wrap: true, ...(bold ? { weight: "Bolder" } : {}) });
-      return { url: c.url, headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "message", attachments: [{
+      return { url: c.url, json: { type: "message", attachments: [{
         contentType: "application/vnd.microsoft.card.adaptive",
-        content: { type: "AdaptiveCard", $schema: "http://adaptivecards.io/schemas/adaptive-card.json", version: "1.4", body: [block(cut(m.title, 250), true), block(fit(m.text, 3200))] } }] }) };
+        content: { type: "AdaptiveCard", $schema: "http://adaptivecards.io/schemas/adaptive-card.json", version: "1.4", body: [block(cut(m.title, 250), true), block(fit(m.text, 3200))] } }] } };
     },
   },
   pushover: {
     fields: { token: { secret: true, re: /^[A-Za-z0-9]{30}$/ }, user: { secret: true, re: /^[A-Za-z0-9]{30}$/ }, server: { optional: true, url: true } },
     build(c, m) {
-      return { url: at(c.server || "https://api.pushover.net", "/1/messages.json"), headers: { "content-type": "application/json" },
-        body: JSON.stringify({ token: c.token, user: c.user, title: cut(m.title, 250), message: fit(m.text, 1000), priority: pri(m, 1, 0, -1) }) };
+      return { url: at(c.server || "https://api.pushover.net", "/1/messages.json"),
+        json: { token: c.token, user: c.user, title: cut(m.title, 250), message: fit(m.text, 1000), priority: pri(m, 1, 0, -1) } };
     },
   },
   // email over SMTP (hub/lib/smtp.js): STARTTLS or TLS; plain only to a relay on this host
@@ -165,7 +166,7 @@ const ADAPTERS = {
   apprise: {
     fields: { urls: { secret: true }, api: { optional: true, url: true } },
     async send(c, m, ctx) {
-      const type = m.resolved || m.kind === "test" ? "success" : m.severity === "critical" ? "failure" : m.severity === "warning" ? "warning" : "info";
+      const type = { ok: "success", critical: "failure" }[tone(m)] || tone(m);
       if (c.api) {
         const r = await ctx.outbound.request(at(c.api, "/notify/"), { method: "POST", headers: { "content-type": "application/json" }, timeoutMs: 30000,
           body: JSON.stringify({ urls: c.urls, title: cut(m.title, 250), body: fit(m.text, 3200), type }) });
@@ -204,8 +205,8 @@ const ADAPTERS = {
     fields: { server: { url: true }, room: { re: /^![A-Za-z0-9._=-]{1,255}(:[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?)?$/ }, token: { secret: true, header: true } },
     build(c, m) {
       return { method: "PUT", url: at(c.server, `/_matrix/client/v3/rooms/${encodeURIComponent(c.room)}/send/m.room.message/${m.txn}`),
-        headers: { "content-type": "application/json", authorization: "Bearer " + c.token },
-        body: JSON.stringify({ msgtype: "m.text", body: cut(m.title, 250) + "\n" + fit(m.text, 3200) }) };
+        headers: { authorization: "Bearer " + c.token },
+        json: { msgtype: "m.text", body: cut(m.title, 250) + "\n" + fit(m.text, 3200) } };
     },
   },
 };
@@ -287,14 +288,15 @@ function what(e) {
 const valueOf = (e) => (typeof e.value === "number" && Number.isFinite(e.value) && !/^(reboot_required|container\.down|offline)$/.test(e.metric || e.rule)
   ? Math.round(e.value * 10) / 10 + (UNIT[e.metric] || "") : "");
 const clock = (t) => { const d = new Date(t); return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); };
+const kindOf = (e) => (e.ended ? "ended" : e.kind === "resolved" || e.kind === "repeat" ? e.kind : "firing");
 // one line for an event: "fired: disk full /srv on nas · 92%"
 function line(e) {
-  const kind = e.ended ? "ended" : e.kind === "resolved" || e.kind === "repeat" ? e.kind : "firing";
+  const kind = kindOf(e);
   const v = valueOf(e);
   return tr("notify.line", { kind: tr("alert.kind." + kind), what: what(e), node: e.nodeName || e.node }) + (v ? " · " + v : "");
 }
 function alertMessage(e) {
-  const kind = e.ended ? "ended" : e.kind === "resolved" || e.kind === "repeat" ? e.kind : "firing";
+  const kind = kindOf(e);
   const title = tr("notify.title", { head: kind === "firing" ? tr("alert.sev." + (SEV.includes(e.severity) ? e.severity : "info")) : tr("alert.kind." + kind),
                                      what: what(e), node: e.nodeName || e.node });
   const v = valueOf(e);
@@ -358,7 +360,8 @@ function createNotifier({ dir, outbound, now = Date.now, log = { info() {}, warn
     const ad = ADAPTERS[ch.type];
     if (ad.send) { await ad.send(resolved(ch), m, { outbound, execFile, sendMail, push }); return; }
     const req = ad.build(resolved(ch), m);
-    const r = await outbound.request(req.url, { method: req.method || "POST", headers: req.headers, body: req.body, timeoutMs: 15000 });
+    const headers = req.json ? { "content-type": "application/json", ...req.headers } : req.headers;
+    const r = await outbound.request(req.url, { method: req.method || "POST", headers, body: req.json ? JSON.stringify(req.json) : req.body, timeoutMs: 15000 });
     if (r.status < 200 || r.status >= 300) { const e = new Error(`HTTP ${r.status}`); e.code = "HTTP_" + r.status; throw e; }
   }
   const errText = (e) => (e && e.code ? String(e.code) : "failed");
@@ -366,14 +369,16 @@ function createNotifier({ dir, outbound, now = Date.now, log = { info() {}, warn
   // (SMTP: a 5xx is final, a 4xx is "try later"; no TLS, a bad address, no apprise: final)
   const final = (e) => /^HTTP_4\d\d$/.test(e.code) && !/^HTTP_(408|429)$/.test(e.code) || /^SMTP_5/.test(e.code)
     || /^(ENV_UNSET|EBADVALUE|EURL|ETLSREQUIRED|EADDRESS|APPRISE_MISSING|EPUSH_NONE|EPUSH_OFF|ERR_TLS_CERT|DEPTH_ZERO_SELF_SIGNED|SELF_SIGNED_CERT|UNABLE_TO_VERIFY|CERT_)/.test(String(e.code));
+  // a channel's last success, or its last error, for the page
+  const record = (id, e) => { status[id] = { ...status[id], ...(e ? { lastError: errText(e), at: now() } : { lastOk: now() }) }; };
   async function send(ch, m) {
     for (let i = 0; ; i++) {
       try {
         await sendOnce(ch, m);
-        status[ch.id] = { ...status[ch.id], lastOk: now() };
+        record(ch.id);
         return true;
       } catch (e) {
-        status[ch.id] = { ...status[ch.id], lastError: errText(e), at: now() };
+        record(ch.id, e);
         if (i >= RETRIES.length || final(e)) { log.warn("alert.notify_failed", { channel: ch.id, type: ch.type, error: errText(e) }); return false; }
         await sleep(RETRIES[i]);
       }
@@ -477,10 +482,10 @@ function createNotifier({ dir, outbound, now = Date.now, log = { info() {}, warn
       if (!ch) return { ok: false, error: "no such channel" };
       try {
         await sendOnce(ch, { kind: "test", severity: "info", title: tr("notify.testTitle"), text: tr("notify.testText"), txn: "svt" + crypto.randomBytes(6).toString("hex") });
-        status[id] = { ...status[id], lastOk: now() };
+        record(id);
         return { ok: true };
       } catch (e) {
-        status[id] = { ...status[id], lastError: errText(e), at: now() };
+        record(id, e);
         return { ok: false, error: errText(e) };
       }
     },
@@ -509,4 +514,4 @@ function createNotifier({ dir, outbound, now = Date.now, log = { info() {}, warn
   };
 }
 
-module.exports = { createNotifier, checkChannels, ADAPTERS, SECRET, alertMessage };
+module.exports = { createNotifier, checkChannels, ADAPTERS, SECRET };

@@ -13,9 +13,8 @@
  *   buildRules(saved) → the engine's rules: the defaults with the changes, then the person's own
  *   defaultsForPage() → the default rules in the file's units, for the editor
  */
-const { DEFAULT_RULES } = require("./alerts");
+const { DEFAULT_RULES, SEVERITY: SEVERITIES, isObj, MIN, DAY } = require("./alerts");
 
-const MIN = 60000;
 // what a rule of one's own can watch; offline stays the default rule's
 const METRICS = {
   "disk.used": { sub: true }, mem: {}, cpu: {}, temp: {},
@@ -23,13 +22,11 @@ const METRICS = {
 };
 const OPS = [">=", "<=", "=="];
 const YESNO = ["reboot_required", "container.down"];   // true or false: an override only turns them off
-const SEVERITIES = ["critical", "warning", "info"];
 const NODE_ID = /^[a-z2-7]{12}$/;
 const TAG = /^[a-z0-9][a-z0-9._-]{0,31}$/;
 const CUSTOM_ID = /^c_[a-z0-9]{1,16}$/;
 const MAX_RULES = 100, MAX_OVERRIDES = 50, WEEK_MIN = 7 * 24 * 60;
 
-const isObj = (o) => o !== null && typeof o === "object" && !Array.isArray(o);
 const num = (v) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= 1e9;
 
 function checkRules(input, { nodeIds = [] } = {}) {
@@ -131,7 +128,7 @@ function buildRules(saved) {
     return c ? { ...d, ...edit(c) } : { ...d };
   });
   const own = list.filter((r) => !DEFAULT_RULES.some((d) => d.id === r.id))
-    .map((r) => ({ repeat: 24 * 60 * MIN, ...edit(r), clear: r.clear === undefined ? null : r.clear }));
+    .map((r) => ({ repeat: DAY, ...edit(r), clear: r.clear === undefined ? null : r.clear }));
   return [...defaults, ...own];
 }
 

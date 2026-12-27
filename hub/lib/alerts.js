@@ -36,7 +36,8 @@ const DEFAULT_RULES = [
   rule("reboot_required", "reboot_required", 1, 0, "info"),
   rule("security_updates", "security_updates", 1, 0, "info"),
 ];
-const SEVERITY = ["critical", "warning", "info"];
+const SEVERITY = ["critical", "warning", "info"];   // worst first
+const isObj = (o) => o !== null && typeof o === "object" && !Array.isArray(o);
 const OPS = { ">=": (a, b) => a >= b, "<=": (a, b) => a <= b, "==": (a, b) => a === b };
 const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
@@ -79,7 +80,6 @@ function forNode(r, node) {
 function createAlerts(dir, { now = Date.now, onEvent = () => {}, warn = () => {}, rules = DEFAULT_RULES } = {}) {
   fs.mkdirSync(dir, { recursive: true });
   const stateFile = path.join(dir, "state.json"), logFile = path.join(dir, "events.jsonl");
-  const isObj = (o) => o !== null && typeof o === "object" && !Array.isArray(o);
   let st = { instances: {}, running: {}, mutes: { rules: {}, nodes: {} } };
   try {
     const f = JSON.parse(fs.readFileSync(stateFile, "utf8"));
@@ -116,6 +116,7 @@ function createAlerts(dir, { now = Date.now, onEvent = () => {}, warn = () => {}
       }
     } catch (err) { warn("alerts.log_failed", { error: err.code || String(err) }); }
   }
+  const ruleOf = (id) => rules.find((x) => x.id === id);   // rules changes with setRules
   const muted = (inst, t) => (st.mutes.rules[inst.rule] || 0) > t || (st.mutes.nodes[inst.node] || 0) > t;
   const offline = (node) => { const o = st.instances[`offline|${node}|`]; return !!(o && o.state === "firing"); };
   // why an instance is not told now: muted, or its node is offline (inhibition); else ""
@@ -182,7 +183,7 @@ function createAlerts(dir, { now = Date.now, onEvent = () => {}, warn = () => {}
   function prune(old) {
     const t = now();
     for (const [k, i] of Object.entries(st.instances)) {
-      const r = rules.find((x) => x.id === i.rule);
+      const r = ruleOf(i.rule);
       if (r && !r.off) continue;
       end(k, r || old.find((x) => x.id === i.rule) || { severity: i.severity || "warning" }, t);
     }
@@ -234,7 +235,7 @@ function createAlerts(dir, { now = Date.now, onEvent = () => {}, warn = () => {}
         const stale = t - n.lastPush >= limit;
         for (const [k, inst] of Object.entries(st.instances)) {
           if (inst.node !== n.id || inst.state !== "firing" || inst.rule === "offline") continue;
-          const rr = rules.find((x) => x.id === inst.rule);
+          const rr = ruleOf(inst.rule);
           if (!rr) continue;
           const eff = forNode(rr, n);
           if (!eff) end(k, rr, t);
@@ -247,7 +248,7 @@ function createAlerts(dir, { now = Date.now, onEvent = () => {}, warn = () => {}
     firing() {
       const t = now();
       return Object.values(st.instances).filter((i) => i.state === "firing").map((i) => {
-        const r = rules.find((x) => x.id === i.rule) || {};
+        const r = ruleOf(i.rule) || {};
         return { rule: i.rule, ...(r.name ? { name: r.name } : {}), severity: r.severity, node: i.node, nodeName: i.nodeName, sub: i.sub, value: i.value,
                  since: i.since, firedAt: i.firedAt, muted: muted(i, t), quiet: quiet(i, r, t) };
       });
@@ -270,7 +271,7 @@ function createAlerts(dir, { now = Date.now, onEvent = () => {}, warn = () => {}
     badges() {
       const t = now(), out = {};
       for (const i of Object.values(st.instances)) {
-        const r = rules.find((x) => x.id === i.rule);
+        const r = ruleOf(i.rule);
         if (i.state !== "firing" || !r || quiet(i, r, t)) continue;
         const b = out[i.node] = out[i.node] || { count: 0, worst: r.severity };
         b.count++;
@@ -294,7 +295,7 @@ function createAlerts(dir, { now = Date.now, onEvent = () => {}, warn = () => {}
       const t = now();
       for (const [k, i] of Object.entries(st.instances)) {
         if (i.node !== node) continue;
-        const r = rules.find((x) => x.id === i.rule);
+        const r = ruleOf(i.rule);
         if (r && i.state === "firing") tell("resolved", i, r, t);
         delete st.instances[k];
       }
@@ -305,4 +306,4 @@ function createAlerts(dir, { now = Date.now, onEvent = () => {}, warn = () => {}
   };
 }
 
-module.exports = { createAlerts, DEFAULT_RULES, valuesOf, forNode };
+module.exports = { createAlerts, DEFAULT_RULES, valuesOf, forNode, SEVERITY, isObj, MIN, DAY };
