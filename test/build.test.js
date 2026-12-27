@@ -37,3 +37,23 @@ test("a changed page file is a new build id", async () => {
   assert.notStrictEqual(await idOf(), before);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test("a page file that is a symlink counts toward the build id", () => {
+  const { buildId } = require("../hub/lib/build");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sv-www-"));
+  const shared = path.join(dir, "shared.css");
+  fs.mkdirSync(path.join(dir, "www"));
+  fs.writeFileSync(path.join(dir, "www", "index.html"), "<head></head>");
+  fs.writeFileSync(shared, "a{}");
+  fs.symlinkSync(shared, path.join(dir, "www", "x.css"));
+  const before = buildId(path.join(dir, "www"));
+  fs.writeFileSync(shared, "b{}");
+  assert.notStrictEqual(buildId(path.join(dir, "www")), before);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("the build id goes right after <head>, whatever the charset line looks like", () => {
+  const { buildTransform } = require("../hub/lib/build");
+  const out = buildTransform("0123456789")["/index.html"]('<!doctype html><html><head lang="en"><meta charset=utf-8 /><script src="boot.js"></script></head>');
+  assert.match(out, /<head lang="en">\n<meta name="servitals-build" content="0123456789">/);
+});

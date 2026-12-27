@@ -19,6 +19,9 @@
   if (kiosk === "1" || (kiosk !== "0" && get("hub.kiosk") === "1")) d.setAttribute("data-kiosk", "");
   if (style && style !== "classic" && /^[a-z0-9-]{1,32}$/.test(style)) {
     d.setAttribute("data-style", style);
-    document.write('<link rel="stylesheet" id="style-css" href="styles/' + style + '.css">');
+    // with this build's id (the hub puts it in the page), so an upgrade never keeps an old style
+    var b = document.querySelector && document.querySelector('meta[name="servitals-build"]');
+    var v = b && /^[0-9a-f]{10}$/.test(b.content) ? "?v=" + b.content : "";
+    document.write('<link rel="stylesheet" id="style-css" href="styles/' + style + '.css' + v + '">');
   }
 })();

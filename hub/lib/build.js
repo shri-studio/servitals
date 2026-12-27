@@ -10,9 +10,14 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 
+// every file, symlinks followed (they are served through their targets too)
 function filesUnder(dir) {
-  return fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))
-    .flatMap((e) => (e.isDirectory() ? filesUnder(path.join(dir, e.name)) : e.isFile() ? [path.join(dir, e.name)] : []));
+  return fs.readdirSync(dir).sort().flatMap((name) => {
+    const p = path.join(dir, name);
+    let st;
+    try { st = fs.statSync(p); } catch { return []; }   // a dangling link
+    return st.isDirectory() ? filesUnder(p) : st.isFile() ? [p] : [];
+  });
 }
 
 // 10 hex characters over the contents of the www directory and any extra files
@@ -31,7 +36,7 @@ function buildTransform(id) {
   return {
     "/index.html": (text) => text
       .replace(/\b(src|href)="((?![a-z]+:|\/\/|#)[^"?]+\.(?:js|css))"/g, `$1="$2?v=${id}"`)
-      .replace(/<meta charset="utf-8">/i, (m) => `${m}\n<meta name="servitals-build" content="${id}">`),
+      .replace(/<head\b[^>]*>/i, (m) => `${m}\n<meta name="servitals-build" content="${id}">`),
     "/sw.js": (text) => text.replace(/^const VERSION = "([^"]+)";/m, `const VERSION = "$1+${id}";`),
   };
 }

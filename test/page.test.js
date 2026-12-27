@@ -109,12 +109,13 @@ test("the settings panel sets style, mode, density and kiosk", () => {
 });
 
 // runs the early <head> script against a fake document, as a browser would
-function early({ search = "", stored = {} } = {}) {
+function early({ search = "", stored = {}, build = null } = {}) {
   const src = BOOT;
   const attrs = {}; const written = [];
   const document = {
     documentElement: { setAttribute: (k, v) => { attrs[k] = v; } },
     write: (s) => written.push(s),
+    querySelector: (q) => (q === 'meta[name="servitals-build"]' && build !== null ? { content: build } : null),
   };
   const localStorage = { getItem: (k) => (k in stored ? stored[k] : null), setItem: (k, v) => { stored[k] = String(v); } };
   new Function("document", "localStorage", "location", src)(document, localStorage, { search });
@@ -1446,4 +1447,10 @@ test("a page file loaded later is asked for with this build's id", () => {
     document: { createElement: () => ({}), head: { appendChild: (s) => appended.push(s) } } });
   lazyScript("js/history.js", "initHistory").catch(() => {});
   assert.strictEqual(appended[0].src, "js/history.js?v=0123456789");
+});
+
+test("the early script asks for the chosen style with this build's id, and only a hex id", () => {
+  const nord = { "servitals.style": "nord" };
+  assert.deepStrictEqual(early({ stored: { ...nord }, build: "0123456789" }).written, ['<link rel="stylesheet" id="style-css" href="styles/nord.css?v=0123456789">']);
+  assert.deepStrictEqual(early({ stored: { ...nord }, build: '"><script>' }).written, ['<link rel="stylesheet" id="style-css" href="styles/nord.css">']);
 });
