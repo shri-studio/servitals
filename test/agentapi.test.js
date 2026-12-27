@@ -245,7 +245,7 @@ test("a push with a bad optional group is stored without it, says what was dropp
     await pause();
     await signed(hub, c, { body: bad() });
     await new Promise((ok) => setTimeout(ok, 200));
-    assert.strictEqual(count(), 2, "after a clean push, it is news again");
+    assert.strictEqual(count(), 1, "a flapping sensor (bad, good, bad) is not logged again within the hour");
   });
 });
 
@@ -538,23 +538,23 @@ test("alert rules and channels: a body over the limit is 413 too large, not inva
 const { EventEmitter } = require("node:events");
 const { createAgentApi, FAIL_LIMIT, FAIL_TRACKED } = require("../hub/lib/agentapi");
 const NODE = { id: "abcdefghijkm", secret: "cd".repeat(32) };
-function inProcess({ now = Date.now } = {}) {
-  const quiet = { info() {}, warn() {}, error() {} };
-  return createAgentApi({ nodes: { get: (id) => (id === NODE.id ? { secret: NODE.secret } : null) }, log: quiet,
+function inProcess({ now = Date.now, log = { info() {}, warn() {}, error() {} } } = {}) {
+  return createAgentApi({ nodes: { get: (id) => (id === NODE.id ? { secret: NODE.secret } : null) }, log,
                           onSnapshot() {}, now, clientIp: (req) => req.ip });
 }
-function fakeCall(api, { ts, id = NODE.id, ip = "192.0.2.1" }) {
+function fakeCall(api, { ts, id = NODE.id, ip = "192.0.2.1", body = null }) {
   const req = new EventEmitter();
-  Object.assign(req, { url: WAIT, method: "GET", ip, resume() {}, headers: {
+  const [method, p, buf] = body === null ? ["GET", WAIT, Buffer.alloc(0)] : ["POST", PUSH, Buffer.from(body)];
+  Object.assign(req, { url: p, method, ip, resume() {}, headers: {
     "x-servitals-proto": "1", "x-servitals-node": id, "x-servitals-ts": String(ts),
-    "x-servitals-sig": signRequest(NODE.secret, "GET", WAIT, String(ts), Buffer.alloc(0)), "x-servitals-wait": "5" } });
+    "x-servitals-sig": signRequest(NODE.secret, method, p, String(ts), buf), "x-servitals-wait": "5" } });
   const res = new EventEmitter();
   let done;
   res.answer = new Promise((r) => { done = r; });
   Object.assign(res, { status: 0, writableEnded: false, writeHead(s) { this.status = s; },
                        end(b) { this.writableEnded = true; done({ status: this.status, body: b || "" }); } });
   api.handle(req, res);
-  return { res, finish: () => req.emit("end") };
+  return { res, finish: () => { if (buf.length) req.emit("data", buf); req.emit("end"); } };
 }
 const tick = () => new Promise((r) => setImmediate(r));
 
@@ -589,4 +589,29 @@ test("a flood of failing addresses does not reset the limit of one that earned i
   for (let i = 0; i < FAIL_LIMIT; i++) unknown("198.51.100.9");
   for (let i = 0; i <= FAIL_TRACKED; i++) unknown(`2001:db8::${i.toString(16)}`);
   assert.strictEqual(unknown("198.51.100.9").res.status, 429, "the offender is still slowed down");
+});
+
+test("a flapping sensor logs its dropped set once an hour at most; forget() drops what was logged", async () => {
+  let t = 1e12;
+  const logged = [];
+  const api = inProcess({ now: () => t, log: { info() {}, error() {}, warn: (e) => logged.push(e) } });
+  const push = async (bad) => {
+    t += 6000;   // one push per 5 s is stored
+    const c = fakeCall(api, { ts: t, body: snap(bad ? { fans: [{ label: "f", rpm: 1350000 }] } : {}) });
+    c.finish();
+    const r = await c.res.answer;
+    assert.strictEqual(r.status, 200, r.body);
+  };
+  const count = () => logged.filter((e) => e === "api.groups_dropped").length;
+  await push(true);
+  await push(false);
+  await push(true);
+  assert.strictEqual(count(), 1, "bad, good, bad: logged once");
+  t += 3600e3;
+  await push(true);
+  assert.strictEqual(count(), 2, "an hour later it is logged again");
+  api.forget(NODE.id);
+  await push(true);
+  assert.strictEqual(count(), 3, "a revoked and re-added node starts afresh");
+  api.close();
 });

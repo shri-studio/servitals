@@ -18,6 +18,7 @@ const { NODE_ID } = require("./nodes");
 
 const MAX_SKEW_MS = 120000;
 const PUSH_MIN_MS = 5000;
+const DROPPED_LOG_MS = 3600e3;   // the same dropped groups are logged once an hour at most
 const WAIT_MAX_S = 55;
 const WAIT_MIN_S = 5;
 const MESSAGES = {
@@ -91,7 +92,7 @@ function createAgentApi({ nodes, log, onSnapshot, maxBody = 256 * 1024, now = Da
   const lastWake = new Map();   // id -> hub time of the last wake sent
   const waiters = new Map();    // id -> { res, secret, ts, timer }
   const seen = new Set();       // ids that pushed since this process started
-  const droppedSeen = new Map();   // node -> the dropped paths last logged, so a bad sensor logs once
+  const droppedSeen = new Map();   // node -> { paths, at }: the dropped set last logged, so a bad sensor logs once an hour
 
   function fail(res, code, error, { headers = {}, body = {} } = {}) {
     res.writeHead(code, { "content-type": "application/json", ...headers });
@@ -177,13 +178,16 @@ function createAgentApi({ nodes, log, onSnapshot, maxBody = 256 * 1024, now = Da
       lastPush.set(id, hubMs);
       if (!seen.has(id)) { seen.add(id); log.info("api.first_push", { node: id }); }
       onSnapshot(id, checked.value);
-      // an optional group that failed validation was left out: say so, and log each new set once
+      // an optional group that failed validation was left out: say so, and log a set
+      // once an hour at most (a flapping sensor, bad and good in turn, logs once too)
       if (checked.dropped.length) {
-        const droppedKey = checked.dropped.join(" ");
-        if (droppedSeen.get(id) !== droppedKey) { droppedSeen.set(id, droppedKey); log.warn("api.groups_dropped", { node: id, paths: droppedKey }); }
+        const paths = checked.dropped.join(" "), last = droppedSeen.get(id);
+        if (!last || last.paths !== paths || hubMs - last.at >= DROPPED_LOG_MS) {
+          droppedSeen.set(id, { paths, at: hubMs });
+          log.warn("api.groups_dropped", { node: id, paths });
+        }
         return reply(res, 200, secret, tsRaw, { ok: true, dropped: checked.dropped });
       }
-      droppedSeen.delete(id);
       return reply(res, 200, secret, tsRaw, { ok: true });
     }
 
@@ -209,6 +213,8 @@ function createAgentApi({ nodes, log, onSnapshot, maxBody = 256 * 1024, now = Da
     wake,
     lastPushAt: (id) => lastPush.get(id) || 0,
     lastWakeAt: (id) => lastWake.get(id) || 0,
+    // a revoked node: nothing of it stays behind
+    forget(id) { droppedSeen.delete(id); lastPush.delete(id); lastWake.delete(id); },
     close() { for (const [id, w] of [...waiters]) finishWait(id, w, 204); },
   };
 }
