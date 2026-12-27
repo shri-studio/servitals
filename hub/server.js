@@ -25,6 +25,7 @@ const { VERSION } = require("./lib/version");
 const { createStatic } = require("./lib/static");
 const { tr } = require("./lib/i18n");
 const { writeFileAtomic } = require("./lib/fsutil");
+const { buildId, buildTransform } = require("./lib/build");
 const { pipeline } = require("node:stream");
 const { readText, readJson } = require("./lib/body");
 const os = require("os");
@@ -70,9 +71,12 @@ const log = createLogger({
   auditFile: path.join(DATA, "audit.log"),
 });
 let serveStatic = null;
+let BUILD = "";   // the page's build id (native installs; Docker's nginx serves the files as they are)
 if (!UP) {
-  try { serveStatic = createStatic(WWW_DIR); }
-  catch (e) {
+  try {
+    BUILD = buildId(WWW_DIR, [path.join(__dirname, "lib", "i18n.js")]);
+    serveStatic = createStatic(WWW_DIR, { transform: buildTransform(BUILD) });
+  } catch (e) {
     log.error("config.www_missing", { www_dir: WWW_DIR, error: e.code || String(e) });
     process.exit(1);
   }
@@ -1110,7 +1114,7 @@ process.on("SIGTERM", () => {
 
 server.listen(PORT, BIND_ADDR || undefined, () => {
   log.info("server.start", {
-    version: VERSION, port: PORT, bind: BIND_ADDR || "*", upstream: UP || `static:${WWW_DIR}`,
+    version: VERSION, build: BUILD || "upstream", port: PORT, bind: BIND_ADDR || "*", upstream: UP || `static:${WWW_DIR}`,
     user: creds().user, login: ADMIN_FILE_LOGIN ? "admin.json" : "env", max_fails: MAX_FAILS,
     ban: BAN_HOURS > 0 ? BAN_HOURS + "h" : "permanent",
     trusted_proxies: trustedProxies, proxy_header: PROXY_HEADER,

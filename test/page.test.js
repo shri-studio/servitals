@@ -603,7 +603,7 @@ test("review: a settings.js that does not load or run tells the person to reload
   const toasts = [];
   const window = {};
   const document = { createElement: () => ({}), head: { appendChild: (s) => appended.push(s) } };
-  const lazyScript = pageFn("lazyScript", { lazy: {}, window, document });
+  const lazyScript = pageFn("lazyScript", { lazy: {}, buildQuery: "", window, document });
   // settings.js "loaded" but defines nothing: the hub sent its login page instead (session over)
   const openSettings = pageFn("openSettings", { lazyScript, toast: (m) => toasts.push(m), showSettings: () => { throw new Error("never"); } });
   const first = openSettings();
@@ -1270,7 +1270,7 @@ test("review: the refresh control is never silent; a load answered for another s
 test("review: a page file that loaded without its setup (the login page came back) is asked for again; one that ran is not added twice", async () => {
   const appended = [];
   const win = {};
-  const lazyScript = pageFn("lazyScript", { lazy: {}, window: win,
+  const lazyScript = pageFn("lazyScript", { lazy: {}, buildQuery: "", window: win,
     document: { createElement: () => ({}), head: { appendChild: (s) => appended.push(s) } } });
   const first = lazyScript("js/history.js", "initHistory");
   appended[0].onload();                                  // no initHistory: the hub's login page
@@ -1438,4 +1438,12 @@ test("code review: a page from before an upgrade reloads when a file loaded late
     assert.match(src, /^if \(typeof postJson !== "function"\) location\.reload\(\);$/m, f);
     assert.ok(src.indexOf("location.reload()") < src.search(/^(const|let|function) /m), `${f}: before anything else`);
   }
+});
+
+test("a page file loaded later is asked for with this build's id", () => {
+  const appended = [];
+  const lazyScript = pageFn("lazyScript", { lazy: {}, buildQuery: "?v=0123456789", window: {},
+    document: { createElement: () => ({}), head: { appendChild: (s) => appended.push(s) } } });
+  lazyScript("js/history.js", "initHistory").catch(() => {});
+  assert.strictEqual(appended[0].src, "js/history.js?v=0123456789");
 });

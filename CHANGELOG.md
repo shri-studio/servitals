@@ -162,6 +162,12 @@ All notable changes to this project are documented here. The format follows
   resends a too-large snapshot without its lists.
 
 ### Fixed
+- After an upgrade a browser could pair the new page with scripts and the
+  word list it had kept from before, showing raw keys such as `panel.hist`
+  and settings without the new panels. The hub now names every file the
+  page loads with the build's id (`?v=<id>`, a hash of the page's files) and
+  puts it in the offline cache's name, so each upgrade replaces the whole
+  set at once. The start log line says which build runs.
 - Web Push: one new key pair in 256 had a 31-byte private key (a leading
   zero byte dropped), which the hub refused at its next start, turning push
   off for good. New keys are always 32 bytes, and such a file still loads.

@@ -55,11 +55,13 @@ test("the manifest and icons are public (browsers fetch them without cookies); n
 function worker(fetchFn = async () => { throw new Error("offline"); }) {
   const listeners = {};
   const cached = new Map();
+  const key = (r) => { if (typeof r === "string") return r; const u = new URL(r.url); return u.pathname + u.search; };
   const self = { addEventListener: (t, f) => { listeners[t] = f; }, skipWaiting: () => {}, clients: { claim: () => {} },
                  location: { origin: "https://hub.example" } };
   const caches = {
-    open: async () => ({ addAll: async (list) => list.forEach((u) => cached.set(u, "shell")), put: async (r, res) => cached.set(typeof r === "string" ? r : new URL(r.url).pathname, res) }),
-    match: async (r) => cached.get(typeof r === "string" ? r : new URL(r.url).pathname),
+    open: async () => ({ addAll: async (list) => list.forEach((u) => cached.set(u, "shell")), put: async (r, res) => cached.set(key(r), res) }),
+    // like the Cache API: the query is part of the key unless ignoreSearch
+    match: async (r, o = {}) => cached.get(o.ignoreSearch ? key(r).split("?")[0] : key(r)),
     keys: async () => ["servitals-old", "servitals-" + fs.readFileSync(path.join(__dirname, "..", "VERSION"), "utf8").trim()],
     delete: async (k) => cached.set("deleted:" + k, true),
   };
@@ -383,4 +385,10 @@ test("the fleet comes back when the hub does, after the app started offline", as
     renderTabs() {}, renderAlertCount() {}, route() { calls.push("route"); } });
   await s.loadNodes();
   assert.deepStrictEqual(calls, ["route"], "two servers where there were none: the fleet view (route() draws it)");
+});
+
+test("service worker: offline, a file asked for with this build's ?v= gets the copy kept without it", async () => {
+  const w = await installed();
+  assert.strictEqual(await through(w, "/js/app.js?v=0123456789"), "shell");
+  assert.strictEqual(await through(w, "/?kiosk=1", "navigate"), "shell");
 });

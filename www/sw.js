@@ -4,7 +4,7 @@
    files come from the network first, and from the cache only when the hub cannot be
    reached; data, settings and every API answer always come from the network. The
    cache name carries the version, so an upgrade replaces the old shell. */
-const VERSION = "0.1.0";   // keep equal to the VERSION file (test/pwa.test.js checks)
+const VERSION = "0.1.0";   // keep equal to the VERSION file (test/pwa.test.js checks); the hub adds +<build id>
 const CACHE = "servitals-" + VERSION;
 const SHELL = ["/", "/app.css", "/boot.js", "/js/i18n.js", "/js/app.js", "/js/settings.js", "/js/history.js", "/js/alerts.js", "/manifest.webmanifest", "/icons/icon-192.png"];
 
@@ -37,7 +37,8 @@ function keep(request, res) {
 
 // the last copy: a page load falls back to the page; a file never cached stays missing
 function lastCopy(request) {
-  return caches.match(request).then((hit) => hit || (request.mode === "navigate" ? caches.match("/") : undefined));
+  // files are asked for with this build's ?v=<id> but kept by plain name at install
+  return caches.match(request, { ignoreSearch: true }).then((hit) => hit || (request.mode === "navigate" ? caches.match("/") : undefined));
 }
 
 // Web Push (spec 8.5): show the alert, one per alert (tag); a tap opens its node's view

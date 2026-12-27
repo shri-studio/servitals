@@ -370,7 +370,7 @@ function applyStyle(id) {
       link.rel = "stylesheet"; link.id = "style-css";
       document.head.appendChild(link);
     }
-    link.href = `styles/${id}.css`;
+    link.href = `styles/${id}.css${buildQuery}`;
     d.setAttribute("data-style", id);
   }
   $("#btn-style").textContent = tr("key.styleNow", { style: tr("style." + id) });
@@ -1195,6 +1195,9 @@ function closeSettings() {
    One promise per file; a failure forgets it, so the next use tries again. A file that ran
    is never added twice (its declarations would clash): only its setup runs again. */
 const lazy = {};
+// this build's id, from the page the hub served: files loaded later carry it too, so a
+// browser never pairs this page with a copy kept from an older build
+const buildQuery = (() => { const m = document.querySelector('meta[name="servitals-build"]'); return m ? "?v=" + m.content : ""; })();
 function lazyScript(src, init) {
   lazy[src] = lazy[src] || new Promise((ok, fail) => {
     const setup = () => {
@@ -1203,7 +1206,7 @@ function lazyScript(src, init) {
     };
     if (typeof window[init] === "function") return setup();
     const s = document.createElement("script");
-    s.src = src;
+    s.src = src + buildQuery;
     s.onload = () => { try { setup(); } catch (e) { fail(e); } };
     s.onerror = () => fail(new Error(src));
     document.head.appendChild(s);

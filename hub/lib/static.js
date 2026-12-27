@@ -28,7 +28,9 @@ const TYPES = {
   ".txt": "text/plain; charset=utf-8",
 };
 
-function createStatic(root) {
+// transform: { "/path": (text) => text } for files served rewritten (the page and its
+// worker carry the build id); those are sent whole, without validators
+function createStatic(root, { transform = {} } = {}) {
   const base = fs.realpathSync(root);   // throws when the directory is missing
   return function serveStatic(req, res) {
     const send = (code, text, extra = {}) => {
@@ -52,6 +54,15 @@ function createStatic(root) {
     } catch { return send(404, "not found"); }
     if (real !== base && !real.startsWith(base + path.sep)) return send(404, "not found");
     if (!st.isFile()) return send(404, "not found");   // directories: no listing
+    const type = TYPES[path.extname(real).toLowerCase()] || "application/octet-stream";
+    const csp = path.extname(real).toLowerCase() === ".html" ? { "content-security-policy": PAGE_CSP } : {};
+    if (Object.prototype.hasOwnProperty.call(transform, rel)) {
+      let body;
+      try { body = Buffer.from(transform[rel](fs.readFileSync(real, "utf8"))); } catch { return send(500, "unreadable"); }
+      res.writeHead(200, { "content-type": type, "content-length": body.length, "cache-control": "no-cache",
+                           "x-content-type-options": "nosniff", ...csp });
+      return res.end(req.method === "HEAD" ? undefined : body);
+    }
     const mtime = Math.floor(st.mtimeMs / 1000);
     const etag = `"${mtime.toString(16)}-${st.size.toString(16)}"`;
     const inm = req.headers["if-none-match"];
@@ -61,14 +72,14 @@ function createStatic(root) {
       return res.end();
     }
     res.writeHead(200, {
-      "content-type": TYPES[path.extname(real).toLowerCase()] || "application/octet-stream",
+      "content-type": type,
       "content-length": st.size,
       "last-modified": st.mtime.toUTCString(),
       etag,
       // revalidate every time (a 304 is cheap), so an upgrade shows at once
       "cache-control": "no-cache",
       "x-content-type-options": "nosniff",
-      ...(path.extname(real).toLowerCase() === ".html" ? { "content-security-policy": PAGE_CSP } : {}),
+      ...csp,
     });
     if (req.method === "HEAD") return res.end();
     fs.createReadStream(real).on("error", () => res.destroy()).pipe(res);
