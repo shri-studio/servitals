@@ -201,6 +201,25 @@ All notable changes to this project are documented here. The format follows
   every tick.
 - Agent: a sensor value too long for bash arithmetic (over 9 digits) is
   dropped, not wrapped into a plausible temperature.
+- A container series asked for over 7d, 30d or 90d answers
+  `404 {"error":"containers keep 24 h"}` instead of "no such series".
+- A HEAD request for the app manifest or an icon is answered like GET
+  (without a body), not with the login page.
+- Dictionary strings on the hub's own pages (login, blocked, link) escape
+  quotes too, not only `&`, `<` and `>`.
+- Revoking a server removes its own panel set from the saved settings and
+  what the agent API kept about it.
+- A conf.d file with a `"__proto__"` node key is skipped and logged like any
+  other mistake (the key was dropped silently); the hub remembers only the
+  files bad at the last read, so the memory of logged files stays bounded.
+- Server names refuse bidi marks and overrides (U+202E and friends),
+  zero-width characters and C1 control characters.
+- A flapping sensor (bad, good, bad) logs `api.groups_dropped` once an hour
+  at most, not on every bad push.
+- On SIGTERM the hub stops taking pushes before it writes the history, so a
+  push answered in the last seconds is not lost.
+- The audit log names the alert rules a save added, changed or removed, and
+  a server's rename or new tags with the old and new values.
 - After an upgrade a browser could pair the new page with scripts and the
   word list it had kept from before, showing raw keys such as `panel.hist`
   and settings without the new panels. The hub now names every file the
@@ -366,6 +385,11 @@ All notable changes to this project are documented here. The format follows
   the dictionary.
 
 ### Security
+- A retried link poll after approval gets the same answer for 10 minutes
+  (the agent's reply may have been lost) instead of `410`, which left a
+  linked server the agent never knew about.
+- Logout answers `Clear-Site-Data: "cache"`, so the browser drops the copy
+  of the page it kept for offline use.
 - A login or save must use one of the hub's names: PUBLIC_URL's, one in the
   new `ALLOWED_HOSTS`, an IP address, localhost or a local name (`nas`,
   `nas.local`, `.lan`, `.home`, `.home.arpa`, `.internal`, `.intranet`,
