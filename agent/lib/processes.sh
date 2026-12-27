@@ -6,11 +6,15 @@
 # /proc/[pid]/stat in one pass. cpuPct is the share of one core since the last
 # tick (as top shows it); pid and start time together name a process, so a
 # reused pid is never compared with the process it replaced. Only processes the
-# agent may read count (Android shows an app its own); null without /proc/uptime.
+# agent may read count (Android shows an app its own); null without /proc/uptime
+# or a state directory it may write.
 
 processes_json() {
   local now _
   read -r now _ < "$HOST/proc/uptime" 2>/dev/null || { echo null; return; }
+  # the shares need the last tick's counters: without a state file it may write, null
+  # (awk would fail on its first print, loudly, and leave two empty lists)
+  { : > "$STATE/procs.new"; } 2>/dev/null || { echo null; return; }
   # grep -sH, not awk's own file list: a process that exits (or may not be read) after
   # the glob is skipped, where mawk, Ubuntu's default awk, would stop; and every line,
   # also the rest of a name holding a newline, carries its file, so a process cannot
