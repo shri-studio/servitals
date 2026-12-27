@@ -1,0 +1,10 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = configure ]; then
+	# root-only: HUB_HEADERS tokens and proxy passwords go here. dpkg keeps a
+	# file the admin edited, with its old mode, so make that one private too.
+	if [ -f /etc/servitals/agent.env ]; then chmod 600 /etc/servitals/agent.env; fi
+fi
+
+#DEBHELPER#

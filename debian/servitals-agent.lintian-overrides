@@ -1,2 +1,5 @@
 # Distributed through a Launchpad PPA; not in Debian yet (ITP after 1.0, spec section 16).
 servitals-agent: initial-upload-closes-no-bugs [usr/share/doc/servitals-agent/changelog.Debian.gz:1]
+# agent.env holds HUB_HEADERS tokens (Cloudflare Access secrets) and proxy passwords;
+# systemd reads it as root (EnvironmentFile=), nothing else needs to
+servitals-agent: non-standard-file-perm * [etc/servitals/agent.env]

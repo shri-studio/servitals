@@ -69,7 +69,7 @@ test("each package has a man page for each command", () => {
 });
 
 test("maintainer scripts keep the debhelper token and never chown recursively", () => {
-  for (const f of ["debian/servitals.postinst", "debian/servitals.postrm", "debian/servitals-agent.postrm"]) {
+  for (const f of ["debian/servitals.postinst", "debian/servitals.postrm", "debian/servitals-agent.postinst", "debian/servitals-agent.postrm"]) {
     const s = read(f);
     assert.match(s, /^#DEBHELPER#$/m, f);
     assert.doesNotMatch(s, /chown\s+-R/, f);
@@ -79,7 +79,7 @@ test("maintainer scripts keep the debhelper token and never chown recursively", 
 test("shell scripts parse", () => {
   for (const f of ["packaging/install-local.sh", "packaging/build-deb.sh", "packaging/autopkgtest.sh",
                    "packaging/ppa-upload.sh", "debian/servitals.postinst", "debian/servitals.postrm",
-                   "debian/servitals-agent.postrm", "debian/tests/smoke", "debian/tests/purge"]) {
+                   "debian/servitals-agent.postinst", "debian/servitals-agent.postrm", "debian/tests/smoke", "debian/tests/purge"]) {
     const r = spawnSync("bash", ["-n", path.join(ROOT, f)], { encoding: "utf8" });
     assert.strictEqual(r.status, 0, `${f}: ${r.stderr}`);
   }
@@ -159,4 +159,38 @@ test("the installable app's files ship (package and install-local)", () => {
   assert.match(read("packaging/install-local.sh"), /"\$SRC\/www\/manifest\.webmanifest" "\$SRC\/www\/sw\.js"/);
   assert.match(read("packaging/install-local.sh"), /cp -r "\$SRC\/www\/icons" "\$SHARE\/www\/icons"/);
   assert.match(read("docs/release.md"), /www\/sw\.js/);
+});
+
+test("review: agent.env is root-only (HUB_HEADERS tokens, proxy passwords); systemd reads it as root", () => {
+  assert.match(read("packaging/install-local.sh"), /install -m 600 "\$SRC\/packaging\/etc\/agent\.env" "\$ETC\/agent\.env"/);
+  assert.match(read("packaging/install-local.sh"), /chmod 600 "\$ETC\/agent\.env"/, "an existing file is made private too");
+  assert.match(read("debian/rules"), /override_dh_fixperms:\n\tdh_fixperms\n\tchmod 600 debian\/servitals-agent\/etc\/servitals\/agent\.env$/m);
+  assert.match(read("debian/servitals-agent.postinst"), /chmod 600 \/etc\/servitals\/agent\.env/, "an upgrade keeps an edited file's content but makes it private");
+  assert.ok(lines(read("debian/servitals-agent.service")).includes("EnvironmentFile=/etc/servitals/agent.env"));
+  assert.ok(!lines(read("debian/servitals-agent.service")).some((l) => l.startsWith("EnvironmentFile=-")));
+});
+
+test("review: install-local.sh writes hub.env private from the start, the hash on no command line", () => {
+  const s = read("packaging/install-local.sh");
+  assert.doesNotMatch(s, /AUTH_PASS_HASH=\$hash\|/, "no sed with the hash in its arguments");
+  assert.doesNotMatch(s, /sed [^\n]*\$hash/);
+  assert.match(s, /\(umask 077\n/);
+});
+
+test("review: a package upgrade does not pair an agent the admin unlinked", () => {
+  for (const f of ["debian/servitals.postinst", "packaging/install-local.sh"]) {
+    assert.match(read(f), /\[ ! -e \/var\/lib\/servitals-agent\/unlinked \]/, f);
+  }
+});
+
+test("review: stage_source copies every listed file and succeeds when the last one is missing", () => {
+  const src = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "sv-stage-"));
+  const dst = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "sv-stage-"));
+  const sh = (cmd) => spawnSync("bash", ["-c", cmd], { cwd: src, encoding: "utf8" });
+  sh("git init -q && echo a > a && echo z > z && git add a z && git -c user.email=t@t -c user.name=t commit -qm x && rm z");
+  const r = spawnSync("bash", ["-c", `set -euo pipefail; . "$1"; stage_source "$2" "$3"; echo staged`, "x",
+    path.join(ROOT, "packaging/series.sh"), src, dst], { encoding: "utf8" });
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^staged$/m);
+  assert.strictEqual(fs.readFileSync(path.join(dst, "a"), "utf8"), "a\n");
 });

@@ -103,14 +103,22 @@ if [ ! -e "$ETC/hub.env" ]; then
     fi
     [[ $hash == scrypt:* ]] || die "could not hash the password"
   fi
-  sed -e "s/^PORT=.*/PORT=$port/" -e "s/^AUTH_USER=.*/AUTH_USER=$user/" \
-      "$SRC/packaging/etc/hub.env" > "$ETC/hub.env"
-  if [ -n "$hash" ]; then
-    sed -i "s|^# AUTH_PASS_HASH=.*|AUTH_PASS_HASH=$hash|" "$ETC/hub.env"
-  fi
+  # private from the first byte, and in bash: the hash on sed's command line
+  # would be readable by every local user
+  (umask 077
+   while IFS= read -r line || [ -n "$line" ]; do
+     case $line in
+       PORT=*) line="PORT=$port" ;;
+       AUTH_USER=*) line="AUTH_USER=$user" ;;
+       "# AUTH_PASS_HASH="*) [ -z "$hash" ] || line="AUTH_PASS_HASH=$hash" ;;
+     esac
+     printf '%s\n' "$line"
+   done < "$SRC/packaging/etc/hub.env" > "$ETC/hub.env")
   chmod 600 "$ETC/hub.env"
 fi
-[ -e "$ETC/agent.env" ] || install -m 644 "$SRC/packaging/etc/agent.env" "$ETC/agent.env"
+# root-only: HUB_HEADERS tokens and proxy passwords go here (systemd reads it as root)
+[ -e "$ETC/agent.env" ] || install -m 600 "$SRC/packaging/etc/agent.env" "$ETC/agent.env"
+chmod 600 "$ETC/agent.env"
 
 # 5. settings, login and disks from a Docker install (before the hub starts)
 if [ -n "$IMPORT" ]; then
@@ -128,7 +136,8 @@ systemctl daemon-reload
 systemctl enable servitals.service servitals-agent.service
 systemctl restart servitals.service
 
-# 7. pair the local agent, first install only: the hub wrote its credentials on start
+# 7. pair the local agent, first install only (and never after servitals-agent unlink):
+# the hub wrote its credentials on start
 port=$(sed -n 's/^PORT=//p' "$ETC/hub.env" | tail -n 1)
 port=${port:-20002}
 for _ in $(seq 1 50); do
@@ -136,7 +145,7 @@ for _ in $(seq 1 50); do
   sleep 0.2
 done
 curl -fsS "http://127.0.0.1:$port/__auth/health" >/dev/null || die "hub not healthy: journalctl -u servitals"
-if [ ! -e "$ETC/agent-credentials.env" ]; then
+if [ ! -e "$ETC/agent-credentials.env" ] && [ ! -e /var/lib/servitals-agent/unlinked ]; then
   install -m 600 -o _servitals-agent -g _servitals-agent /var/lib/servitals/local-agent.env "$ETC/agent-credentials.env"
 fi
 systemctl restart servitals-agent.service

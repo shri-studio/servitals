@@ -68,3 +68,15 @@ test("old bin/unban wrapper still works", () => {
   execFileSync("sh", [path.join(__dirname, "..", "bin", "unban"), "203.0.113.9"], { env: { ...process.env, DATA_DIR: d } });
   assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(d, "bans.json"), "utf8")), {});
 });
+
+test("review: a command that fails never empties the file it was updating (unban with a damaged bans.json)", () => {
+  const d = tmpData();
+  const bans = path.join(d, "bans.json");
+  fs.writeFileSync(bans, '{"203.0.113.9": {"at": 0,');   // cut off mid-write
+  assert.throws(() => ctl(d, ["unban", "203.0.113.9"]));
+  assert.strictEqual(fs.readFileSync(bans, "utf8"), '{"203.0.113.9": {"at": 0,');
+  assert.deepStrictEqual(fs.readdirSync(d).sort(), ["bans.json", "whitelist.txt"], "no temp file left behind");
+  ctl(d, ["whitelist", "203.0.113.9"]);   // still whitelists, and says nothing about the bans file
+  assert.match(fs.readFileSync(path.join(d, "whitelist.txt"), "utf8"), /^203\.0\.113\.9$/m);
+  assert.strictEqual(fs.readFileSync(bans, "utf8"), '{"203.0.113.9": {"at": 0,');
+});

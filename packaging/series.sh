@@ -19,6 +19,7 @@ series_image() {
 stage_source() {  # src dst
   (cd "$1" && git ls-files -z --cached --others --exclude-standard) |
     while IFS= read -r -d '' f; do
-      [ -e "$1/$f" ] && (cd "$1" && cp --parents -- "$f" "$2/")
+      # if, not &&: a missing last file would end the loop, and set -e the caller
+      if [ -e "$1/$f" ]; then (cd "$1" && cp --parents -- "$f" "$2/"); fi
     done
 }

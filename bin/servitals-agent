@@ -112,6 +112,7 @@ pair() {  # start url id secret
   if [ "$(id -u)" = 0 ] && getent passwd _servitals-agent >/dev/null 2>&1; then
     chown _servitals-agent:_servitals-agent "$CREDENTIALS_FILE"
   fi
+  rm -f "$AGENT_STATE/unlinked" 2>/dev/null || true   # paired again (see cmd_unlink)
   echo "saved $CREDENTIALS_FILE"
   if [ "$start" = 1 ]; then
     "${SYSTEMCTL:-systemctl}" enable servitals-agent.service >/dev/null 2>&1 || true
@@ -171,8 +172,9 @@ cmd_link() {
   secret=$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')
   host=$(hostname 2>/dev/null | tr -d '\000-\037\177' | head -c 64)
   version=$(cat "$AGENT_HOME/VERSION" "$AGENT_HOME/../VERSION" 2>/dev/null | head -n 1 || true)
-  jq -n --arg s "$secret" --arg h "${host:-server}" --arg a "bash/${version:-unknown}" \
-    '{secret: $s, host: $h, os: "linux", agent: $a}' > "$WORK_DIR/start.json"
+  # the secret through the environment: jq's command line is visible to every local user
+  SV_SECRET=$secret jq -n --arg h "${host:-server}" --arg a "bash/${version:-unknown}" \
+    '{secret: env.SV_SECRET, host: $h, os: "linux", agent: $a}' > "$WORK_DIR/start.json"
   link_post "$url/api/v1/link/start" "$WORK_DIR/start.json"
   case $LINK_STATUS in
     200) ;;
@@ -214,30 +216,34 @@ cmd_link() {
   echo "Not your account? Run: sudo servitals-agent unlink"
 }
 
+# HUB_URL, NODE_ID and NODE_SECRET from the credentials file, parsed as the agent does
+read_credentials() {
+  # shellcheck source=/dev/null
+  . "$AGENT_HOME/lib/api.sh"
+  load_credentials "$CREDENTIALS_FILE" || true
+}
+
 cmd_unlink() {
-  local k v id=""
   [ -e "$CREDENTIALS_FILE" ] || die "not paired: nothing to unlink"
   [ -r "$CREDENTIALS_FILE" ] || die "run with sudo to change $CREDENTIALS_FILE"
-  while IFS='=' read -r k v; do [ "$k" = NODE_ID ] && id=${v%$'\r'}; done < "$CREDENTIALS_FILE"
+  read_credentials
   "${SYSTEMCTL:-systemctl}" disable --now servitals-agent.service >/dev/null 2>&1 || true
   rm -f "$CREDENTIALS_FILE" || die "could not remove $CREDENTIALS_FILE"
+  # remembered, so that upgrading the hub package does not pair this agent again
+  { mkdir -p "$AGENT_STATE" && : > "$AGENT_STATE/unlinked"; } 2>/dev/null || true
   echo "unlinked: removed $CREDENTIALS_FILE and stopped servitals-agent."
-  echo "The hub still lists this server until its admin runs: servitals-ctl node revoke ${id:-<node id>}"
+  echo "The hub still lists this server until its admin runs: servitals-ctl node revoke ${NODE_ID:-<node id>}"
 }
 
 cmd_status() {
-  local k v url="" id="" at="" status="" err=""
-  if [ -r "$CREDENTIALS_FILE" ]; then
-    while IFS='=' read -r k v; do
-      case "$k" in HUB_URL) url=${v%$'\r'} ;; NODE_ID) id=${v%$'\r'} ;; esac
-    done < "$CREDENTIALS_FILE"
-  fi
+  local at="" status="" err=""
+  read_credentials
   if [ -e "$CREDENTIALS_FILE" ] && [ ! -r "$CREDENTIALS_FILE" ]; then
     echo "hub:       (run with sudo to read $CREDENTIALS_FILE)"
   else
-    echo "hub:       ${url:-not paired (servitals-agent join)}"
+    echo "hub:       ${HUB_URL:-not paired (servitals-agent join)}"
   fi
-  echo "node:      ${id:--}"
+  echo "node:      ${NODE_ID:--}"
   echo "service:   $("${SYSTEMCTL:-systemctl}" is-active servitals-agent.service 2>/dev/null || true)"
   if read -r at status err 2>/dev/null < "$AGENT_STATE/last-push"; then
     echo "last push: $(date -d "@$at" '+%F %T') $(join_result "$status" "$err")"

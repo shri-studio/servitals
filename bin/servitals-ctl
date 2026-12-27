@@ -39,11 +39,13 @@ ETC_DIR="${ETC_DIR:-/etc/servitals}"
 
 die() { echo "servitals-ctl: $*" >&2; exit 1; }
 
-# write stdin to $1 atomically, keeping the original file's mode
-atomic_write() {
+# replace $1 atomically with what the command after it prints, keeping the file's
+# mode; when the command fails, the file stays as it was
+atomic_write() {  # file command [args]
   local dst=$1 tmp
+  shift
   tmp=$(mktemp "$dst.XXXXXX")
-  cat > "$tmp"
+  if ! "$@" > "$tmp"; then rm -f "$tmp"; return 1; fi
   chmod --reference="$dst" "$tmp" 2>/dev/null || chmod 644 "$tmp"
   chown --reference="$dst" "$tmp" 2>/dev/null || true   # root edits keep the hub's ownership
   mv "$tmp" "$dst"
@@ -77,7 +79,8 @@ cmd_bans() {
 cmd_unban() {
   [ $# -eq 1 ] || die "usage: servitals-ctl unban <ip>"
   [ -f "$BANS" ] || { echo "no bans file"; return 0; }
-  jq --arg ip "$1" 'del(.[$ip])' "$BANS" | atomic_write "$BANS"
+  # shellcheck disable=SC2016  # $ip is jq's
+  atomic_write "$BANS" jq --arg ip "$1" 'del(.[$ip])' "$BANS" || die "could not update $BANS (is it valid JSON?)"
   echo "unbanned $1"
 }
 
@@ -88,10 +91,10 @@ cmd_whitelist() {
   if grep -qxF "$1" "$WL"; then
     echo "$1 already whitelisted"
   else
-    { cat "$WL"; echo "$1"; } | atomic_write "$WL"
+    atomic_write "$WL" cat "$WL" - <<< "$1"
     echo "whitelisted $1"
   fi
-  cmd_unban "$1" >/dev/null 2>&1 || true
+  (cmd_unban "$1") >/dev/null 2>&1 || true   # a subshell: its die must not end the whitelist
 }
 
 cmd_hash_password() {
@@ -222,7 +225,7 @@ cmd_passwd() {  # [--user NAME]
   gen=$(( $(jq -r '.gen // 0' "$f" 2>/dev/null || echo 0) + 1 ))
   tmp=$(mktemp "$f.XXXXXX")
   chmod 600 "$tmp"
-  jq -n --arg u "$user" --arg h "$hash" --argjson g "$gen" '{user: $u, hash: $h, gen: $g}' > "$tmp"
+  SV_HASH=$hash jq -n --arg u "$user" --argjson g "$gen" '{user: $u, hash: env.SV_HASH, gen: $g}' > "$tmp"   # not on jq's command line
   chown --reference="$DATA_DIR" "$tmp" 2>/dev/null || true
   mv "$tmp" "$f"
   rm -f "$DATA_DIR/initial-password"   # no longer the password
@@ -252,21 +255,29 @@ nodes_js() {  # run the node store CLI, then give the file back to the hub's use
   return "$rc"
 }
 
+# true when file $1 has the line $2. Like env_set, pure bash: a secret given to
+# grep or sed would sit on its command line, readable in /proc/*/cmdline by anyone.
+env_has() {  # file KEY=value
+  local line
+  while IFS= read -r line || [ -n "$line" ]; do [ "$line" != "$2" ] || return 0; done < "$1"
+  return 1
+}
+
 # rotate one node's secret. The hub's own agent gets the new secret at once;
 # every other server needs the printed join line within 24 hours.
 rotate_node() {  # id
-  local id=$1 out secret is_local name creds="$ETC_DIR/agent-credentials.env"
+  local id=$1 out secret entry is_local name creds="$ETC_DIR/agent-credentials.env" f
   out=$(nodes_js rotate "$id") || exit 1
   secret=$(jq -r .secret <<< "$out")
-  is_local=$(nodes_js list | jq -r --arg id "$id" '.[] | select(.id == $id) | .local')
-  name=$(nodes_js list | jq -r --arg id "$id" '.[] | select(.id == $id) | .name')
+  entry=$(nodes_js list | jq -c --arg id "$id" 'first(.[] | select(.id == $id))')
+  is_local=$(jq -r .local <<< "$entry")
+  name=$(jq -r .name <<< "$entry")
   if [ "$is_local" = true ]; then
-    if [ -f "$creds" ] && grep -qx "NODE_ID=$id" "$creds"; then
-      sed "s/^NODE_SECRET=.*/NODE_SECRET=$secret/" "$creds" | atomic_write "$creds"
-    fi
-    if [ -f "$DATA_DIR/local-agent.env" ]; then
-      sed "s/^NODE_SECRET=.*/NODE_SECRET=$secret/" "$DATA_DIR/local-agent.env" | atomic_write "$DATA_DIR/local-agent.env"
-    fi
+    for f in "$creds" "$DATA_DIR/local-agent.env"; do
+      if [ -f "$f" ] && env_has "$f" "NODE_ID=$id"; then
+        env_set "$f" NODE_SECRET "$secret"
+      fi
+    done
     "${SYSTEMCTL:-systemctl}" try-restart servitals-agent.service >/dev/null 2>&1 || true
     echo "rotated \"$name\" ($id): the hub's own agent was updated"
   else
@@ -485,7 +496,8 @@ cmd_restore() {
     die "the restore failed; the state before it is back"
   fi
   if [ "$with_etc" = 1 ]; then
-    if [ -f "$RESTORE_DIR/x/etc/hub.env" ]; then cp "$RESTORE_DIR/x/etc/hub.env" "$ETC_DIR/hub.env"; fi
+    # the admin's password hash: private, also when restored to a fresh /etc/servitals
+    if [ -f "$RESTORE_DIR/x/etc/hub.env" ]; then install -m 600 "$RESTORE_DIR/x/etc/hub.env" "$ETC_DIR/hub.env"; fi
     if [ -d "$RESTORE_DIR/x/etc/conf.d" ]; then install -d -m 755 "$ETC_DIR/conf.d"; cp -R "$RESTORE_DIR/x/etc/conf.d/." "$ETC_DIR/conf.d/"; fi
   fi
   restore_local_agent
@@ -502,18 +514,21 @@ restore_local_agent() {
   [ -f "$local_env" ] && [ -f "$creds" ] && [ ! -L "$creds" ] || return 0
   id=$(sed -n 's/^NODE_ID=//p' "$local_env"); secret=$(sed -n 's/^NODE_SECRET=//p' "$local_env")
   [[ $id =~ ^[a-z2-7]{12}$ && $secret =~ ^[0-9a-f]{64}$ ]] || return 0
-  if ! grep -qx "NODE_ID=$id" "$creds" || ! grep -qx "NODE_SECRET=$secret" "$creds"; then
-    sed -e "s/^NODE_ID=.*/NODE_ID=$id/" -e "s/^NODE_SECRET=.*/NODE_SECRET=$secret/" "$creds" | atomic_write "$creds"
+  if ! env_has "$creds" "NODE_ID=$id" || ! env_has "$creds" "NODE_SECRET=$secret"; then
+    env_set "$creds" NODE_ID "$id"
+    env_set "$creds" NODE_SECRET "$secret"
     "${SYSTEMCTL:-systemctl}" try-restart servitals-agent.service >/dev/null 2>&1 || true
     echo "the hub's own agent now uses the restored credentials"
   fi
 }
 
+new_key() { od -An -tx1 -N32 /dev/urandom | tr -d ' \n'; }   # 32 random bytes in hex
+
 cmd_rotate() {
   case "${1:-}" in
     session-key)
       [ -f "$DATA_DIR/secret" ] || die "no session key in $DATA_DIR (has the hub run yet?)"
-      od -An -tx1 -N32 /dev/urandom | tr -d ' \n' | atomic_write "$DATA_DIR/secret"
+      atomic_write "$DATA_DIR/secret" new_key
       "${SYSTEMCTL:-systemctl}" try-restart "$UNIT" >/dev/null 2>&1 || true
       echo "new session key in $DATA_DIR/secret; the hub restarted and every session ends (log in again)"
       ;;

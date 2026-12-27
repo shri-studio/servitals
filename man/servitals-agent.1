@@ -55,6 +55,11 @@ for plain-HTTP hubs.
 Remove the credentials file and stop and disable the service. The hub keeps
 listing the node until its admin runs
 .BR "servitals\-ctl node revoke" .
+Upgrading the servitals package does not pair the agent again;
+.B join
+or
+.B link
+does.
 .TP
 .B status
 Show the hub, the node id, the service state and the last push.
@@ -82,7 +87,8 @@ package).
 INTERVAL, DISKS (auto or a list of mountpoints), NET_IFACE, COLLECT_*
 switches, STAT_TIMEOUT, WAIT_SECONDS, HTTPS_PROXY, NO_PROXY, HUB_HEADERS
 (extra request headers, for example a Cloudflare Access service token),
-HUB_CA_FILE (a private CA for an HTTPS hub), LOG_LEVEL.
+HUB_CA_FILE (a private CA for an HTTPS hub), LOG_LEVEL. Mode 0600, root
+only: systemd reads it for the service.
 .TP
 .I /etc/servitals/agent-credentials.env
 HUB_URL, NODE_ID and NODE_SECRET (mode 0600). The servitals package writes

@@ -10,8 +10,8 @@ if [ "$1" = configure ]; then
 	for f in admin.json initial-password nodes.json local-agent.env; do
 		if [ -e "/var/lib/servitals/$f" ]; then chown _servitals:_servitals "/var/lib/servitals/$f"; fi
 	done
-	# pair the local agent, unless it already reports to some hub
-	if [ ! -e /etc/servitals/agent-credentials.env ]; then
+	# pair the local agent, unless it already reports to some hub or was unlinked
+	if [ ! -e /etc/servitals/agent-credentials.env ] && [ ! -e /var/lib/servitals-agent/unlinked ]; then
 		install -m 0600 -o _servitals-agent -g _servitals-agent \
 			/var/lib/servitals/local-agent.env /etc/servitals/agent-credentials.env
 	fi

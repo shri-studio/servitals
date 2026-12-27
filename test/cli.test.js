@@ -13,6 +13,16 @@ const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "sv-cli-"));
 const run = (cmd, args, env = {}) => spawnSync("bash", [path.join(BIN, cmd), ...args], {
   env: { PATH: process.env.PATH, ...env }, encoding: "utf8", timeout: 30000,
 });
+// a PATH whose sed, grep, jq and awk log their arguments, then run the real tool:
+// any local user can read another process's command line in /proc/*/cmdline
+function argvSpy() {
+  const dir = tmp(), log = path.join(dir, "argv.log");
+  for (const t of ["sed", "grep", "jq", "awk"]) {
+    const real = spawnSync("bash", ["-c", `command -v ${t}`], { encoding: "utf8" }).stdout.trim();
+    fs.writeFileSync(path.join(dir, t), `#!/bin/sh\nprintf '%s\\n' "${t} $*" >> "${log}"\nexec "${real}" "$@"\n`, { mode: 0o755 });
+  }
+  return { PATH: `${dir}:${process.env.PATH}`, argv: () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "") };
+}
 
 test("servitals-agent test prints one snapshot and sends nothing", () => {
   const r = run("servitals-agent", ["test"], {
@@ -130,10 +140,12 @@ test("servitals-ctl passwd writes admin.json and ends sessions", async () => {
   assert.strictEqual(await verifyPassword("first-pass-1", a.hash), true);
   assert.strictEqual(fs.statSync(path.join(state, "admin.json")).mode & 0o777, 0o600);
   assert.ok(!fs.existsSync(path.join(state, "initial-password")), "the first password is gone");
+  const spy = argvSpy();
   const second = spawnSync("bash", [path.join(BIN, "servitals-ctl"), "passwd"],
-    { env: { PATH: process.env.PATH, STATE_DIR: state }, input: "second-pass-2\n", encoding: "utf8" });
+    { env: { PATH: spy.PATH, STATE_DIR: state }, input: "second-pass-2\n", encoding: "utf8" });
   assert.strictEqual(second.status, 0, second.stderr);
   const b = JSON.parse(fs.readFileSync(path.join(state, "admin.json"), "utf8"));
+  assert.ok(spy.argv().includes("jq ") && !spy.argv().includes(b.hash), "the hash is on no command line");
   assert.deepStrictEqual([b.user, b.gen], ["owner", 2], "keeps the name, raises the generation");
   for (const [args, input] of [[["passwd", "--user", "bad name"], "long-enough-1\n"], [["passwd"], "short\n"]]) {
     const r = spawnSync("bash", [path.join(BIN, "servitals-ctl"), ...args],
@@ -167,7 +179,7 @@ const { startHub, request, login, cookieFrom } = require("./helpers/hub");
 
 function joinEnv(extra = {}) {
   return { AGENT_ENV: "/nonexistent", HOST_ROOT: "/", DISKS: "/", DOCKER_SOCK: "/nonexistent", COLLECT_NET: "0",
-           SYSTEMCTL: "true", ...extra };
+           SYSTEMCTL: "true", STATE_DIR: tmp(), ...extra };
 }
 function addNodeWithCtl(hub, name) {
   const etc = tmp();
@@ -185,10 +197,13 @@ test("node add prints a join command; join tests the push and saves the credenti
     const n = addNodeWithCtl(hub, "nas");
     assert.strictEqual(n.url, `http://127.0.0.1:${hub.port}`, "PUBLIC_URL without its trailing slash");
     const creds = path.join(tmp(), "agent-credentials.env");
-    const r = run("servitals-agent", ["join", "--no-start", n.url, `${n.id}:${n.secret}`], joinEnv({ CREDENTIALS_FILE: creds }));
+    const state = tmp();
+    fs.writeFileSync(path.join(state, "unlinked"), "");
+    const r = run("servitals-agent", ["join", "--no-start", n.url, `${n.id}:${n.secret}`], joinEnv({ CREDENTIALS_FILE: creds, STATE_DIR: state }));
     assert.strictEqual(r.status, 0, r.stdout + r.stderr);
     assert.match(r.stdout, /^ok$/m);
     assert.ok(!r.stdout.includes(n.secret) && !r.stderr.includes(n.secret), "the secret is not echoed");
+    assert.ok(!fs.existsSync(path.join(state, "unlinked")), "paired again: the unlink is over");
     assert.strictEqual(fs.statSync(creds).mode & 0o777, 0o600);
     assert.match(fs.readFileSync(creds, "utf8"), new RegExp(`^NODE_ID=${n.id}$`, "m"));
     const cookie = cookieFrom(await login(hub.port));
@@ -305,7 +320,8 @@ test("link: shows a code, waits for approval, saves the credentials and pushes",
     // a proxy for the internet must not catch a link to this machine itself
     const agentEnv = path.join(tmp(), "agent.env");
     fs.writeFileSync(agentEnv, "http_proxy=http://127.0.0.1:9\nHTTPS_PROXY=http://127.0.0.1:9\n");
-    const l = startLink(`http://127.0.0.1:${hub.port}/`, joinEnv({ CREDENTIALS_FILE: creds, AGENT_ENV: agentEnv }));
+    const spy = argvSpy();
+    const l = startLink(`http://127.0.0.1:${hub.port}/`, joinEnv({ CREDENTIALS_FILE: creds, AGENT_ENV: agentEnv, PATH: spy.PATH }));
     const code = await l.code;
     assert.match(l.out.stdout, new RegExp(`Open http://127\\.0\\.0\\.1:${hub.port}/link and enter: +${code}`));
     assert.match(l.out.stdout, /Only enter this code on that site/);
@@ -318,6 +334,8 @@ test("link: shows a code, waits for approval, saves the credentials and pushes",
     const saved = fs.readFileSync(creds, "utf8");
     const secret = /^NODE_SECRET=([0-9a-f]{64})$/m.exec(saved)[1];
     assert.ok(!l.out.stdout.includes(secret) && !l.out.stderr.includes(secret), "the secret is never printed");
+    assert.ok(spy.argv().includes("jq "), "the spy saw jq");
+    assert.ok(!spy.argv().includes(secret), "the secret is on no command line");
     const id = /^NODE_ID=([a-z2-7]{12})$/m.exec(saved)[1];
     const cookie = cookieFrom(await login(hub.port));
     const list = JSON.parse((await request(hub.port, { path: "/__ctl/nodes", headers: { cookie } })).body);
@@ -418,12 +436,14 @@ test("unlink removes the credentials, stops the agent and says how to revoke on 
   const calls = path.join(dir, "calls");
   const stub = path.join(dir, "systemctl");
   fs.writeFileSync(stub, `#!/bin/sh\necho "$@" >> ${calls}\n`, { mode: 0o755 });
-  const r = run("servitals-agent", ["unlink"], { CREDENTIALS_FILE: creds, SYSTEMCTL: stub });
+  const state = path.join(dir, "state");
+  const r = run("servitals-agent", ["unlink"], { CREDENTIALS_FILE: creds, SYSTEMCTL: stub, STATE_DIR: state });
   assert.strictEqual(r.status, 0, r.stderr);
   assert.ok(!fs.existsSync(creds));
+  assert.ok(fs.existsSync(path.join(state, "unlinked")), "a package upgrade must not pair the agent again");
   assert.match(fs.readFileSync(calls, "utf8"), /^disable --now servitals-agent\.service$/m);
   assert.match(r.stdout, /servitals-ctl node revoke abcdefghijkm/);
-  const again = run("servitals-agent", ["unlink"], { CREDENTIALS_FILE: creds, SYSTEMCTL: stub });
+  const again = run("servitals-agent", ["unlink"], { CREDENTIALS_FILE: creds, SYSTEMCTL: stub, STATE_DIR: state });
   assert.strictEqual(again.status, 1);
   assert.match(again.stderr, /not paired/);
 });
@@ -476,6 +496,23 @@ test("servitals-ctl node rotate prints new join lines; the hub's own agent is up
   assert.match(r.stdout, /the hub's own agent was updated/);
   assert.strictEqual((r.stdout.match(/sudo servitals-agent join/g) || []).length, 1, "a join line for the remote node only");
   assert.notStrictEqual(run("servitals-ctl", ["node", "rotate", "aaaaaaaaaaaa"], { STATE_DIR: state, ETC_DIR: etc, SYSTEMCTL: stub }).status, 0);
+});
+
+test("review: node rotate never puts a secret on a command line", () => {
+  const state = tmp(), etc = tmp();
+  fs.writeFileSync(path.join(state, "nodes.json"), JSON.stringify({ localnodeid2: { name: "hub", secret: "11".repeat(32), local: true, created: 1 } }));
+  fs.writeFileSync(path.join(etc, "agent-credentials.env"), `HUB_URL=http://127.0.0.1:20002\nNODE_ID=localnodeid2\nNODE_SECRET=${"11".repeat(32)}\n`, { mode: 0o600 });
+  fs.writeFileSync(path.join(state, "local-agent.env"), `HUB_URL=http://127.0.0.1:20002\nNODE_ID=localnodeid2\nNODE_SECRET=${"11".repeat(32)}\n`, { mode: 0o600 });
+  const spy = argvSpy();
+  const r = run("servitals-ctl", ["node", "rotate", "localnodeid2"], { STATE_DIR: state, ETC_DIR: etc, SYSTEMCTL: "true", PATH: spy.PATH });
+  assert.strictEqual(r.status, 0, r.stderr);
+  const secret = JSON.parse(fs.readFileSync(path.join(state, "nodes.json"), "utf8")).localnodeid2.secret;
+  for (const f of [path.join(etc, "agent-credentials.env"), path.join(state, "local-agent.env")]) {
+    assert.strictEqual(fs.readFileSync(f, "utf8"), `HUB_URL=http://127.0.0.1:20002\nNODE_ID=localnodeid2\nNODE_SECRET=${secret}\n`, f);
+    assert.strictEqual(fs.statSync(f).mode & 0o777, 0o600, f);
+  }
+  assert.ok(spy.argv().includes("jq "), "the spy saw jq");
+  assert.ok(!spy.argv().includes(secret), spy.argv());
 });
 
 test("servitals-ctl rotate session-key: a new key, same owner and mode, the hub restarts, every session ends", async () => {
@@ -581,9 +618,12 @@ test("restore: stops the hub, keeps a copy of the current state, puts the backup
   assert.strictEqual(fs.readFileSync(path.join(kept, "nodes.json"), "utf8"), '{"changed":true}\n');
   assert.strictEqual(fs.readFileSync(path.join(h.etc, "conf.d", "10-site.json"), "utf8"), '{"changed":true}', "/etc only with --etc");
   assert.deepStrictEqual(fs.readFileSync(h.calls, "utf8").trim().split("\n"), ["stop servitals.service", "start servitals.service"]);
+  fs.rmSync(path.join(h.etc, "hub.env"));
   r = run("servitals-ctl", ["restore", "--etc", out], h.env);
   assert.strictEqual(r.status, 0, r.stderr);
   assert.strictEqual(fs.readFileSync(path.join(h.etc, "conf.d", "10-site.json"), "utf8"), '{"settings":{"title":"lab"}}');
+  assert.strictEqual(fs.readFileSync(path.join(h.etc, "hub.env"), "utf8"), "PORT=20002\n");
+  assert.strictEqual(fs.statSync(path.join(h.etc, "hub.env")).mode & 0o777, 0o600, "hub.env holds the password hash");
 });
 
 test("an encrypted backup needs its passphrase; a wrong one or a newer version changes nothing", () => {
@@ -728,8 +768,10 @@ test("review: after a restore the hub's own agent gets the restored credentials"
   const out = path.join(tmp(), "hub.tar.gz");
   assert.strictEqual(run("servitals-ctl", ["backup", out], h.env).status, 0);
   fs.writeFileSync(path.join(h.etc, "agent-credentials.env"), `HUB_URL=http://127.0.0.1:20002\nNODE_ID=freshnodeid2\nNODE_SECRET=${"ef".repeat(32)}\n`, { mode: 0o600 });
-  const r = run("servitals-ctl", ["restore", out], h.env);
+  const spy = argvSpy();
+  const r = run("servitals-ctl", ["restore", out], { ...h.env, PATH: spy.PATH });
   assert.strictEqual(r.status, 0, r.stderr);
+  assert.ok(!spy.argv().includes("cd".repeat(32)), "the secret is on no command line");
   const creds = fs.readFileSync(path.join(h.etc, "agent-credentials.env"), "utf8");
   assert.match(creds, /^NODE_ID=restoredid23$/m);
   assert.match(creds, new RegExp(`^NODE_SECRET=${"cd".repeat(32)}$`, "m"));

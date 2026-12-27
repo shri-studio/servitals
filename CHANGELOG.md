@@ -229,6 +229,21 @@ All notable changes to this project are documented here. The format follows
 - Temperatures came only from a fixed list of chips (no `acpitz`, NVMe,
   `drivetemp`, `amdgpu`); every chip is read now and the CPU stays the
   headline. `servitals-agent` suggests `lm-sensors`.
+- Agent and admin secrets: `/etc/servitals/agent.env` (`HUB_HEADERS` tokens,
+  proxy passwords) is root-only (0600), also an existing one on upgrade;
+  `hub.env` is private from its first byte, also when `restore --etc` creates
+  it. Node secrets and password hashes no longer reach the command line of
+  `sed`, `grep` or `jq`, where any local user could read them (`node rotate`,
+  `restore`, `passwd`, `servitals-agent link`, `install-local.sh`).
+- `servitals-ctl unban` or `whitelist` with a damaged file left it empty; a
+  failed update now leaves the file as it was.
+- A package upgrade paired the hub's own agent again after
+  `servitals-agent unlink`.
+- A mountpoint with a backslash in its name was not found under gawk or
+  busybox awk; the agent picks the network interface again when its interface
+  goes away, and reads mountinfo once per tick for disks and I/O.
+- `build-deb.sh` and `autopkgtest.sh` stopped without a word when the last
+  listed source file was missing.
 
 ### Security
 - The dashboard runs under a strict Content-Security-Policy (spec 10.5): no
