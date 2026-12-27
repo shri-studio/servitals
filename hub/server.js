@@ -788,7 +788,7 @@ async function handle(req, res) {
 
   // the app manifest and its icons: browsers fetch them without cookies (spec 10.3), and
   // nothing in them is private. Exact paths only.
-  if (req.method === "GET" && PUBLIC_FILES.has(pathname)) return UP ? proxy(req, res) : serveStatic(req, res);
+  if ((req.method === "GET" || req.method === "HEAD") && PUBLIC_FILES.has(pathname)) return UP ? proxy(req, res) : serveStatic(req, res);
 
   // a person approves a linking server here (spec 6.1.1)
   if (pathname === "/link") {

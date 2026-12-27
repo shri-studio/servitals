@@ -40,6 +40,8 @@ test("the manifest and icons are public (browsers fetch them without cookies); n
       const r = await request(hub.port, { path: p });
       assert.strictEqual(r.status, 200, p);
       assert.strictEqual(r.headers["content-type"], type, p);
+      const head = await request(hub.port, { path: p, method: "HEAD" });
+      assert.deepStrictEqual([head.status, head.headers["content-type"], head.body], [200, type, ""], "HEAD " + p);
     }
     for (const p of ["/", "/js/app.js", "/sw.js", "/icons/", "/icons/../index.html", "/manifest.webmanifest.bak"]) {
       const r = await request(hub.port, { path: p });
