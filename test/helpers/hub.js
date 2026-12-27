@@ -91,10 +91,16 @@ async function startHub(env = {}, { dataDir: keepDir, port: fixedPort } = {}) {
     upstream.close();
     throw e;
   }
+  // the log so far, once it matches re (the hub's stdout pipe can lag its HTTP answer)
+  const waitLog = async (re, ms = 2000) => {
+    for (const end = Date.now() + ms; !re.test(output) && Date.now() < end;) await new Promise((r) => setTimeout(r, 20));
+    return output;
+  };
   return {
     port,
     dataDir,
     logs,
+    waitLog,
     async stop() {
       if (child.exitCode === null) {
         child.kill("SIGTERM");

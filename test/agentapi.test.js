@@ -235,7 +235,7 @@ test("a push with a bad optional group is stored without it, says what was dropp
     assert.deepStrictEqual(d.mem, { total: 100, used: 50 }, "the rest is");
     await new Promise((ok) => setTimeout(ok, 200));
     assert.strictEqual(count(), 1);
-    assert.match(hub.logs(), /api\.groups_dropped.*\$\.fans\[0\]\.rpm/);
+    assert.match(await hub.waitLog(/api\.groups_dropped.*\$\.fans\[0\]\.rpm/), /api\.groups_dropped.*\$\.fans\[0\]\.rpm/);
     await pause();
     assert.strictEqual((await signed(hub, c, { body: bad() })).status, 200);
     await new Promise((ok) => setTimeout(ok, 200));
@@ -291,7 +291,7 @@ test("alerts: a push that meets a rule shows as firing; it can be muted; the log
     const a = await get();
     assert.deepStrictEqual(a.firing.map((f) => [f.rule, f.severity, f.node, f.muted]), [["reboot_required", "info", c.id, false]]);
     assert.deepStrictEqual(a.recent.map((e) => [e.kind, e.rule]), [["firing", "reboot_required"]]);
-    assert.match(hub.logs(), /event=alert\.firing.*rule=reboot_required/);
+    assert.match(await hub.waitLog(/event=alert\.firing.*rule=reboot_required/), /event=alert\.firing.*rule=reboot_required/);
     const until = Date.now() + 3600000;
     const m = await ctlPost(hub.port, cookie, "/__ctl/alerts/mute", JSON.stringify({ rule: "reboot_required", until }));
     assert.strictEqual(m.status, 200);
@@ -360,7 +360,7 @@ test("alert rules: the page reads and saves them; they apply at once, survive a 
     assert.strictEqual(refused.status, 400);
     assert.match(JSON.parse(refused.body).error, /severity/);
     assert.strictEqual((await save({ rules: [own, { id: "reboot_required", off: true }] })).status, 200);
-    assert.match(a.logs(), /event=alert\.rules_saved/);
+    assert.match(await a.waitLog(/event=alert\.rules_saved/), /event=alert\.rules_saved/);
     assert.strictEqual((await signed(a, c, { body: snap({ ubuntu: { rebootRequired: true, security: 2 } }) })).status, 200);
     assert.deepStrictEqual((await get("/__ctl/alerts")).firing.map((f) => f.rule).sort(), ["c_upd", "security_updates"], "applied at once");
     assert.strictEqual((await ctlPost(a.port, cookie, "/__ctl/alerts/mute", JSON.stringify({ rule: "c_upd", for: 60000 }))).status, 200,
@@ -391,7 +391,7 @@ test("alert rules: a rules file that cannot be read leaves the defaults, and say
   fs.writeFileSync(path.join(dir, "alerts", "rules.json"), '{"rules":[{"id":"cpu","severity":"page"}]}');
   const h = await startHub({}, { dataDir: dir });
   try {
-    assert.match(h.logs(), /event=alerts\.rules_ignored/);
+    assert.match(await h.waitLog(/event=alerts\.rules_ignored/), /event=alerts\.rules_ignored/);
     const cookie = cookieFrom(await login(h.port));
     const r = JSON.parse((await request(h.port, { path: "/__ctl/alerts/rules", headers: { cookie } })).body);
     assert.deepStrictEqual(r.saved, { rules: [] });
@@ -438,9 +438,7 @@ test("alert channels: saved from the page with secrets masked; an alert reaches 
       assert.deepStrictEqual((await get()).channels, []);
       const ch = { id: "ch_w", type: "webhook", name: "hook", min: "warning", on: true, config: { url } };
       assert.strictEqual((await save({ channels: [ch] })).status, 200);
-      // the log line comes through the hub's stdout pipe, which may lag the answer
-      for (let i = 0; i < 50 && !/event=alert\.channels_saved/.test(hub.logs()); i++) await new Promise((r) => setTimeout(r, 20));
-      assert.match(hub.logs(), /event=alert\.channels_saved/);
+      assert.match(await hub.waitLog(/event=alert\.channels_saved/), /event=alert\.channels_saved/);
       assert.deepStrictEqual((await get()).channels[0].config, { url: "********" }, "a webhook URL is a secret");
       assert.strictEqual(fs.statSync(path.join(hub.dataDir, "alerts", "channels.json")).mode & 0o777, 0o600);
       assert.strictEqual((await save({ channels: [{ ...ch, config: { url: "********" } }] })).status, 200, "masked: kept");
@@ -454,7 +452,7 @@ test("alert channels: saved from the page with secrets masked; an alert reaches 
       assert.match(got[0].body.title, /^warning: reboot required on \S/);
       const t = JSON.parse((await ctlPost(hub.port, cookie, "/__ctl/alerts/channels/test", JSON.stringify({ id: "ch_w" }))).body);
       assert.deepStrictEqual(t, { ok: true });
-      assert.match(hub.logs(), /event=alert\.channel_test.*channel=ch_w/, "a test is a call out of the hub: audited");
+      assert.match(await hub.waitLog(/event=alert\.channel_test.*channel=ch_w/), /event=alert\.channel_test.*channel=ch_w/, "a test is a call out of the hub: audited");
       assert.strictEqual(got[1].body.kind, "test");
       assert.strictEqual((await save({ channels: [{ ...ch, config: { url: url.replace("/hook", "/gone") } }] })).status, 200);
       assert.deepStrictEqual(JSON.parse((await ctlPost(hub.port, cookie, "/__ctl/alerts/channels/test", JSON.stringify({ id: "ch_w" }))).body), { ok: false, error: "HTTP_410" });
@@ -510,14 +508,14 @@ test("Web Push: a browser subscribes, gets a channel, receives an alert it can d
       assert.strictEqual((await sub({ subscription: { endpoint: endpoint + "2", keys: { p256dh: UA.public, auth: UA.auth } } })).status, 200);
       await ctlPost(hub.port, cookie, "/__ctl/alerts/channels/test", JSON.stringify({ id: "ch_webpush" }));
       assert.deepStrictEqual((await get("/__ctl/push")).devices, [], "both refused: both gone");
-      assert.match(hub.logs(), /event=push\.subscription_rejected/);
+      assert.match(await hub.waitLog(/event=push\.subscription_rejected/), /event=push\.subscription_rejected/);
       assert.strictEqual((await sub({ subscription: { endpoint, keys: { p256dh: UA.public, auth: UA.auth } } })).status, 200);
       answer = 410;
       assert.deepStrictEqual(JSON.parse((await ctlPost(hub.port, cookie, "/__ctl/alerts/channels/test", JSON.stringify({ id: "ch_webpush" }))).body),
         { ok: false, error: "EPUSH_NONE" }, "the only device was gone");
       assert.deepStrictEqual((await get("/__ctl/push")).devices, [], "410: the subscription is gone");
-      assert.match(hub.logs(), /event=push\.subscription_gone/);
-      assert.match(hub.logs(), /event=push\.subscribed/);
+      assert.match(await hub.waitLog(/event=push\.subscription_gone/), /event=push\.subscription_gone/);
+      assert.match(await hub.waitLog(/event=push\.subscribed/), /event=push\.subscribed/);
       assert.doesNotMatch(hub.logs(), /push\/abc/, "never an endpoint in the log");
     }, { NODE_EXTRA_CA_CERTS: path.join(dir, "c") });
   } finally { service.close(); fs.rmSync(dir, { recursive: true, force: true }); }

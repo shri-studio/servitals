@@ -58,7 +58,7 @@ test("an old www/config.json is copied to the state dir once", async () => {
     const r = await request(hub.port, { path: "/config.json", headers: { cookie } });
     assert.strictEqual(JSON.parse(r.body).title, "old");
     assert.ok(fs.existsSync(path.join(www, "config.json")), "the original stays");
-    assert.match(hub.logs(), /config\.migrated/);
+    assert.match(await hub.waitLog(/config\.migrated/), /config\.migrated/);
   });
   fs.rmSync(www, { recursive: true, force: true });
 });

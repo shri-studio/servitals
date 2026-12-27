@@ -174,7 +174,7 @@ test("conf.d: file settings win in config.json and are listed as managed; file t
     fs.writeFileSync(path.join(confd, "20-bad.json"), "{ nope");
     await sleep(2100);
     assert.strictEqual((await getJSON(hub, cookie, "/config.json")).body.title, "from file", "a bad file changes nothing");
-    assert.match(hub.logs(), /config\.file_skipped.*20-bad\.json/);
+    assert.match(await hub.waitLog(/config\.file_skipped.*20-bad\.json/), /config\.file_skipped.*20-bad\.json/);
   } finally { await hub.stop(); fs.rmSync(confd, { recursive: true, force: true }); }
 });
 

@@ -112,7 +112,7 @@ test("legacy sha256 hash still works and logs a warning", async () => {
   const legacy = crypto.createHash("sha256").update("legacy-pass").digest("hex");
   await withHub({ AUTH_PASS: "", AUTH_PASS_HASH: legacy }, async (hub) => {
     assert.strictEqual((await login(hub.port, { pass: "legacy-pass" })).status, 302);
-    assert.match(hub.logs(), /level=warn event=auth\.legacy_hash/);
+    assert.match(await hub.waitLog(/level=warn event=auth\.legacy_hash/), /level=warn event=auth\.legacy_hash/);
   });
 });
 
@@ -138,7 +138,7 @@ test("without UPSTREAM the gateway serves www itself, after login only", async (
     assert.match(page.body, /<title>servitals<\/title>/);
     const dot = await request(hub.port, { path: "/.env", headers: { cookie } });
     assert.strictEqual(dot.status, 404);
-    assert.match(hub.logs(), /upstream=static:/);
+    assert.match(await hub.waitLog(/upstream=static:/), /upstream=static:/);
   });
 });
 

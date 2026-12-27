@@ -42,7 +42,7 @@ test("admin.json wins over the environment and needs no AUTH_PASS", async () => 
     assert.strictEqual(ok.status, 302);
     const w = JSON.parse((await whoami(hub.port, cookieFrom(ok))).body);
     assert.strictEqual(w.user, "owner");
-    assert.match(hub.logs(), /login=admin\.json/);
+    assert.match(await hub.waitLog(/login=admin\.json/), /login=admin\.json/);
   } finally { await hub.stop(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -79,8 +79,8 @@ test("changing the login needs the current password and ends other sessions", as
     assert.strictEqual(saved.gen, 1);
     assert.strictEqual(await verifyPassword("brand-new-pass", saved.hash), true);
     assert.ok(!hub.logs().includes("brand-new-pass") && !hub.logs().includes("correct horse battery"));
-    assert.match(hub.logs(), /auth\.account_changed/);
-    assert.match(hub.logs(), /auth\.account_denied/);
+    assert.match(await hub.waitLog(/auth\.account_changed/), /auth\.account_changed/);
+    assert.match(await hub.waitLog(/auth\.account_denied/), /auth\.account_denied/);
   } finally { await hub.stop(); }
 });
 
