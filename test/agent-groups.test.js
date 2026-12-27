@@ -707,6 +707,7 @@ test("disks_json and io_json: a cciss device (sysfs cciss!c0d0p1, diskstats ccis
     "sys/devices/pci0/cciss0/block/cciss!c0d0/cciss!c0d0p1/partition": "1\n" });
   fs.mkdirSync(path.join(host, "sys/class/block"), { recursive: true });
   fs.symlinkSync("../../devices/pci0/cciss0/block/cciss!c0d0/cciss!c0d0p1", path.join(host, "sys/class/block/cciss!c0d0p1"));
+  fs.symlinkSync("../../devices/pci0/cciss0/block/cciss!c0d0", path.join(host, "sys/class/block/cciss!c0d0"));
   linkDevices(host, { "104:1": "../../devices/pci0/cciss0/block/cciss!c0d0/cciss!c0d0p1" });
   const d = json(runGroup(host, "disks_json", { DISKS: "/" }));
   const io = json(runGroup(host, "io_json", { DISKS: "/" }));

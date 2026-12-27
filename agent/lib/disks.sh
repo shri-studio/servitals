@@ -34,20 +34,27 @@ auto_disks() {  # real filesystems from mountinfo, comma separated: DISKS=auto
   ' "$HOST/proc/1/mountinfo" 2>/dev/null
 }
 
+disk_entries() {  # $1 = DISKS list -> DISK_ENTRIES: each entry trimmed, in bash (no fork per disk)
+  local m
+  local -a words=()
+  DISK_ENTRIES=()
+  IFS=',' read -r -d '' -a words <<< "$1"   # -d '': a newline inside the list is not its end
+  for m in "${words[@]}"; do
+    m="${m#"${m%%[![:space:]]*}"}"; m="${m%"${m##*[![:space:]]}"}"; m=${m//$'\t'/ }   # a tab would split the row
+    [ -n "$m" ] && DISK_ENTRIES+=("$m")
+  done
+}
+
 disks_json() {  # [list]: the DISKS entries (collect.sh resolves auto once per tick for disks and io)
   local lines="" m p info fstype src majmin link dev base parent model rota k v
   local bs blocks bfree bavail size used avail pct t="${STAT_TIMEOUT:-5}"
   [[ $t =~ ^[0-9]+$ ]] && [ "$t" -ge 1 ] || t=5
   local list=${1-$DISKS}
   if [ "$list" = auto ]; then list=$(auto_disks); fi
-  # each entry trimmed in bash (no fork per disk), then one mountinfo pass for all
+  # the entries, then one mountinfo pass for all
   local -a MS=() words=()
   local -A info_of=()
-  IFS=',' read -ra words <<< "$list"
-  for m in "${words[@]}"; do
-    m="${m#"${m%%[![:space:]]*}"}"; m="${m%"${m##*[![:space:]]}"}"; m=${m//$'\t'/ }   # a tab would split the row
-    [ -n "$m" ] && MS+=("$m")
-  done
+  disk_entries "$list"; MS=("${DISK_ENTRIES[@]}")
   while IFS=$'\t' read -r k v; do info_of[$k]=$v; done < <(mount_infos "$(printf '%s\n' "${MS[@]}")")
   for m in "${MS[@]}"; do
     if [ "$m" = "/" ]; then p="$HOST"; else p="$HOST$m"; fi
@@ -62,7 +69,8 @@ disks_json() {  # [list]: the DISKS entries (collect.sh resolves auto once per t
     # the block device behind it, by device number (works for LVM and dm-crypt too);
     # network shares, btrfs and zfs have major 0 and no block device
     dev=""
-    case $majmin in 0:*|"") ;; *) link=$(readlink "$HOST/sys/dev/block/$majmin" 2>/dev/null); dev=${link##*/} ;; esac
+    # sysfs writes a "/" in a name as "!" (cciss!c0d0p1); diskstats and /dev keep the "/"
+    case $majmin in 0:*|"") ;; *) link=$(readlink "$HOST/sys/dev/block/$majmin" 2>/dev/null); dev=${link##*/}; dev=${dev//!//} ;; esac
 
     # statvfs: %S block size, %b total, %f free, %a avail. A dead network share
     # can block here forever, so bound it; a share that does not answer is left out.
@@ -80,7 +88,7 @@ disks_json() {  # [list]: the DISKS entries (collect.sh resolves auto once per t
 
     model=""; rota=""
     if [ "${src#/dev/}" != "$src" ]; then
-      base=${src#/dev/}
+      base=${src#/dev/}; base=${base//\//!}
       if [ -e "$HOST/sys/class/block/$base/partition" ]; then
         link=$(readlink -f "$HOST/sys/class/block/$base/.." 2>/dev/null); parent=${link##*/}
       else
@@ -106,10 +114,12 @@ io_json() {  # [list]: bytes read and written by the devices behind the DISKS en
   [ -r "$HOST/proc/1/mountinfo" ] || { echo "[]"; return; }
   local list=${1-$DISKS}
   if [ "$list" = auto ]; then list=$(auto_disks); fi
-  # one pass: the device number of each wanted mountpoint (the last line wins, as in
-  # mount_infos), then the counters of those devices; diskstats counts 512-byte sectors
-  SV_LIST=$list awk "$MOUNT_UNESC"'
-    BEGIN { n = split(ENVIRON["SV_LIST"], ms, ","); for (i = 1; i <= n; i++) { gsub(/^[ \t]+|[ \t]+$/, "", ms[i]); want[ms[i]] = 1 } }
+  # the entries as disks_json trims them; one pass: the device number of each wanted
+  # mountpoint (the last line wins, as in mount_infos), then the counters of those
+  # devices; diskstats counts 512-byte sectors
+  disk_entries "$list"
+  SV_LIST=$(printf '%s\n' "${DISK_ENTRIES[@]}") awk "$MOUNT_UNESC"'
+    BEGIN { n = split(ENVIRON["SV_LIST"], ms, "\n"); for (i = 1; i <= n; i++) want[ms[i]] = 1 }
     FNR == NR { mp = unesc($5); if (mp in want) num[mp] = $3; next }
     FNR == 1 { for (m in num) if (num[m] !~ /^0:/) dev[num[m]] = 1 }
     ($1 ":" $2) in dev { printf "%s\t%.0f\t%.0f\n", $3, $6 * 512, $10 * 512 }
