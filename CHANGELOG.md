@@ -165,9 +165,6 @@ All notable changes to this project are documented here. The format follows
 - Web Push: one new key pair in 256 had a 31-byte private key (a leading
   zero byte dropped), which the hub refused at its next start, turning push
   off for good. New keys are always 32 bytes, and such a file still loads.
-- A config save with a malformed weather place or clock is refused (`400`),
-  so one bad entry can no longer make the settings panel unopenable on
-  every browser.
 - A malformed weather place or clock is dropped when the config is saved
   and when it is served (also from a file saved before), so one bad entry
   can no longer make the settings panel unopenable on every browser.
