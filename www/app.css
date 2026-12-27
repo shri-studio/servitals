@@ -325,7 +325,11 @@ a:hover { text-decoration: underline; }
 .hnote { color: var(--dim); font-size: 12px; margin-top: 6px; }
 .hrange { cursor: pointer; margin-left: 6px; background: none; border: 0; padding: 0; font: inherit; color: inherit; }
 .hrange.on { color: var(--fg-bright); text-decoration: underline; }
-#hist-series { font: inherit; font-size: 11px; }
+#hist-series { font: inherit; font-size: 11px; max-width: 100%; min-width: 0; }
+/* a long series name or narrow screen: the controls wrap under the title, never past the panel */
+.panel[data-panel="hist"] > h2 { flex-wrap: wrap; }
+.panel[data-panel="hist"] .h2note { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; max-width: 100%; }
+.panel[data-panel="hist"] .hrange { margin-left: 0; }
 .disk .dmodel .dio { white-space: nowrap; }   /* "read 7.3 MB/s · write 1.1 MB/s" stays on one line */
 .disk .dwarn { color: var(--amber); }
 

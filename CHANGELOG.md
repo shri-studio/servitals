@@ -169,6 +169,9 @@ All notable changes to this project are documented here. The format follows
   puts it in the offline cache's name, so each upgrade replaces the whole
   set at once (native and package installs; Docker's nginx serves the files
   as they are). The start log line says which build runs.
+- On a narrow phone the history panel's series list and range buttons ran
+  past the panel (up to 142 px at 390 px wide); they now wrap under the
+  title.
 - Web Push: one new key pair in 256 had a 31-byte private key (a leading
   zero byte dropped), which the hub refused at its next start, turning push
   off for good. New keys are always 32 bytes, and such a file still loads.
