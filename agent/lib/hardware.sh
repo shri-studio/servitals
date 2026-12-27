@@ -82,8 +82,9 @@ hardware_json() {
                           en: (.[3] | int), ef: (.[4] | int), cn: (.[5] | int), cf: (.[6] | int)})) as $b
     # all of them as one: stored energy over full energy (or charge), when every battery
     # counts it; else the mean. Draining while any drains, else charging while any charges.
-    | def stored($now; $full): if all($b[]; .[$now] != null and .[$full] != null) and ($b | map(.[$full]) | add) > 0
-        then ([($b | map(.[$now]) | add) * 100 / ($b | map(.[$full]) | add), 100] | min) else null end;
+    | def stored($now; $full): ($b | map(.[$full]) | add) as $f
+        | if all($b[]; .[$now] != null and .[$full] != null) and $f > 0
+          then ([($b | map(.[$now]) | add) * 100 / $f, 100] | min) else null end;
       def anyst($s): any($b[]; .status == $s);
       {fans: (if $fans == [] then null else $fans[:32] end),
        voltages: (if $volts == [] then null else $volts[:32] end),

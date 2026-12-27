@@ -78,7 +78,7 @@ collect() {  # $1 = destination file
      {schema: 1, ts: (now * 1000 | floor), interval: $interval, agent: $agent,
       host: ($host + {os: "linux"}), mem: ($mem | j), cpu: ($cpu | j), pressure: ($pressure | j), temp: ($temp | j),
       disks: ($disks | j), io: ($io | j), net: ($net | j), docker: ($docker | j), processes: ($processes | j), ubuntu: ($ubuntu | j)}
-      + (($hardware | j | objects) // {fans: null, voltages: null, battery: null, batteries: null})' \
+      + (($hardware | try fromjson catch null | objects) // {fans: null, voltages: null, battery: null, batteries: null})' \
     > "$1.tmp" 2>/dev/null && mv "$1.tmp" "$1"
 }
 

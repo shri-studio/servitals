@@ -52,11 +52,11 @@ disks_json() {  # [list]: the DISKS entries (collect.sh resolves auto once per t
   local list=${1-$DISKS}
   if [ "$list" = auto ]; then list=$(auto_disks); fi
   # the entries, then one mountinfo pass for all
-  local -a MS=() words=()
+  local -a words=()
   local -A info_of=()
-  disk_entries "$list"; MS=("${DISK_ENTRIES[@]}")
-  while IFS=$'\t' read -r k v; do info_of[$k]=$v; done < <(mount_infos "$(printf '%s\n' "${MS[@]}")")
-  for m in "${MS[@]}"; do
+  disk_entries "$list"; printf -v k '%s\n' "${DISK_ENTRIES[@]}"   # printf -v: no subshell
+  while IFS=$'\t' read -r k v; do info_of[$k]=$v; done < <(mount_infos "$k")
+  for m in "${DISK_ENTRIES[@]}"; do
     if [ "$m" = "/" ]; then p="$HOST"; else p="$HOST$m"; fi
     info=${info_of[$m]-}
     if [ -z "$info" ]; then
@@ -117,8 +117,9 @@ io_json() {  # [list]: bytes read and written by the devices behind the DISKS en
   # the entries as disks_json trims them; one pass: the device number of each wanted
   # mountpoint (the last line wins, as in mount_infos), then the counters of those
   # devices; diskstats counts 512-byte sectors
-  disk_entries "$list"
-  SV_LIST=$(printf '%s\n' "${DISK_ENTRIES[@]}") awk "$MOUNT_UNESC"'
+  local entries
+  disk_entries "$list"; printf -v entries '%s\n' "${DISK_ENTRIES[@]}"
+  SV_LIST=$entries awk "$MOUNT_UNESC"'
     BEGIN { n = split(ENVIRON["SV_LIST"], ms, "\n"); for (i = 1; i <= n; i++) want[ms[i]] = 1 }
     FNR == NR { mp = unesc($5); if (mp in want) num[mp] = $3; next }
     FNR == 1 { for (m in num) if (num[m] !~ /^0:/) dev[num[m]] = 1 }

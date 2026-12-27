@@ -69,6 +69,8 @@ const bar = (b, p) => obj(b, p, (x) => clean({
 const stall = (x, p) => obj(x, p, (o) => clean({
   some: num(o.some, 0, 100, `${p}.some`), full: num(o.full, 0, 100, `${p}.full`),
 }));
+// a battery's charge; battery is all of them as one, batteries each (with its name)
+const charge = (b, p) => ({ capacity: num(b.capacity, 0, 100, `${p}.capacity`), status: str(b.status, 16, `${p}.status`) });
 const proc = (x, p) => obj(x, p, (o) => clean({
   pid: num(o.pid, 0, 2 ** 32, `${p}.pid`, { int: true }), name: str(o.name, 64, `${p}.name`),
   cpuPct: num(o.cpuPct, 0, 1e5, `${p}.cpuPct`), rss: counter(o.rss, `${p}.rss`),
@@ -118,12 +120,9 @@ function build(s) {
     voltages: opt(() => list(s.voltages, 32, "$.voltages", (x, q) => obj(x, q, (o) => clean({
       label: str(o.label, 128, `${q}.label`), value: num(o.value, -1000, 1000, `${q}.value`, { optional: false }),
     }), { optional: false }))),
-    battery: opt(() => obj(s.battery, "$.battery", (b, p) => clean({
-      capacity: num(b.capacity, 0, 100, `${p}.capacity`), status: str(b.status, 16, `${p}.status`),
-    }))),
+    battery: opt(() => obj(s.battery, "$.battery", (b, p) => clean(charge(b, p)))),
     batteries: opt(() => list(s.batteries, 8, "$.batteries", (x, q) => obj(x, q, (o) => clean({
-      name: str(o.name, 32, `${q}.name`), capacity: num(o.capacity, 0, 100, `${q}.capacity`),
-      status: str(o.status, 16, `${q}.status`),
+      name: str(o.name, 32, `${q}.name`), ...charge(o, q),
     }), { optional: false }))),
     disks: opt(() => list(s.disks, 32, "$.disks", (x, q) => obj(x, q, (d) => clean({
       mount: str(d.mount, 128, `${q}.mount`, { optional: false }), mounted: bool(d.mounted, `${q}.mounted`),

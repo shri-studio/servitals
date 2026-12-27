@@ -32,8 +32,8 @@ cpu_json() {
       cpu_share $((wait - pw)) "$dt"; iowait=$REPLY; cpu_share $((steal - ps)) "$dt"; stolen=$REPLY
     fi
   fi
-  echo "$total $idle" > "$STATE/cpu"
-  echo "$wait $steal" > "$STATE/cpu-wait"
+  # a state directory it may not write: the shares stay null, without an error each tick
+  { echo "$total $idle" > "$STATE/cpu"; echo "$wait $steal" > "$STATE/cpu-wait"; } 2>/dev/null
 
   # per-core usage from cpuN lines, delta vs previous tick
   local cn rest ct ci ppt ppi cp
@@ -50,7 +50,7 @@ cpu_json() {
       cdt=$((ct - ppt)); cdi=$((ci - ppi))
       [ "$cdt" -gt 0 ] && cp=$(( (100 * (cdt - cdi)) / cdt ))
     fi
-    echo "$ct $ci" > "$STATE/$cn"
+    { echo "$ct $ci" > "$STATE/$cn"; } 2>/dev/null
     [ "$cp" -lt 0 ] && cp=0; [ "$cp" -gt 100 ] && cp=100
     per_vals+=("$cp")
   done < "$HOST/proc/stat"
