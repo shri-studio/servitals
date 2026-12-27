@@ -80,7 +80,7 @@ collect() {  # $1 = destination file
     '{schema: 1, ts: (now * 1000 | floor), interval: $interval, agent: $agent,
       host: ($host + {os: "linux"}), mem: $mem, cpu: $cpu, pressure: $pressure, temp: $temp,
       disks: $disks, io: $io, net: $net, docker: $docker, processes: $processes, ubuntu: $ubuntu}
-      + ($hardware // {fans: null, voltages: null, battery: null})' \
+      + ($hardware // {fans: null, voltages: null, battery: null, batteries: null})' \
     > "$1.tmp" 2>/dev/null && mv "$1.tmp" "$1"
 }
 

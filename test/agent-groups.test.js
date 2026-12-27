@@ -560,17 +560,19 @@ test("hardware_json: fans that spin or have a name, voltages in volts, and the b
     fans: [{ label: "CPU fan", rpm: 1200 }, { label: "Pump", rpm: 0 }, { label: "nct6798 fan4", rpm: 860 }],
     voltages: [{ label: "Vcore", value: 1.216 }, { label: "nct6798 in1", value: 12.096 }],
     battery: { capacity: 87, status: "Discharging" },
+    batteries: [{ name: "BAT0", capacity: 87, status: "Discharging" }],
   });
 });
 
 test("hardware_json: nothing to read gives nulls; an odd reading is skipped, not a failed tick", () => {
-  assert.deepStrictEqual(json(runGroup(fakeHost(BASE), "hardware_json")), { fans: null, voltages: null, battery: null });
+  assert.deepStrictEqual(json(runGroup(fakeHost(BASE), "hardware_json")), { fans: null, voltages: null, battery: null, batteries: null });
   const host = fakeHost({ ...BASE, "sys/class/hwmon/hwmon1/name": "it87\n",
     "sys/class/hwmon/hwmon1/fan1_input": "abc\n", "sys/class/hwmon/hwmon1/in0_input": "\n",
     "sys/class/hwmon/hwmon1/fan2_input": "900\n",
     "sys/class/power_supply/BAT1/capacity": "140\n", "sys/class/power_supply/BAT1/status": "Full\n" });
   assert.deepStrictEqual(json(runGroup(host, "hardware_json")),
-    { fans: [{ label: "it87 fan2", rpm: 900 }], voltages: null, battery: { capacity: 100, status: "Full" } }, "capacity at most 100");
+    { fans: [{ label: "it87 fan2", rpm: 900 }], voltages: null, battery: { capacity: 100, status: "Full" },
+      batteries: [{ name: "BAT1", capacity: 100, status: "Full" }] }, "capacity at most 100");
 });
 
 test("hardware_json: a reading the hub would refuse is skipped, never a refused snapshot; unused 0 V inputs and device batteries left out", () => {
@@ -588,7 +590,7 @@ test("hardware_json: a reading the hub would refuse is skipped, never a refused 
   const { validate } = require("../hub/lib/snapshot");
   const d = json(runGroup(host, "hardware_json"));
   assert.deepStrictEqual(d, { fans: [{ label: "nct6798 fan3", rpm: 700 }],
-    voltages: [{ label: "VBAT", value: 0 }, { label: "nct6798 in7", value: 3.312 }], battery: null });
+    voltages: [{ label: "VBAT", value: 0 }, { label: "nct6798 in7", value: 3.312 }], battery: null, batteries: null });
   const checked = validate({ schema: 1, ts: 1, interval: 60, host: { name: "x" }, ...d });
   assert.ok(checked.ok);
   assert.deepStrictEqual(checked.dropped, [], "the hub keeps every group the agent sends");
@@ -625,4 +627,127 @@ test("failed_units: a status marker before the unit name is not taken for it", (
   const env = fakeSystemctl("printf '● nginx.service loaded failed failed A web server\\n* smartd.service loaded failed failed SMART\\nplain.service loaded failed failed X\\n'");
   const r = runGroup(fakeHost(BASE), "failed_units", env);
   assert.deepStrictEqual(r.stdout.trim().split("\n"), ["nginx.service", "smartd.service", "plain.service"]);
+});
+
+// --- deferred review items ---
+
+test("hardware_json: every battery is listed (a ThinkPad's BAT0 and BAT1); battery is their sum by energy", () => {
+  const ps = "sys/class/power_supply";
+  const host = fakeHost({ ...BASE,
+    [`${ps}/BAT0/type`]: "Battery\n", [`${ps}/BAT0/capacity`]: "50\n", [`${ps}/BAT0/status`]: "Discharging\n",
+    [`${ps}/BAT0/energy_now`]: "20000000\n", [`${ps}/BAT0/energy_full`]: "40000000\n",
+    [`${ps}/BAT1/type`]: "Battery\n", [`${ps}/BAT1/capacity`]: "100\n", [`${ps}/BAT1/status`]: "Not charging\n",
+    [`${ps}/BAT1/energy_now`]: "30000000\n", [`${ps}/BAT1/energy_full`]: "30000000\n" });
+  const d = json(runGroup(host, "hardware_json"));
+  assert.deepStrictEqual(d.battery, { capacity: 71, status: "Discharging" }, "50 of 70 Wh; draining while either drains");
+  assert.deepStrictEqual(d.batteries, [
+    { name: "BAT0", capacity: 50, status: "Discharging" }, { name: "BAT1", capacity: 100, status: "Not charging" }]);
+  const { validate } = require("../hub/lib/snapshot");
+  const checked = validate({ schema: 1, ts: 1, interval: 60, host: { name: "x" }, ...d });
+  assert.deepStrictEqual(checked.value.batteries, d.batteries, "the hub keeps the list");
+  // without energy counters on every battery: the mean of the capacities
+  const plain = fakeHost({ ...BASE,
+    [`${ps}/BAT0/capacity`]: "40\n", [`${ps}/BAT0/status`]: "Charging\n",
+    [`${ps}/BAT1/capacity`]: "81\n", [`${ps}/BAT1/status`]: "Full\n", [`${ps}/BAT1/energy_now`]: "1\n", [`${ps}/BAT1/energy_full`]: "1\n" });
+  assert.deepStrictEqual(json(runGroup(plain, "hardware_json")).battery, { capacity: 61, status: "Charging" });
+  assert.strictEqual(json(runGroup(fakeHost(BASE), "hardware_json")).batteries, null);
+});
+
+test("hardware_json: chips in the kernel's order (hwmon2 before hwmon10); same-name chips, empty labels and a missing name stay apart", () => {
+  const hw = "sys/class/hwmon";
+  const host = fakeHost({ ...BASE,
+    [`${hw}/hwmon10/name`]: "it87\n", [`${hw}/hwmon10/fan1_input`]: "900\n",
+    [`${hw}/hwmon2/name`]: "it87\n", [`${hw}/hwmon2/fan1_input`]: "800\n",
+    [`${hw}/hwmon3/name`]: "nct6798\n", [`${hw}/hwmon3/fan1_input`]: "700\n", [`${hw}/hwmon3/fan1_label`]: "\n",
+    [`${hw}/hwmon3/fan2_input`]: "0\n", [`${hw}/hwmon3/fan2_label`]: "\n",   // empty label: not a name, so an empty header
+    [`${hw}/hwmon4/fan1_input`]: "600\n" });                              // no name file
+  for (const [name, PATH] of awkBins()) {
+    assert.deepStrictEqual(json(runGroup(host, "hardware_json", { PATH })).fans, [
+      { label: "it87 fan1 (hwmon2)", rpm: 800 }, { label: "nct6798 fan1", rpm: 700 },
+      { label: "hwmon4 fan1", rpm: 600 }, { label: "it87 fan1 (hwmon10)", rpm: 900 }], name);
+  }
+});
+
+test("hardware_json: a HOST_ROOT holding a colon still finds the fans and voltages", () => {
+  const host = fakeHost({ ...BASE, "sys/class/hwmon/hwmon1/name": "nct6798\n",
+    "sys/class/hwmon/hwmon1/fan1_input": "1200\n", "sys/class/hwmon/hwmon1/in0_input": "1216\n" });
+  const colon = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "sv-colon-")), "host:1");
+  fs.symlinkSync(host, colon);
+  const d = json(runGroup(colon, "hardware_json"));
+  assert.deepStrictEqual([d.fans, d.voltages], [[{ label: "nct6798 fan1", rpm: 1200 }], [{ label: "nct6798 in0", value: 1.216 }]]);
+});
+
+test("pressure_json: files it cannot parse give a null group, not three nulls", () => {
+  const host = fakeHost({ ...BASE, "proc/pressure/cpu": "garbage\n", "proc/pressure/memory": "", "proc/pressure/io": "some avg10=x\n" });
+  assert.strictEqual(json(runGroup(host, "pressure_json")), null);
+});
+
+test("cpu_json: the first tick has nothing to compare, so usage, iowait and steal are null, not 0", () => {
+  const host = fakeHost(BASE);
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), "sv-state-"));
+  const d = json(runGroup(host, "cpu_json", { STATE: state }));
+  assert.deepStrictEqual([d.usage, d.iowait, d.steal], [null, null, null]);
+  const { validate } = require("../hub/lib/snapshot");
+  assert.deepStrictEqual(validate({ schema: 1, ts: 1, interval: 60, host: { name: "x" }, cpu: d }).dropped, []);
+  // no time passed (or counters that went back after a reboot): nothing to measure either
+  assert.strictEqual(json(runGroup(host, "cpu_json", { STATE: state })).usage, null);
+});
+
+test("cpu_json: the share helper has a name of its own in the shared shell", () => {
+  const r = runGroup(fakeHost(BASE), "type -t share || echo none; type -t cpu_share");
+  assert.strictEqual(r.stdout, "none\nfunction\n");
+});
+
+test("disks_json and io_json: a cciss device (sysfs cciss!c0d0p1, diskstats cciss/c0d0p1) has one name in both", () => {
+  const host = fakeHost({ ...BASE,
+    "proc/1/mountinfo": "25 1 104:1 / / rw - ext4 /dev/cciss/c0d0p1 rw\n",
+    "proc/diskstats": " 104 1 cciss/c0d0p1 10 0 200 0 5 0 100 0 0 0 0 0 0 0 0 0 0\n",
+    "sys/devices/pci0/cciss0/block/cciss!c0d0/device/model": "LOGICAL VOLUME\n",
+    "sys/devices/pci0/cciss0/block/cciss!c0d0/cciss!c0d0p1/partition": "1\n" });
+  fs.mkdirSync(path.join(host, "sys/class/block"), { recursive: true });
+  fs.symlinkSync("../../devices/pci0/cciss0/block/cciss!c0d0/cciss!c0d0p1", path.join(host, "sys/class/block/cciss!c0d0p1"));
+  linkDevices(host, { "104:1": "../../devices/pci0/cciss0/block/cciss!c0d0/cciss!c0d0p1" });
+  const d = json(runGroup(host, "disks_json", { DISKS: "/" }));
+  const io = json(runGroup(host, "io_json", { DISKS: "/" }));
+  assert.deepStrictEqual([d[0].device, d[0].model, io[0].device], ["cciss/c0d0p1", "LOGICAL VOLUME", "cciss/c0d0p1"]);
+});
+
+test("io_json trims the DISKS entries as disks_json does (any space, a tab inside is a space)", () => {
+  const host = fakeHost({ ...BASE, "proc/diskstats": DISKSTATS,
+    "proc/1/mountinfo": BASE["proc/1/mountinfo"] + "37 25 8:2 / /my\\040disk rw - ext4 /dev/sda2 rw\n", "my disk/x": "x" });
+  for (const [name, PATH] of awkBins()) {
+    const env = { DISKS: "/srv\r\n,/my\tdisk", PATH };
+    assert.deepStrictEqual(json(runGroup(host, "disks_json", env)).map((x) => x.mount), ["/srv", "/my disk"], name);
+    assert.deepStrictEqual(json(runGroup(host, "io_json", env)).map((x) => x.device), ["sda2", "sdb1"], name);
+  }
+});
+
+test("processes_json: a state directory it cannot write gives null, quietly", { skip: process.getuid && process.getuid() === 0 }, () => {
+  const host = fakeHost({ ...BASE, "proc/10/stat": "10 (sshd) S 1 1 1 0 -1 0 0 0 0 0 5 5 0 0 20 0 1 0 100 1000 25 0 0\n" });
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), "sv-state-"));
+  fs.chmodSync(state, 0o555);
+  for (const [name, PATH] of awkBins()) {
+    const r = runGroup(host, "processes_json", { STATE: state, PATH });
+    assert.deepStrictEqual([r.stdout.trim(), r.stderr], ["null", ""], name);
+  }
+  fs.chmodSync(state, 0o755);
+});
+
+test("ubuntu_json: HOST_ROOT=// is the native host too; a NUL byte in reboot-required.pkgs is dropped quietly", () => {
+  const r = runGroup(fakeHost(BASE), 'HOST=/; systemd_here; a=$?; HOST=//; systemd_here; echo "$a $?"');
+  const [a, b] = r.stdout.trim().split(" ");
+  assert.strictEqual(b, a, "// is / to the kernel");
+  const host = fakeHost({ ...BASE, "var/lib/dpkg/status": "", "run/reboot-required": "",
+    "run/reboot-required.pkgs": "linux-image\0-7.0\nlinux-base\n" });
+  const u = runGroup(host, "ubuntu_json");
+  assert.strictEqual(u.stderr, "");
+  assert.deepStrictEqual(json(u).rebootPkgs, ["linux-image-7.0", "linux-base"]);
+});
+
+test("temp_json: a value too long for bash arithmetic is dropped, not wrapped into a plausible reading", () => {
+  const host = fakeHost({ ...BASE, "sys/class/hwmon/hwmon0/temp3_input": "18446744073709597616\n",
+    "sys/class/hwmon/hwmon0/temp3_label": "Core 1\n" });
+  const r = runGroup(host, "temp_json");
+  assert.strictEqual(r.stderr, "");
+  assert.deepStrictEqual(json(r).sensors.map((s) => s.label), ["Package id 0", "Core 0"]);
 });

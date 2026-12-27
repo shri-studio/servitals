@@ -121,6 +121,10 @@ function build(s) {
     battery: opt(() => obj(s.battery, "$.battery", (b, p) => clean({
       capacity: num(b.capacity, 0, 100, `${p}.capacity`), status: str(b.status, 16, `${p}.status`),
     }))),
+    batteries: opt(() => list(s.batteries, 8, "$.batteries", (x, q) => obj(x, q, (o) => clean({
+      name: str(o.name, 32, `${q}.name`), capacity: num(o.capacity, 0, 100, `${q}.capacity`),
+      status: str(o.status, 16, `${q}.status`),
+    }), { optional: false }))),
     disks: opt(() => list(s.disks, 32, "$.disks", (x, q) => obj(x, q, (d) => clean({
       mount: str(d.mount, 128, `${q}.mount`, { optional: false }), mounted: bool(d.mounted, `${q}.mounted`),
       source: str(d.source, 128, `${q}.source`), model: str(d.model, 128, `${q}.model`),
