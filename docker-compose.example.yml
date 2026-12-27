@@ -41,6 +41,10 @@ services:
     volumes:
       - ./data:/data
       - ./www:/www:ro
+      # config as code: *.json files here set the dashboard's defaults and servers'
+      # tags or names (packaging/etc/conf.d/README lists every value); check them with
+      # bin/servitals-ctl config check conf.d
+      - ./conf.d:/etc/servitals/conf.d:ro
       - /var/run/docker.sock:/var/run/docker.sock   # container start/stop/restart/logs
     depends_on:
       - web

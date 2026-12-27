@@ -194,3 +194,19 @@ test("review: stage_source copies every listed file and succeeds when the last o
   assert.match(r.stdout, /^staged$/m);
   assert.strictEqual(fs.readFileSync(path.join(dst, "a"), "utf8"), "a\n");
 });
+
+test("the Docker example mounts conf.d read-only; install-local.sh refreshes its README", () => {
+  assert.match(read("docker-compose.example.yml"), /^ {6}- \.\/conf\.d:\/etc\/servitals\/conf\.d:ro$/m);
+  assert.match(read("packaging/install-local.sh"), /^install -m 644 "\$SRC\/packaging\/etc\/conf\.d\/README" "\$ETC\/conf\.d\/README"$/m);
+});
+
+test("hub.env in the package is 0640 root:_servitals, also after an upgrade; systemd reads it as root", () => {
+  assert.match(read("debian/rules"), /^\tchmod 640 debian\/servitals\/etc\/servitals\/hub\.env$/m);
+  const post = read("debian/servitals.postinst");
+  assert.match(post, /chown root:_servitals \/etc\/servitals\/hub\.env/);
+  assert.match(post, /chmod g-wx,o-rwx \/etc\/servitals\/hub\.env/, "an edited file keeps its content; a stricter mode stays");
+  assert.ok(post.indexOf("#DEBHELPER#") < post.indexOf("chown root:_servitals"), "after sysusers made the group");
+  assert.match(read("debian/servitals.lintian-overrides"), /^servitals: non-standard-file-perm \* \[etc\/servitals\/hub\.env\]$/m);
+  const unit = lines(read("debian/servitals.service"));
+  assert.ok(unit.includes("EnvironmentFile=/etc/servitals/hub.env") && unit.includes("User=_servitals"));
+});

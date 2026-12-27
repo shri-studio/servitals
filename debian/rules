@@ -8,7 +8,9 @@ override_dh_installsystemd:
 	dh_installsystemd -pservitals --name=servitals-backup --no-enable --no-start
 	dh_installsystemd -pservitals-agent
 
-# agent.env holds HUB_HEADERS tokens and proxy passwords; systemd reads it as root
+# agent.env holds HUB_HEADERS tokens and proxy passwords, hub.env the admin's password
+# hash; systemd reads both as root (postinst gives hub.env to the hub's group)
 override_dh_fixperms:
 	dh_fixperms
 	chmod 600 debian/servitals-agent/etc/servitals/agent.env
+	chmod 640 debian/servitals/etc/servitals/hub.env

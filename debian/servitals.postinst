@@ -4,6 +4,13 @@ set -e
 #DEBHELPER#
 
 if [ "$1" = configure ]; then
+	# the admin's password hash: not for every local user. dpkg keeps a file the
+	# admin edited, with its old mode, so take the rest away from that one too
+	# (a stricter mode stays). systemd reads it as root (EnvironmentFile=)
+	if [ -f /etc/servitals/hub.env ]; then
+		chown root:_servitals /etc/servitals/hub.env
+		chmod g-wx,o-rwx /etc/servitals/hub.env
+	fi
 	# first run: a random admin password and the local node (both idempotent)
 	install -d -m 0750 -o _servitals -g _servitals /var/lib/servitals
 	node /usr/share/servitals/hub/lib/bootstrap.js /var/lib/servitals /etc/servitals

@@ -16,6 +16,7 @@ wait_for "curl -fsS $B/__auth/health >/dev/null 2>&1" || fail "hub not healthy"
 wait_for "systemctl is-active --quiet servitals-agent" || fail "agent not running"
 [ "$(stat -c '%a %U' /var/lib/servitals/initial-password)" = "600 _servitals" ] || fail "initial-password mode or owner"
 [ "$(stat -c '%a %U' /etc/servitals/agent-credentials.env)" = "600 _servitals-agent" ] || fail "agent credentials mode or owner"
+[ "$(stat -c '%a %U %G' /etc/servitals/hub.env)" = "640 root _servitals" ] || fail "hub.env mode or owner"
 pw=$(cat /var/lib/servitals/initial-password)
 [ "$(login admin "$pw")" = 302 ] || fail "first login with the initial password"
 wait_for "curl -fsS -b /tmp/jar $B/data.json 2>/dev/null | jq -e .host.name >/dev/null" || fail "no snapshot from the local agent"

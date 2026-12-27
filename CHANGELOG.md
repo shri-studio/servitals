@@ -223,6 +223,29 @@ All notable changes to this project are documented here. The format follows
   push answered in the last seconds is not lost.
 - The audit log names the alert rules a save added, changed or removed, and
   a server's rename or new tags with the old and new values.
+- `servitals-ctl restore` refused a backup made by a pre-release of this
+  version (`1.0.0-rc1` sorted after `1.0.0`); a pre-release now counts as
+  older than its release.
+- `restore --etc` merged the backup's `conf.d` into the current one, so a
+  file added since stayed and still won. It now replaces `conf.d` whole and
+  keeps the current `hub.env` and `conf.d` with the copy of the state.
+- `restore` went on when systemd had not stopped the hub (or there was no
+  `servitals.service`, as on a Docker install), and said nothing when the hub
+  stopped right after starting. It now checks both and changes nothing when
+  the hub still runs; `--stopped` is for a hub the admin stopped (Docker).
+- Every restore kept a copy of the state before it, for ever; the 3 newest
+  stay now.
+- `node rotate` said the hub's own agent was updated when its credentials
+  named another node, and `--all` ran the node store three times per server.
+  It now prints a join line in that case, says when the agent needs a
+  restart (Docker), and reads the server list once.
+- `config check` checked `/etc/servitals/conf.d` even when `hub.env` sets
+  `CONFD_DIR`.
+- The Docker example had no `conf.d`: the gateway now mounts `./conf.d`
+  read-only. `install-local.sh` refreshes `conf.d/README` on every run.
+- The package installed `/etc/servitals/hub.env`, with the admin's password
+  hash, readable by every local user; it is 0640 root:_servitals now, also
+  after an upgrade that keeps an edited file.
 - After an upgrade a browser could pair the new page with scripts and the
   word list it had kept from before, showing raw keys such as `panel.hist`
   and settings without the new panels. The hub now names every file the

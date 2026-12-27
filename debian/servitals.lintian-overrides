@@ -5,3 +5,5 @@ servitals: font-in-non-font-package [usr/share/servitals/www/fonts/*]
 servitals: font-outside-font-dir [usr/share/servitals/www/fonts/*]
 # Distributed through a Launchpad PPA; not in Debian yet (ITP after 1.0, spec section 16).
 servitals: initial-upload-closes-no-bugs [usr/share/doc/servitals/changelog.Debian.gz:1]
+# hub.env holds the admin's password hash; systemd reads it as root (EnvironmentFile=)
+servitals: non-standard-file-perm * [etc/servitals/hub.env]
