@@ -14,12 +14,12 @@ const { verifyRequest, signReply } = require("./agentsig");
 const { validate } = require("./snapshot");
 const { writeFileAtomic } = require("./fsutil");
 const { readLimited } = require("./body");
+const { NODE_ID } = require("./nodes");
 
 const MAX_SKEW_MS = 120000;
 const PUSH_MIN_MS = 5000;
 const WAIT_MAX_S = 55;
 const WAIT_MIN_S = 5;
-const NODE_ID = /^[a-z2-7]{12}$/;
 const MESSAGES = {
   not_found: "no such endpoint",
   method_not_allowed: "wrong method for this endpoint",
@@ -36,6 +36,7 @@ const MESSAGES = {
 
 const FAIL_LIMIT = 30;          // failed authentications per client address ...
 const FAIL_WINDOW_MS = 60000;   // ... per minute, then 429 until the minute is over
+const FAIL_TRACKED = 10000;     // addresses remembered for that limit
 
 function clampWait(v) {
   const n = parseInt(v, 10);
@@ -52,8 +53,10 @@ function createAgentApi({ nodes, log, onSnapshot, maxBody = 256 * 1024, now = Da
       }
     } catch (_) { /* first start, or an unreadable file: the skew window still bounds replays */ }
   }
+  // never backwards: two overlapping requests can pass the replay check in one
+  // order and finish reading their bodies in the other
   function acceptTs(key, ts) {
-    lastTs.set(key, ts);
+    lastTs.set(key, Math.max(lastTs.get(key) || 0, ts));
     if (!replayFile) return;
     try { writeFileAtomic(replayFile, JSON.stringify(Object.fromEntries(lastTs)), 0o600); }
     catch (e) { log.warn("api.replay_write_failed", { error: e.code || String(e) }); }
@@ -62,9 +65,20 @@ function createAgentApi({ nodes, log, onSnapshot, maxBody = 256 * 1024, now = Da
   function failed(ip) {
     const t = now();
     const f = failures.get(ip);
-    if (!f || f.until < t) failures.set(ip, { n: 1, until: t + FAIL_WINDOW_MS });
-    else f.n++;
-    if (failures.size > 10000) failures.clear();   // bounded memory under a flood
+    if (f && f.until >= t) { f.n++; return; }
+    failures.delete(ip);   // a new window counts as new, for the oldest-first trim below
+    failures.set(ip, { n: 1, until: t + FAIL_WINDOW_MS });
+    if (failures.size > FAIL_TRACKED) trimFailures(t);
+  }
+  // bounded memory under a flood from many addresses: expired entries go first,
+  // then the oldest that are not blocked, so a flood never lifts an earned limit
+  function trimFailures(t) {
+    for (const drop of [(f) => f.until < t, (f) => f.n < FAIL_LIMIT, () => true]) {
+      for (const [k, f] of failures) {
+        if (failures.size <= FAIL_TRACKED * 0.9) return;
+        if (drop(f)) failures.delete(k);
+      }
+    }
   }
   const blocked = (ip) => { const f = failures.get(ip); return !!f && f.until >= now() && f.n >= FAIL_LIMIT; };
   const lastPush = new Map();   // id -> hub time of the last stored push

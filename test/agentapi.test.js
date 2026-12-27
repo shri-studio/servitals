@@ -533,3 +533,49 @@ test("alert rules and channels: a body over the limit is 413 too large, not inva
     }
   });
 });
+
+// in-process: createAgentApi with fake requests, so two requests can overlap at will
+const { EventEmitter } = require("node:events");
+const { createAgentApi, FAIL_LIMIT } = require("../hub/lib/agentapi");
+const NODE = { id: "abcdefghijkm", secret: "cd".repeat(32) };
+function inProcess({ now = Date.now } = {}) {
+  const quiet = { info() {}, warn() {}, error() {} };
+  return createAgentApi({ nodes: { get: (id) => (id === NODE.id ? { secret: NODE.secret } : null) }, log: quiet,
+                          onSnapshot() {}, now, clientIp: (req) => req.ip });
+}
+function fakeCall(api, { ts, id = NODE.id, ip = "192.0.2.1" }) {
+  const req = new EventEmitter();
+  Object.assign(req, { url: WAIT, method: "GET", ip, resume() {}, headers: {
+    "x-servitals-proto": "1", "x-servitals-node": id, "x-servitals-ts": String(ts),
+    "x-servitals-sig": signRequest(NODE.secret, "GET", WAIT, String(ts), Buffer.alloc(0)), "x-servitals-wait": "5" } });
+  const res = new EventEmitter();
+  let done;
+  res.answer = new Promise((r) => { done = r; });
+  Object.assign(res, { status: 0, writableEnded: false, writeHead(s) { this.status = s; },
+                       end(b) { this.writableEnded = true; done({ status: this.status, body: b || "" }); } });
+  api.handle(req, res);
+  return { req, res, finish: () => req.emit("end") };
+}
+const tick = () => new Promise((r) => setImmediate(r));
+
+test("overlapping waits never move the replay mark back: the newer timestamp stays refused", async () => {
+  const api = inProcess();
+  const t = Date.now();
+  const newer = fakeCall(api, { ts: t + 2 }), older = fakeCall(api, { ts: t + 1 });
+  newer.finish(); await tick();
+  older.finish(); await tick();
+  const again = fakeCall(api, { ts: t + 2 });
+  again.finish();
+  const r = await again.res.answer;
+  assert.deepStrictEqual([r.status, JSON.parse(r.body).error], [401, "replay"]);
+  api.close();
+});
+
+test("a flood of failing addresses does not reset the limit of one that earned it", () => {
+  let t = 1e12;
+  const api = inProcess({ now: () => t });
+  const unknown = (ip) => fakeCall(api, { ts: t, id: "aaaaaaaaaaaa", ip });
+  for (let i = 0; i < FAIL_LIMIT; i++) unknown("198.51.100.9");
+  for (let i = 0; i < 10001; i++) unknown(`2001:db8::${i.toString(16)}`);
+  assert.strictEqual(unknown("198.51.100.9").res.status, 429, "the offender is still slowed down");
+});

@@ -15,9 +15,7 @@ const path = require("path");
 const MAX_BYTES = 256 * 1024;
 const CHECK_EVERY_MS = 2000;
 const PANELS = ["mem", "cpu", "temp", "storage", "network", "docker", "clocks", "weather"];
-const NODE_ID = /^[a-z2-7]{12}$/;
-const NAME = /^[^\u0000-\u001f\u007f]{1,64}$/;
-const TAG = /^[a-z0-9][a-z0-9._-]{0,31}$/;
+const { NODE_ID, NAME, TAG } = require("./nodes");
 
 class Invalid extends Error {}
 const fail = (where, what) => { throw new Invalid(`${where}: ${what}`); };

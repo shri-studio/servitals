@@ -107,3 +107,9 @@ test("review: rotating twice within 24 hours keeps the original secret working",
   const n = store.get(id);
   assert.deepStrictEqual([n.secret, n.oldSecret], [third, original], "the server still holds the original");
 });
+
+test("add keeps each tag once, as setTags does", () => {
+  const store = createNodeStore(tmpfile());
+  const { id } = store.add("web1", ["web", "web", "eu"]);
+  assert.deepStrictEqual(store.list().find((n) => n.id === id).tags, ["web", "eu"]);
+});

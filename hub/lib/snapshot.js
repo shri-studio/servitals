@@ -22,9 +22,9 @@ function str(v, max, path, { optional = true } = {}) {
   // eslint-disable-next-line no-control-regex
   return v.replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, max);
 }
-function num(v, lo, hi, path, { optional = true, int = false, nullable = false } = {}) {
+function num(v, lo, hi, path, { optional = true, int = false } = {}) {
   if (v === undefined) { if (optional) return undefined; throw new Invalid(path); }
-  if (v === null) { if (nullable || optional) return null; throw new Invalid(path); }
+  if (v === null) { if (optional) return null; throw new Invalid(path); }
   if (typeof v !== "number" || !Number.isFinite(v) || v < lo || v > hi) throw new Invalid(path);
   if (int && !Number.isInteger(v)) throw new Invalid(path);
   return v;
@@ -106,8 +106,8 @@ function build(s) {
       cpu: stall(x.cpu, `${p}.cpu`), mem: stall(x.mem, `${p}.mem`), io: stall(x.io, `${p}.io`),
     }))),
     temp: opt(() => obj(s.temp, "$.temp", (t, p) => clean({
-      package: num(t.package, -50, 150, `${p}.package`, { nullable: true }),
-      max: num(t.max, -50, 150, `${p}.max`, { nullable: true }),
+      package: num(t.package, -50, 150, `${p}.package`),
+      max: num(t.max, -50, 150, `${p}.max`),
       sensors: list(t.sensors, 64, `${p}.sensors`, (x, q) => obj(x, q, (o) => clean({
         label: str(o.label, 128, `${q}.label`), value: num(o.value, -50, 150, `${q}.value`, { optional: false }),
       }), { optional: false })),
@@ -144,8 +144,8 @@ function build(s) {
       name: str(c.name, 128, `${q}.name`, { optional: false }), id: str(c.id, 128, `${q}.id`),
       state: str(c.state, 32, `${q}.state`), status: str(c.status, 128, `${q}.status`),
       health: c.health === null ? null : str(c.health, 32, `${q}.health`),
-      cpuUsec: counter(c.cpuUsec, `${q}.cpuUsec`, { nullable: true }),
-      mem: counter(c.mem, `${q}.mem`, { nullable: true }),
+      cpuUsec: counter(c.cpuUsec, `${q}.cpuUsec`),
+      mem: counter(c.mem, `${q}.mem`),
     }), { optional: false }))),
     processes: opt(() => obj(s.processes, "$.processes", (pr, p) => clean({
       cpu: list(pr.cpu, 5, `${p}.cpu`, proc), mem: list(pr.mem, 5, `${p}.mem`, proc),

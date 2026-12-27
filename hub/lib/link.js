@@ -11,6 +11,7 @@
  * never compared byte by byte against a stored code.
  */
 const crypto = require("crypto");
+const { NAME } = require("./nodes");
 
 const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";   // no 0/O, 1/I/L look-alikes
 const TTL_MS = 600e3;
@@ -24,7 +25,6 @@ const MAX_TRACKED = 10000;                         // addresses remembered for t
 const SWEEP_EVERY_MS = 1000;
 
 const SECRET_RE = /^[0-9a-f]{64}$/;
-const HOST_RE = /^[^\u0000-\u001f\u007f]{1,64}$/;
 const OS_RE = /^[a-z0-9._-]{1,32}$/i;
 const AGENT_RE = /^[A-Za-z0-9._/+-]{1,32}$/;
 
@@ -73,7 +73,7 @@ function createLinks({ now = Date.now } = {}) {
   }
 
   function start({ secret, host, os, agent, ip }) {
-    if (typeof secret !== "string" || !SECRET_RE.test(secret) || typeof host !== "string" || !HOST_RE.test(host) ||
+    if (typeof secret !== "string" || !SECRET_RE.test(secret) || typeof host !== "string" || !NAME.test(host) ||
         typeof os !== "string" || !OS_RE.test(os) || typeof agent !== "string" || !AGENT_RE.test(agent)) {
       return { status: 400, body: { error: "invalid_request" } };
     }
@@ -148,9 +148,10 @@ function createLinks({ now = Date.now } = {}) {
     const f = find(code, who);
     if (f.error) return { ok: false, error: f.error };
     const r = f.r;
-    byUser.delete(r.userHash);   // single use, whatever the outcome
-    if (!approve) { r.status = "denied"; r.secret = ""; return { ok: true, host: r.host, from: r.ip }; }
+    if (!approve) { byUser.delete(r.userHash); r.status = "denied"; r.secret = ""; return { ok: true, host: r.host, from: r.ip }; }
+    // a throw (the node could not be saved) leaves the code pending, so the person can try again
     r.result = onApprove({ host: r.host, os: r.os, agent: r.agent, ip: r.ip, secret: r.secret });
+    byUser.delete(r.userHash);   // single use once decided
     r.status = "approved";
     return { ok: true, host: r.host, from: r.ip, result: r.result };
   }

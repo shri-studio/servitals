@@ -130,3 +130,14 @@ test("a flood of starts from rotating addresses stays cheap", () => {
   assert.ok(ms < 3000, `20000 starts took ${Math.round(ms)} ms`);
   assert.ok(links.tracked() <= 10000);
 });
+
+test("an approval that fails to save leaves the code usable, so the person can try again", () => {
+  const links = createLinks();
+  const s = ask(links).body;
+  const who = { ip: "10.0.0.2", account: "admin" };
+  assert.throws(() => links.decide(s.user_code, true, who, () => { throw new Error("nodes.json does not parse"); }), /does not parse/);
+  assert.deepStrictEqual(links.poll(s.device_code), { status: 202, body: { status: "pending" } });
+  const d = links.decide(s.user_code, true, who, () => ({ node_id: "abcdefghijkm", account: "admin", name: "nas" }));
+  assert.strictEqual(d.ok, true);
+  assert.strictEqual(links.poll(s.device_code).status, 200);
+});

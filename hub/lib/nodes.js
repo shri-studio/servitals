@@ -10,6 +10,9 @@ const fs = require("fs");
 const { writeFileAtomic } = require("./fsutil");
 
 const B32 = "abcdefghijklmnopqrstuvwxyz234567";
+const NODE_ID = /^[a-z2-7]{12}$/;
+const NAME = /^[^\u0000-\u001f\u007f]{1,64}$/;
+const TAG = /^[a-z0-9][a-z0-9._-]{0,31}$/;
 const newNodeId = () => [...crypto.randomBytes(12)].map((b) => B32[b & 31]).join("");
 
 function createNodeStore(file) {
@@ -59,8 +62,6 @@ function createNodeStore(file) {
     return { id, created: true };
   }
 
-  const NAME = /^[^\u0000-\u001f\u007f]{1,64}$/;
-  const TAG = /^[a-z0-9][a-z0-9._-]{0,31}$/;
   function checkName(name) {
     const n = String(name || "").trim();
     if (!NAME.test(n)) throw new Error("name: 1-64 printable characters");
@@ -83,7 +84,7 @@ function createNodeStore(file) {
     if (unreadable) throw new Error(`${file} exists but does not parse; fix or remove it`);
     let id;
     do { id = newNodeId(); } while (nodes[id]);
-    nodes[id] = { name: clean, secret, local: false, created: Date.now(), tags };
+    nodes[id] = { name: clean, secret, local: false, created: Date.now(), tags: [...new Set(tags)] };
     save();
     return { id, secret };
   }
@@ -136,7 +137,7 @@ function createNodeStore(file) {
 
 const localAgentEnv = (hubUrl, id, secret) => `HUB_URL=${hubUrl}\nNODE_ID=${id}\nNODE_SECRET=${secret}\n`;
 
-module.exports = { createNodeStore, newNodeId, localAgentEnv };
+module.exports = { createNodeStore, newNodeId, localAgentEnv, NODE_ID, NAME, TAG };
 
 // CLI for servitals-ctl: node nodes.js <nodes.json> add <name> [tag...] | list | rename <id> <name> | revoke <id> | rotate <id>
 if (require.main === module) {

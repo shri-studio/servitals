@@ -170,6 +170,12 @@ All notable changes to this project are documented here. The format follows
   save answers `413` when it is too large.
 - A malformed session cookie or container name answers 400 or the login
   page instead of 500.
+- Agent API: two overlapping requests from one node never move its replay
+  mark back, so a captured request stays refused; a flood of failing
+  addresses no longer resets the slow-down of an address that earned it.
+- Linking: an approval the hub fails to save leaves the code usable, so the
+  person can try again instead of the agent waiting out ten minutes; tags
+  given twice when linking are kept once.
 - Alerts and channels: a threshold raised above a firing alert's value ends it
   at the next push; server URLs keep their path and query; Matrix room ids
   without a server part (room v12) are taken; an Apprise API 424 is tried
