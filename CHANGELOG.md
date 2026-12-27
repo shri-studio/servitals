@@ -209,6 +209,8 @@ All notable changes to this project are documented here. The format follows
   hub says so; an ended session reads "logged out" in the login form; kiosk
   on or off, or its time, takes effect at once; turning notifications on
   checks the hub's key before dropping the old subscription.
+- A save that gets the login page back (the session ended) or a proxy's
+  page says so, never "saved"; the notifications section draws again.
 - Settings, history and alerts files that loaded without running (the login
   page came back) are asked for again on the next use.
 - Alerts: a saved optional secret can be cleared; a rules or channels save

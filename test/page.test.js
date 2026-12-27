@@ -168,18 +168,23 @@ test("the hub's kiosk setting is on only when it is true, not a word that reads 
   assert.deepStrictEqual([true, "false", "0", 0, false].map(run), [true, false, false, false, false]);
 });
 
-// runs one page function from the source with the stubs it needs
-function pageFn(name, stubs) {
+// one page function's source, braces matched
+function pageSrc(name) {
   let i = HTML.indexOf(`function ${name}(`);
+  assert.ok(i >= 0, `function ${name} not found in the page`);
   if (HTML.slice(i - 6, i) === "async ") i -= 6;   // keep "async" for async page functions
   let depth = 0, j = HTML.indexOf("{", i);
   for (let k = j; k < HTML.length; k++) {
     if (HTML[k] === "{") depth++;
     if (HTML[k] === "}" && --depth === 0) { j = k + 1; break; }
   }
-  const src = HTML.slice(i, j);
+  return HTML.slice(i, j);
+}
+// runs one page function from the source with the stubs it needs
+function pageFn(name, stubs) {
+  const src = pageSrc(name);
   stubs = { tr, ...stubs };
-  return new Function(...Object.keys(stubs), `${src}; return ${name};`)(...Object.values(stubs));
+  return new Function(...Object.keys(stubs), `"use strict"; ${src}; return ${name};`)(...Object.values(stubs));
 }
 
 test("the hub turning kiosk off (or on) takes effect on the same load", () => {
@@ -1162,7 +1167,8 @@ function appLib(env) {
   const fmtDay = pageFn("fmtDay", {});
   return {
     ALERT_SEV: new Function(`${/^const ALERT_SEV = [^;]+;/m.exec(JS)[0]} return ALERT_SEV;`)(),
-    postJson: pageFn("postJson", { fetch: f }), getJson: pageFn("getJson", { fetch: f }), fmtDay,
+    // a stub answer without headers is the hub's own
+    postJson: pageFn("postJson", { fetch: f, hubStateOf: (r) => (r.headers ? pageFn("hubStateOf", {})(r) : "ok") }), getJson: pageFn("getJson", { fetch: f }), fmtDay,
     alertWhen: pageFn("alertWhen", { fmtTime: (...a) => env.fmtTime(...a), fmtDay }),
   };
 }
@@ -1188,9 +1194,9 @@ test("review: switching servers applies that server's own panel set", () => {
   const el = () => ({ classList: { toggle() {} } });
   const route = pageFn("route", { location: { hash: "#node=bbbbbbbbbbbb" }, fleetNodes: [{ id: "aaaaaaaaaaaa" }, { id: "bbbbbbbbbbbb" }],
     view: "node", currentNode: null, lastData: null, dockerData: null, netData: null, hist: {}, trendFromServer: false,
-    $: el, renderTabs() {}, applyLayout: () => calls.push("layout") });
+    $: el, renderTabs() {}, applyLayout: () => calls.push("layout"), renderFleetIfShown: () => calls.push("fleet") });
   route();
-  assert.deepStrictEqual(calls, ["layout"]);
+  assert.deepStrictEqual(calls, ["layout", "fleet"], "and the fleet, when that is where it lands");
 });
 
 // renderMetrics with a stub page: every element answers
@@ -1258,8 +1264,7 @@ test("review: a time in the future reads 0m, not -1d -1h -1m", () => {
 
 test("review: the refresh control is never silent; a load answered for another server is dropped", () => {
   assert.match(JS, /\$\("#btn-refresh"\)\.onclick = \(\) => refreshNow\(\);/);
-  const tick = HTML.slice(HTML.indexOf("async function tick("), HTML.indexOf("\n}\n", HTML.indexOf("async function tick(")));
-  assert.match(tick, /if \(node !== currentNode \|\| view !== "node"\) return;/);
+  assert.match(pageSrc("tick"), /if \(node !== currentNode \|\| view !== "node"\) return;/);
 });
 
 test("review: a page file that loaded without its setup (the login page came back) is asked for again; one that ran is not added twice", async () => {
@@ -1286,8 +1291,7 @@ test("review: a page file that loaded without its setup (the login page came bac
 });
 
 test("review: kiosk turned on or off, or its time changed, in settings takes effect at once", () => {
-  const fn = HTML.slice(HTML.indexOf("async function saveSettings("), HTML.indexOf("\n}\n", HTML.indexOf("async function saveSettings(")));
-  assert.match(fn, /if \(cfg\.kiosk !== was \|\| cfg\.kioskSec !== wasSec\) \{ applyAppearanceDefaults\(\); startKiosk\(\); \}/);
+  assert.match(pageSrc("saveSettings"), /if \(cfg\.kiosk !== was \|\| cfg\.kioskSec !== wasSec\) \{ applyAppearanceDefaults\(\); startKiosk\(\); \}/);
 });
 
 test("review: one server reads '1 node', not '1 nodes'", () => {
@@ -1351,7 +1355,7 @@ test("channels: a late load never draws over a newer one", async () => {
 });
 
 test("review: settings reset and import keep what conf.d files manage, and the panel order whole", () => {
-  const init = HTML.slice(HTML.indexOf("function initSettings("), HTML.indexOf("\n}\n", HTML.indexOf("function initSettings(")));
+  const init = pageSrc("initSettings");
   assert.match(init, /cfg = structuredClone\(DEFAULTS\);\n\s+applyManaged\(\); fixPanelOrder\(\);/);
   assert.match(init, /cfg = deepMerge\(structuredClone\(DEFAULTS\), r\.cfg\);\n\s+applyManaged\(\); fixPanelOrder\(\);/);
 });
@@ -1370,12 +1374,18 @@ test("review: settings that cannot reach the hub say so; an ended session is not
   const msg = { textContent: "" };
   const els = { "#acct-msg": msg, "#acct-user": { value: "admin" }, "#acct-new": { value: "" }, "#acct-new2": { value: "" }, "#acct-current": { value: "p" } };
   env.fetch = async () => ({ ok: true, status: 200, headers: new Headers({ "content-type": "text/html" }), json: async () => { throw new SyntaxError("<"); } });
-  await pageFn("saveAccount", { ...lib, $: (s) => els[s], hubStateOf: pageFn("hubStateOf", {}), whoUser: "" })();
+  await pageFn("saveAccount", { ...lib, $: (s) => els[s], whoUser: "" })();
   assert.strictEqual(msg.textContent, tr("status.loggedOut"));
+  // any save: the login page or a proxy's page is a failure, never a quiet "saved"
+  await assert.rejects(lib.postJson("/__ctl/config", {}), (e) => e.state === "login" && e.message === tr("status.loggedOut"));
+  env.fetch = async () => ({ ok: false, status: 502, headers: new Headers({ "content-type": "text/html" }), json: async () => ({}) });
+  await assert.rejects(lib.postJson("/__ctl/config", {}), (e) => e.state === "down");
+  env.fetch = async () => ({ ok: false, status: 400, headers: new Headers({ "content-type": "application/json" }), json: async () => ({ error: "bad" }) });
+  assert.deepStrictEqual((await lib.postJson("/__ctl/config", {})).j, { error: "bad" }, "the hub's own refusal is an answer");
 });
 
 test("review: turning notifications on checks the hub's key before dropping the old subscription", () => {
-  const fn = HTML.slice(HTML.indexOf("async function enablePush("), HTML.indexOf("\n}\n", HTML.indexOf("async function enablePush(")));
+  const fn = pageSrc("enablePush");
   assert.ok(fn.indexOf("info.publicKey") < fn.indexOf("old.unsubscribe()"), "the key first");
   assert.match(fn, /if \(!info \|\| typeof info\.publicKey !== "string"\) throw/);
 });

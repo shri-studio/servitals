@@ -469,9 +469,14 @@ function hubStateOf(r) {
 }
 // the hub's JSON API, for this file and the ones loaded later. postJson: { r, j }, j the
 // answer's JSON or {}; it throws only when the hub cannot be reached. getJson: the JSON, or null.
+// A login page (the session ended) or a proxy's page (the hub is gone) is no answer: it
+// throws too, its message in words and .state "login" or "down", never a quiet "saved".
 async function postJson(url, body) {
   const r = await fetch(url, body === undefined ? { method: "POST" }
     : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const state = hubStateOf(r);
+  if (state === "login") throw Object.assign(new Error(tr("status.loggedOut")), { state });
+  if (state === "down") throw Object.assign(new Error(tr("status.hubDown")), { state });
   return { r, j: await r.json().catch(() => ({})) };
 }
 async function getJson(url) {
@@ -497,7 +502,7 @@ async function loadNodes() {
   const local = fleetNodes.find(n => n.local);
   localNode = local ? local.id : null;
   // the app started offline (no servers known) and the hub is back with several: the fleet
-  if (before < 2 && fleetNodes.length > 1 && !location.hash) { route(); renderFleetIfShown(); renderAlertCount(); return; }
+  if (before < 2 && fleetNodes.length > 1 && !location.hash) { route(); renderAlertCount(); return; }
   renderTabs();
   renderAlertCount();
 }
@@ -535,6 +540,7 @@ function route() {
   $("#grid").classList.toggle("hidden", view === "fleet");
   renderTabs();
   applyLayout();   // a server may have its own panel set
+  renderFleetIfShown();
 }
 
 function renderTabs() {
@@ -718,17 +724,17 @@ function renderMetrics(d) {
   if (d.cpu) {
     // usage and load are optional in a snapshot: a dash, and the panels below still draw
     const c = d.cpu, usage = Number.isFinite(c.usage) ? c.usage : null;
-    const load = Array.isArray(c.load) && c.load.every(Number.isFinite) && c.load.length ? c.load : null;
+    const load = Array.isArray(c.load) && c.load.length && c.load.every(Number.isFinite) ? c.load : null;
+    const ratio = c.cores > 0 && load ? load[0] / c.cores : null;
     if (usage !== null) pushHist("cpu", usage);
     $("#cpu-pct").textContent  = usage === null ? "–" : usage;
     $("#cpu-pct").closest(".big").className = "big " + HCLS[health(usage || 0, 70, 90)];
     $("#cpu-bar").innerHTML    = meter(usage || 0);
     $("#cpu-spark").innerHTML = sparkSvg(hist.cpu);
-    const ratio = c.cores && load ? load[0] / c.cores : 0;
-    const lh = HL[health(ratio, 1, 2)];
+    const lh = HL[health(ratio || 0, 1, 2)];
     $("#cpu-load").innerHTML = `<span class="${lh}">${load ? load.map(x => x.toFixed(2)).join(" / ") : "–"}</span>`;
-    $("#cpu-loadn").textContent = c.cores && load ? ratio.toFixed(2) + " × " + c.cores : "—";
-    $("#cpu-note").textContent = tr("cpu.threads", { n: c.cores });
+    $("#cpu-loadn").textContent = ratio === null ? "—" : ratio.toFixed(2) + " × " + c.cores;
+    $("#cpu-note").textContent = tr("cpu.threads", { n: c.cores > 0 ? c.cores : "–" });
     // an agent from before 5a sends no iowait: the row stays hidden
     $("#cpu-wait-row").classList.toggle("hidden", typeof c.iowait !== "number");
     if (typeof c.iowait === "number") $("#cpu-wait").innerHTML = waitHtml(c);
@@ -1177,10 +1183,8 @@ function closeSettings() {
   $("#overlay").classList.remove("open");
 }
 /* ------------------------------------------------------------------ files loaded on first use (spec 10.5)
-   One promise per file, kept once it is set up. Any failure forgets it, so the next use
-   tries again: a file that never ran (offline, or the hub sent its login page because the
-   session ended) is asked for again; one that ran but whose setup failed only runs its
-   setup again, as its declarations would clash if it were added twice. */
+   One promise per file; a failure forgets it, so the next use tries again. A file that ran
+   is never added twice (its declarations would clash): only its setup runs again. */
 const lazy = {};
 function lazyScript(src, init) {
   lazy[src] = lazy[src] || new Promise((ok, fail) => {

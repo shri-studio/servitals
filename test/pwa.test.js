@@ -176,7 +176,7 @@ function pageScope(names, stubs) {
     return JS.slice(i, j);
   }).join("\n");
   stubs = { tr: require("../hub/lib/i18n").tr, ...stubs };
-  return new Function(...Object.keys(stubs), `let hubState = "ok"; ${src}; return { ${names.join(", ")}, state: () => hubState };`)(...Object.values(stubs));
+  return new Function(...Object.keys(stubs), `"use strict"; let hubState = "ok"; ${src}; return { ${names.join(", ")}, state: () => hubState };`)(...Object.values(stubs));
 }
 
 test("the node view says when the hub cannot be reached or the session ended, not that the agent is down", async () => {
@@ -279,7 +279,7 @@ test("settings: notifications need HTTPS (with the guide), a browser that can, p
       const listed = sent.length && sent[sent.length - 1][0].endsWith("/subscribe");
       return { ok: true, json: async () => ({ publicKey: key.getPublicKey().toString("base64url"),
         devices: listed ? [{ id: require("node:crypto").createHash("sha256").update("https://push.example/1").digest("hex").slice(0, 12), label: "x", service: "push.example", created: 1 }] : [] }) }; },
-    crypto: { subtle: { digest: async (alg, d) => require("node:crypto").createHash("sha256").update(Buffer.from(d)).digest() } }, TextEncoder, esc: (x) => String(x), alertWhen: () => "",
+    crypto: { subtle: { digest: async (alg, d) => require("node:crypto").createHash("sha256").update(Buffer.from(d)).digest() } }, TextEncoder, esc: (x) => String(x), alertWhen: () => "", hubStateOf: () => "ok",
     setTimeout, ...o });
   const http = env({ window: { isSecureContext: false }, navigator: {}, Notification: undefined });
   await http.drawPush();
@@ -321,7 +321,7 @@ test("settings: a subscription the hub does not know shows as off; the hub's dev
   const subtle = { digest: async (alg, data) => require("node:crypto").createHash("sha256").update(Buffer.from(data)).digest() };
   const mine = require("node:crypto").createHash("sha256").update(sub.endpoint).digest("hex").slice(0, 12);
   const env = (nav) => pageScope(["pushSupport", "pushSub", "drawPush", "removeDevice", "endpointId", "postJson", "getJson"], {
-    $, toast() {}, esc: (x) => String(x), alertWhen: () => "Oct 11", crypto: { subtle }, TextEncoder,
+    $, toast() {}, esc: (x) => String(x), alertWhen: () => "Oct 11", hubStateOf: () => "ok", crypto: { subtle }, TextEncoder,
     fetch: async (url, opt) => { if (opt) { sent.push([url, JSON.parse(opt.body)]); devices = []; } return { ok: true, json: async () => ({ publicKey: "k", devices }) }; },
     window: { isSecureContext: true, PushManager: function () {} }, navigator: nav, Notification: { permission: "granted" }, setTimeout });
   const s = env({ serviceWorker: { ready: Promise.resolve(reg) } });
@@ -380,7 +380,7 @@ test("the fleet comes back when the hub does, after the app started offline", as
   const s = pageScope(["loadNodes"], {
     fetch: async () => ({ ok: true, json: async () => [{ id: "nodeaaaaaaaa", local: true }, { id: "nodebbbbbbbb" }] }),
     fleetNodes: [], localNode: null, nodesAt: 0, location: { hash: "" },
-    renderTabs() {}, renderAlertCount() {}, route() { calls.push("route"); }, renderFleetIfShown() { calls.push("fleet"); } });
+    renderTabs() {}, renderAlertCount() {}, route() { calls.push("route"); } });
   await s.loadNodes();
-  assert.deepStrictEqual(calls, ["route", "fleet"], "two servers where there were none: the fleet view, drawn at once");
+  assert.deepStrictEqual(calls, ["route"], "two servers where there were none: the fleet view (route() draws it)");
 });

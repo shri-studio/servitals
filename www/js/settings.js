@@ -105,7 +105,6 @@ async function revokeServer(row) {
   toast(tr("set.revoked", { name }));
   await loadNodes();
   route();   // the page may have been showing that server
-  if (view === "fleet") renderFleet();
   renderServers({ keep: true });
   drawPanelCfg();
 }
@@ -185,7 +184,7 @@ async function drawPush() {
   if (Notification.permission === "denied") { $("#push-msg").textContent = tr("push.denied"); return; }
   let sub = null;
   try { sub = (await pushSub()).sub; } catch (e) { $("#push-msg").textContent = tr("push.unsupported"); return; }
-  info = await getJson("/__ctl/push");
+  const info = await getJson("/__ctl/push");
   const devices = info && Array.isArray(info.devices) ? info.devices : [];
   // on only when the hub lists this browser's subscription too (keys renewed, a device gone:
   // off, so "enable" makes a new one)
@@ -236,11 +235,12 @@ async function saveAccount() {
   if (password !== $("#acct-new2").value) { msg.textContent = tr("set.loginDiffer"); return; }
   let r, d;
   try { ({ r, j: d } = await postJson("/__ctl/account", { current: $("#acct-current").value, user, password })); }
-  catch (e) { msg.textContent = tr("set.loginUnreachable"); return; }
-  // the session ended (the login page came back), or a proxy says the hub is gone
-  const state = hubStateOf(r);
-  if (state === "login") { msg.textContent = tr("status.loggedOut"); return; }
-  if (state === "down") { msg.textContent = tr("set.loginUnreachable"); return; }
+  // an ended session says so (postJson's words); otherwise the hub is out of reach
+  catch (e) {
+    const loggedOut = e.state === "login";
+    msg.textContent = loggedOut ? e.message : tr("set.loginUnreachable");
+    return;
+  }
   if (!r.ok) { msg.textContent = d.error || tr("set.loginNotSaved"); return; }
   whoUser = d.user;
   ["#acct-current", "#acct-new", "#acct-new2"].forEach(sel => { $(sel).value = ""; });
