@@ -13,6 +13,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { createNotifier, checkChannels, SECRET } = require("../hub/lib/notify");
+const smtp = require("../hub/lib/smtp");
 
 const at = (hhmm, dayOffset = 0) => Date.UTC(2026, 9, 9 + dayOffset, Number(hhmm.slice(0, 2)), Number(hhmm.slice(3)));
 const ntfy = (extra = {}) => ({ id: "ch_n", type: "ntfy", name: "phone", min: "warning", on: true, config: { topic: "sv-home", token: "tk_secret" }, ...extra });
@@ -295,6 +296,11 @@ test("email: what the SMTP client is given; a refused login is final, a busy ser
   const bad = (config, re) => assert.throws(() => checkChannels({ channels: [{ ...ch, config: { ...ch.config, ...config } }] }), re);
   bad({ security: "ssl" }, /mail: security: one of starttls, tls, none/);
   bad({ to: "a@example.org, nope" }, /mail: to: not valid/);
+  // one address check, the SMTP client's: an apostrophe it sends is saved too; at most ten
+  const to = (v) => checkChannels({ channels: [{ ...ch, config: { ...ch.config, to: v } }] }).channels[0].config.to;
+  assert.strictEqual(to("o'brien@example.org, root@localhost"), "o'brien@example.org, root@localhost");
+  assert.ok(smtp.ADDRESS.test("o'brien@example.org"));
+  bad({ to: Array.from({ length: 11 }, (_, i) => `a${i}@example.org`).join(",") }, /mail: to: not valid/);
   bad({ from: "hub" }, /mail: from: not valid/);
   bad({ port: "x" }, /mail: port: not valid/);
   assert.deepStrictEqual(s.n.view().types.email.find((f) => f.key === "security").choices, ["starttls", "tls", "none"]);

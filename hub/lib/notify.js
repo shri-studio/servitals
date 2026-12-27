@@ -148,7 +148,7 @@ const ADAPTERS = {
     fields: { host: { dest: true, re: /^[A-Za-z0-9.-]{1,253}$|^\[?[0-9a-fA-F:.]{2,45}\]?$/ }, port: { dest: true, re: /^[0-9]{1,5}$/ },
               security: { dest: true, choices: ["starttls", "tls", "none"] },
               login: { optional: true }, pass: { optional: true, secret: true }, from: { re: smtp.ADDRESS },
-              to: { re: /^[A-Za-z0-9._%+@-]+(\s*,\s*[A-Za-z0-9._%+@-]+){0,9}$/, list: smtp.ADDRESS } },
+              to: { re: /^[^,]+(,[^,]+){0,9}$/, list: smtp.ADDRESS } },   // at most ten, each as the SMTP client takes it
     // settings that cannot work are refused on save, not at 3 am
     check(c) {
       if (c.login && !c.pass) return "pass: needed with a login";
