@@ -168,6 +168,9 @@ All notable changes to this project are documented here. The format follows
 - A config save with a malformed weather place or clock is refused (`400`),
   so one bad entry can no longer make the settings panel unopenable on
   every browser.
+- A malformed weather place or clock is dropped when the config is saved
+  and when it is served (also from a file saved before), so one bad entry
+  can no longer make the settings panel unopenable on every browser.
 - A Docker or upstream answer cut off midway ends the page's request
   instead of leaving it hanging.
 - Request bodies are decoded once, so non-ASCII text split across network

@@ -147,6 +147,18 @@ const confd = createConfd(CONFD_DIR, { log });
 // a node as the page sees it: tags and name from conf.d win. Entries for its id and
 // for its name merge (the id's win); an entry found by the name pins the name,
 // because a rename would detach it.
+// weather places and clocks the page can draw: a bad entry used to make the settings panel
+// unopenable on every browser, so bad ones are dropped (on save, and from a file saved
+// before this check), never refused, so a save always goes through
+const goodPlace = (w) => isObj(w) && typeof w.name === "string" &&
+  Number.isFinite(w.latitude) && Math.abs(w.latitude) <= 90 && Number.isFinite(w.longitude) && Math.abs(w.longitude) <= 180;
+const goodClock = (c) => isObj(c) && typeof c.label === "string" && typeof c.tz === "string";
+function cleanLists(cfg) {
+  if (cfg.weather !== undefined) cfg.weather = Array.isArray(cfg.weather) ? cfg.weather.filter(goodPlace) : [];
+  if (cfg.clocks !== undefined) cfg.clocks = Array.isArray(cfg.clocks) ? cfg.clocks.filter(goodClock) : [];
+  return cfg;
+}
+
 function withFile(n) {
   const all = confd.get().nodes;
   const byName = Object.prototype.hasOwnProperty.call(all, n.name) ? all[n.name] : null;
@@ -780,7 +792,7 @@ async function handle(req, res) {
   if (authed && req.method === "GET" && pathname === "/config.json") {
     let saved = {};
     try { saved = JSON.parse(fs.readFileSync(CONFIG_F, "utf8")); } catch (_) { /* nothing saved yet */ }
-    const out = saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
+    const out = cleanLists(isObj(saved) ? saved : {});
     const c = confd.get();
     for (const [k, v] of Object.entries(c.settings)) out[k] = isObj(v) && isObj(out[k]) ? { ...out[k], ...v } : v;
     out._managed = c.managed;
@@ -1038,14 +1050,7 @@ async function handle(req, res) {
         return json(400, { error: "favicon must be a base64 data:image URI" });
       if (obj.portainerUrl && !/^https?:\/\/[^\s"'<>]+$/i.test(obj.portainerUrl))
         return json(400, { error: "portainerUrl must be an http(s) URL" });
-      // a bad entry here would break the settings panel on every browser (spec 10.4)
-      const place = (w) => isObj(w) && typeof w.name === "string" && w.name.length <= 200 &&
-        Number.isFinite(w.latitude) && Math.abs(w.latitude) <= 90 && Number.isFinite(w.longitude) && Math.abs(w.longitude) <= 180;
-      const clock = (c) => isObj(c) && typeof c.label === "string" && c.label.length <= 100 && typeof c.tz === "string" && c.tz.length <= 64;
-      if (obj.weather !== undefined && !(Array.isArray(obj.weather) && obj.weather.length <= 20 && obj.weather.every(place)))
-        return json(400, { error: "weather: a list of places with a name, latitude and longitude" });
-      if (obj.clocks !== undefined && !(Array.isArray(obj.clocks) && obj.clocks.length <= 20 && obj.clocks.every(clock)))
-        return json(400, { error: "clocks: a list of clocks with a label and a time zone" });
+      cleanLists(obj);
       try {
         writeFileAtomic(CONFIG_F, JSON.stringify(obj, null, 2) + "\n");
         log.audit("config.saved", { ip });
