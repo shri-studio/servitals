@@ -31,19 +31,21 @@ function originAllowed(req, opts = {}) {
 }
 
 // DNS rebinding: a page on a name the attacker controls, pointed at this hub, would pass
-// the Origin check (Origin and Host both say that name). With PUBLIC_URL or ALLOWED_HOSTS
-// set, a request straight from a browser must use one of our names: PUBLIC_URL's, one in
-// ALLOWED_HOSTS, an IP address, localhost, or a local name (one label, .local, .lan,
-// .home.arpa, .internal), which no outside page can point at us. A trusted proxy has
-// already chosen which names reach the hub.
-const LOCAL_NAME = /^(?:[a-z0-9-]+|[a-z0-9.-]+\.(?:local|lan|home\.arpa|internal))$/;
-function hostAllowed(req, { publicUrl, peerTrusted, allowedHosts = [] } = {}) {
-  if (peerTrusted || (!publicUrl && !allowedHosts.length)) return true;
-  const host = String(req.headers.host || "").toLowerCase();
-  const name = host.startsWith("[") ? host.slice(1, host.indexOf("]")) : host.replace(/:\d+$/, "");
+// the Origin check (Origin and Host both say that name), and from a LAN browser (never
+// blocked) could guess the password without limit. So a login or save must use one of our
+// names: PUBLIC_URL's, one in ALLOWED_HOSTS, an IP address, localhost, or a local name
+// that no outside page can point at us (one label, or .local .lan .home .home.arpa
+// .internal .intranet .localdomain .corp .fritz.box). A proxy on this host (a tunnel,
+// nginx) has already chosen which names reach the hub; another trusted proxy's
+// forwarded name is checked like any other.
+const LOCAL_NAME = /^(?:[a-z0-9-]+|[a-z0-9.-]+\.(?:local|lan|home|home\.arpa|internal|intranet|localdomain|corp|fritz\.box))$/;
+const LOOPBACK = /^(?:127\.|::1$|::ffff:127\.)/;
+function hostAllowed(req, { publicUrl, peer = "", peerTrusted, allowedHosts = [] } = {}) {
+  if (peerTrusted && LOOPBACK.test(peer)) return true;
+  const raw = (peerTrusted && lastHeaderValue(req.headers["x-forwarded-host"])) || String(req.headers.host || "").toLowerCase();
+  const name = raw.startsWith("[") ? raw.slice(1, raw.indexOf("]")) : raw.replace(/:\d+$/, "");
   if (!name) return false;
-  if (net.isIP(name) || name === "localhost" || LOCAL_NAME.test(name)) return true;
-  if (allowedHosts.includes(name)) return true;
+  if (net.isIP(name) || name === "localhost" || LOCAL_NAME.test(name) || allowedHosts.includes(name)) return true;
   try { return !!publicUrl && new URL(publicUrl).hostname.toLowerCase() === name; } catch (_) { return false; }
 }
 

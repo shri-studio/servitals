@@ -18,9 +18,17 @@ test("with PUBLIC_URL set, a login under a public name that is not ours is refus
   } finally { await hub.stop(); }
 });
 
-test("without PUBLIC_URL or ALLOWED_HOSTS any name still works, as before", async () => {
+test("without PUBLIC_URL the check still runs: local names and addresses work, an outside name does not", async () => {
   const hub = await startHub({ TRUSTED_PROXIES: "" });
   try {
-    assert.strictEqual((await loginAs(hub, "my-own.example")).status, 302);
+    assert.strictEqual((await loginAs(hub, "evil.example")).status, 403);
+    for (const ok of ["192.168.1.5:20002", "nas.fritz.box", "nas.localdomain", "nas.home"]) assert.strictEqual((await loginAs(hub, ok)).status, 302, ok);
+  } finally { await hub.stop(); }
+});
+
+test("a proxy on this host (a tunnel, nginx) chooses its own names", async () => {
+  const hub = await startHub({});   // loopback is a trusted proxy by default
+  try {
+    assert.strictEqual((await loginAs(hub, "dash.someone.example")).status, 302);
   } finally { await hub.stop(); }
 });

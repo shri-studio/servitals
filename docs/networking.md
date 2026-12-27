@@ -140,6 +140,14 @@ push services who runs the hub; it defaults to `PUBLIC_URL`.
 
 ## Troubleshooting
 
+**"this hub does not answer to that name"** on login or save: the dashboard
+was opened straight under a name the hub does not know (it refuses those
+against DNS rebinding). IP addresses, `localhost`, local names (`nas`,
+`nas.local`, `.lan`, `.home`, `.fritz.box`, …), PUBLIC_URL's name and any
+proxy on the hub's own host always work; add other names to `ALLOWED_HOSTS`
+in `hub.env` (comma separated) and restart the hub.
+
+
 `servitals-agent join` and `servitals-agent status` report one of these:
 
 | result | likely cause | fix |
