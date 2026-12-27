@@ -440,9 +440,9 @@ function createNotifier({ dir, outbound, now = Date.now, log = { info() {}, warn
       const q = queueOf(ch.id);
       q.items.push({ txn: "sv" + now().toString(36) + crypto.randomBytes(4).toString("hex"), ...m });
       if (q.items.length > MAX_QUEUE) { q.items = trimQueue(q.items); log.warn("alert.notify_dropped", { channel: ch.id }); }
-      keepQueues();
       drain(ch.id);
     }
+    keepQueues();
   }
   // what a restart left to send: on its way again (a channel gone meanwhile: it goes)
   for (const [id, items] of Object.entries(st.queues || {})) {

@@ -90,7 +90,7 @@ function createAlerts(dir, { now = Date.now, onEvent = () => {}, warn = () => {}
   let keep = false;
   try {
     const f = JSON.parse(fs.readFileSync(stateFile, "utf8"));
-    if (f.version !== undefined && f.version !== STATE_VERSION) { keep = true; warn("alerts.state_newer", { version: f.version }); }
+    if ((f.version ?? STATE_VERSION) !== STATE_VERSION) { keep = true; warn("alerts.state_newer", { version: f.version }); }
     else {
       if (isObj(f.instances)) st.instances = f.instances;
       if (isObj(f.running)) st.running = f.running;
@@ -106,12 +106,12 @@ function createAlerts(dir, { now = Date.now, onEvent = () => {}, warn = () => {}
     }
     events = events.slice(-LOG_MAX);
   } catch (_) { /* none yet */ }
-  // state is written when it changed; what moves on every push (the value, when it was
-  // last seen) is not state
+  // state is written when it changed; a value that moves on every push is not state
   let saved = "";
   const save = () => {
-    const text = JSON.stringify({ version: STATE_VERSION, ...st }, (k, v) => (k === "value" || k === "seen" ? undefined : v));
-    if (keep || text === saved) return;
+    if (keep) return;
+    const text = JSON.stringify({ version: STATE_VERSION, ...st }, (k, v) => (k === "value" ? undefined : v));
+    if (text === saved) return;
     writeFileAtomic(stateFile, text);
     saved = text;
   };
@@ -149,10 +149,8 @@ function createAlerts(dir, { now = Date.now, onEvent = () => {}, warn = () => {}
     if (!inst.notified && !quiet(inst, r, t)) { tell("firing", inst, r, t); inst.notified = true; inst.lastNotified = t; }
     else if (inst.notified && t - inst.lastNotified >= r.repeat && !quiet(inst, r, t)) { tell("repeat", inst, r, t); inst.lastNotified = t; }
   }
-  // one instance, one value (null: its disk or container is gone, so it ends). interval (s):
-  // judged from a push, whose rule waits out its time only over pushes seen while the node
-  // was online; after a gap (or a hub restart) the wait starts again
-  function judge(r, node, sub, value, t, interval) {
+  // one instance, one value (null: its disk or container is gone, so it ends)
+  function judge(r, node, sub, value, t) {
     const key = `${r.id}|${node.id}|${sub}`;
     let inst = st.instances[key];
     const holds = value !== null && OPS[r.op](value, r.threshold);
@@ -173,8 +171,7 @@ function createAlerts(dir, { now = Date.now, onEvent = () => {}, warn = () => {}
       return;
     }
     if (!holds) { delete st.instances[key]; return; }
-    if (inst.state === "ok" || (interval !== undefined && status(inst.seen, interval, t) !== "online")) { inst.state = "pending"; inst.since = t; }
-    inst.seen = t;
+    if (inst.state === "ok") { inst.state = "pending"; inst.since = t; }
     if (t - inst.since >= r.for) {
       inst.state = "firing"; inst.firedAt = t; inst.severity = r.severity; inst.threshold = r.threshold;
       inst.notified = tell("firing", inst, r, t);
@@ -206,11 +203,19 @@ function createAlerts(dir, { now = Date.now, onEvent = () => {}, warn = () => {}
 
   prune([]);
   save();
+  // each node's last push (not kept: after a restart the first push is a gap)
+  const lastPush = new Map();
 
   return {
     // a push from node ({ id, name, tags }): every rule on what it sends; a push ends "offline"
     evaluate(node, v) {
       const t = now();
+      // a rule waits out its time only over pushes that came while the node was online: after
+      // a gap (or a hub restart) every wait of the node starts again
+      if (status(lastPush.get(node.id), v.interval, t) !== "online") {
+        for (const i of Object.values(st.instances)) if (i.node === node.id && i.state === "pending") i.since = t;
+      }
+      lastPush.set(node.id, t);
       // the containers seen running: kept as they were when the push has no containers
       const run = new Set(st.running[node.id] || []);
       if (Array.isArray(v.docker) && v.docker.length) {
@@ -226,7 +231,7 @@ function createAlerts(dir, { now = Date.now, onEvent = () => {}, warn = () => {}
         if (vals === null) continue;   // the push lacks the group: its alerts stay as they are
         if (r.sub) vals = vals.filter((x) => x.sub === r.sub);
         const seen = new Set(vals.map((x) => x.sub));
-        for (const x of vals) judge(r, node, x.sub, x.value, t, v.interval);
+        for (const x of vals) judge(r, node, x.sub, x.value, t);
         for (const inst of Object.values(st.instances)) {
           if (inst.rule === r.id && inst.node === node.id && !seen.has(inst.sub)) judge(r, node, inst.sub, null, t);
         }
@@ -316,7 +321,7 @@ function createAlerts(dir, { now = Date.now, onEvent = () => {}, warn = () => {}
         if (r && i.state === "firing") tell("resolved", i, r, t);
         delete st.instances[k];
       }
-      delete st.running[node]; delete st.mutes.nodes[node];
+      delete st.running[node]; delete st.mutes.nodes[node]; lastPush.delete(node);
       save();
     },
     log,

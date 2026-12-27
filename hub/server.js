@@ -846,7 +846,7 @@ async function handle(req, res) {
     if (req.method === "POST" && pathname === "/__ctl/alerts/mute") {
       const { code, error, body } = await readJson(req, 1024);
       if (code) return json(code, { error });
-      const m = alerts.parseMute(body, (id) => !!nodes.get(id));
+      const m = alerts.parseMute(body, (id) => nodes.get(id));
       if (m.error) return json(400, { error: m.error });
       alerts.mute(m.mute);
       log.audit("alert.muted", { ip, ...m.mute });
