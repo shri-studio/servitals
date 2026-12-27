@@ -284,6 +284,35 @@ test("history: a push becomes series the page can ask for, and they outlive a re
   } finally { await hub.stop().catch(() => {}); fs.rmSync(dataDir, { recursive: true, force: true }); }
 });
 
+test("SIGTERM: a push still in flight is kept: history is written after pushes stop, not before", async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "sv-hub-"));
+  const hub = await startHub({}, { dataDir });
+  const c = creds(hub);
+  try {
+    const buf = Buffer.from(snap({ cpu: { usage: 77, cores: 2 } })), ts = nextTs();
+    const http = require("node:http");
+    let answer;
+    const answered = new Promise((ok) => { answer = ok; });
+    const req = http.request({ host: "127.0.0.1", port: hub.port, method: "POST", path: PUSH, headers: {
+      "content-type": "application/json", "content-length": buf.length, "x-servitals-proto": "1", "x-servitals-node": c.id,
+      "x-servitals-ts": ts, "x-servitals-sig": signRequest(c.secret, "POST", PUSH, ts, buf) } }, (res) => { res.resume(); answer(res.statusCode); });
+    req.on("error", () => answer("error"));
+    req.flushHeaders();
+    await new Promise((ok) => setTimeout(ok, 200));   // the hub is reading the body
+    const stopped = hub.stop();                         // SIGTERM now
+    await new Promise((ok) => setTimeout(ok, 200));
+    req.end(buf);
+    assert.strictEqual(await answered, 200, "the push in flight is answered");
+    await stopped;
+    const again = await startHub({}, { dataDir });
+    try {
+      const cookie = cookieFrom(await login(again.port));
+      const back = JSON.parse((await request(again.port, { path: "/__ctl/history?series=cpu&range=1h", headers: { cookie } })).body);
+      assert.deepStrictEqual(back.points.filter((p) => p[1] !== null).at(-1).slice(1), [77, 77, 77], "written to history");
+    } finally { await again.stop(); }
+  } finally { await hub.stop().catch(() => {}); fs.rmSync(dataDir, { recursive: true, force: true }); }
+});
+
 test("alerts: a push that meets a rule shows as firing; it can be muted; the log keeps it", async () => {
   await withHub(async (hub, c) => {
     const cookie = cookieFrom(await login(hub.port));

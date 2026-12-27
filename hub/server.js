@@ -1112,11 +1112,14 @@ async function handle(req, res) {
 // a gateway should stay up: log and keep serving rather than exit on a stray throw
 process.on("unhandledRejection", (e) => log.error("process.unhandled_rejection", { error: String(e && e.stack || e) }));
 process.on("uncaughtException",  (e) => log.error("process.uncaught_exception", { error: String(e && e.stack || e) }));
+// pushes stop first (no new connections; open long polls answered), then the
+// history is written, so a push still in flight is not lost (spec 7)
 process.on("SIGTERM", () => {
-  historyFlush();     // a clean restart loses no minute (spec 7)
+  const exit = () => { historyFlush(); process.exit(0); };
+  server.close(exit);
+  server.closeIdleConnections();
   agentApi.close();   // answer open long polls so close() is not held up by them
-  server.close(() => process.exit(0));
-  setTimeout(() => process.exit(0), 3000).unref();
+  setTimeout(exit, 3000).unref();
 });
 
 server.listen(PORT, BIND_ADDR || undefined, () => {
