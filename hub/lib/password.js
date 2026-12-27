@@ -11,11 +11,16 @@ const crypto = require("node:crypto");
 const N = 32768, R = 8, P = 1, SALT_BYTES = 16, KEY_BYTES = 32;
 const MAX_MEM = 64 * 1024 * 1024;
 const MAX_ACTIVE = 2;
+// checks waiting for a slot; more are refused (EBUSY) so a flood of logins cannot queue without end
+const MAX_WAITING = 32;
 
 let active = 0;
 const waiting = [];
 async function withSlot(fn) {
-  if (active >= MAX_ACTIVE) await new Promise((resolve) => waiting.push(resolve));
+  if (active >= MAX_ACTIVE) {
+    if (waiting.length >= MAX_WAITING) throw Object.assign(new Error("too many password checks at once"), { code: "EBUSY" });
+    await new Promise((resolve) => waiting.push(resolve));
+  }
   active++;
   try {
     return await fn();
@@ -71,7 +76,7 @@ async function verifyPassword(plain, stored) {
   return crypto.timingSafeEqual(key, s.hash);
 }
 
-module.exports = { hashPassword, verifyPassword, describeHash, _activeHashes: () => active };
+module.exports = { hashPassword, verifyPassword, describeHash, MAX_WAITING, _activeHashes: () => active };
 
 if (require.main === module) {
   let input = "";

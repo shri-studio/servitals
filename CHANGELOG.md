@@ -162,6 +162,11 @@ All notable changes to this project are documented here. The format follows
   resends a too-large snapshot without its lists.
 
 ### Fixed
+- Request bodies are decoded once, so non-ASCII text split across network
+  chunks (titles, labels, rule names) is no longer saved as `�`. Every JSON
+  save answers `413` when it is too large.
+- A malformed session cookie or container name answers 400 or the login
+  page instead of 500.
 - Alerts and channels: a threshold raised above a firing alert's value ends it
   at the next push; server URLs keep their path and query; Matrix room ids
   without a server part (room v12) are taken; an Apprise API 424 is tried
@@ -235,6 +240,12 @@ All notable changes to this project are documented here. The format follows
 - An address that keeps failing agent authentication gets `429` for a
   minute. The last accepted request time per node survives a hub restart,
   so captured requests cannot be replayed after it.
+- Login guesses sent at the same time no longer get past the ban: checks
+  still running count against the tries left, a guess over that answers
+  `429`, and a right password checked while its address was banned gets no
+  session. At most 32 password checks wait for a slot; more answer `503`.
+- A failed login counts for 24 hours, then it is forgotten. `fails.json` and
+  `bans.json` are written atomically, so a crash mid-write cannot lift bans.
 
 ## [0.1.0] - 2026-09-26
 

@@ -25,6 +25,7 @@ const { VERSION } = require("./lib/version");
 const { createStatic } = require("./lib/static");
 const { tr } = require("./lib/i18n");
 const { writeFileAtomic } = require("./lib/fsutil");
+const { readText, readJson } = require("./lib/body");
 const os = require("os");
 const { createNodeStore, localAgentEnv } = require("./lib/nodes");
 const { createAgentApi } = require("./lib/agentapi");
@@ -279,7 +280,7 @@ function wakeNode(id) {
 }
 
 const readJSON = (f) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return {}; } };
-const writeJSON = (f, o) => fs.writeFileSync(f, JSON.stringify(o, null, 2) + "\n");
+const writeJSON = (f, o) => writeFileAtomic(f, JSON.stringify(o, null, 2) + "\n");
 const readWL = () => { try {
   return fs.readFileSync(WL_F, "utf8").split("\n")
     .map(l => l.trim()).filter(l => l && !l.startsWith("#"));
@@ -312,9 +313,22 @@ function banInfo(ip) {
   if (b.until && Date.now() > b.until) { delete bans[ip]; writeJSON(BANS_F, bans); return null; }
   return b;
 }
+// failures count for a day; older ones are forgotten (and dropped from the file)
+const FAIL_WINDOW = 24 * 3600e3;
+function currentFails() {
+  const fails = readJSON(FAILS_F), now = Date.now();
+  for (const k of Object.keys(fails)) if (!(now - (fails[k].last || 0) < FAIL_WINDOW)) delete fails[k];
+  return fails;
+}
+// login checks still running per address: a burst of guesses counts them up front
+const checking = new Map();
+function triesLeft(ip) {
+  if (!ip) return MAX_FAILS;
+  return MAX_FAILS - (currentFails()[ip]?.n || 0) - (checking.get(ip) || 0);
+}
 function recordFail(ip) {
   if (!ip) return { banned: false, remaining: MAX_FAILS };
-  const fails = readJSON(FAILS_F);
+  const fails = currentFails();
   const n = (fails[ip]?.n || 0) + 1;
   fails[ip] = { n, last: Date.now() };
   writeJSON(FAILS_F, fails);
@@ -362,11 +376,12 @@ function validCookie(c) {
     return s.exp > Date.now() && s.u === now.user && (s.g || 0) === now.gen;
   } catch { return false; }
 }
+const sessionCookie = (value, maxAge, secure) => `sv_session=${value}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAge}${secure}`;
 function getCookie(req, name) {
   const raw = req.headers.cookie || "";
   for (const part of raw.split(";")) {
     const [k, ...v] = part.trim().split("=");
-    if (k === name) return decodeURIComponent(v.join("="));
+    if (k === name) { try { return decodeURIComponent(v.join("=")); } catch (_) { return null; } }
   }
   return null;
 }
@@ -487,8 +502,7 @@ async function handleLinkApi(req, res, client) {
   if (pathname !== "/api/v1/link/start" && pathname !== "/api/v1/link/poll") return send(404, { error: "not_found" });
   if (req.method !== "POST") return send(405, { error: "method_not_allowed" }, { allow: "POST" });
   if (!linkTransportOk(req, client)) return send(403, { error: "https_required" });
-  let body = null;
-  try { body = JSON.parse(await readBodyN(req, 2048)); } catch (_) { /* answered below */ }
+  const { body } = await readJson(req, 2048);
   if (!body || typeof body !== "object" || Array.isArray(body)) return send(400, { error: "invalid_request" });
   if (pathname === "/api/v1/link/start") {
     const r = links.start({ secret: body.secret, host: body.host, os: body.os, agent: body.agent, ip: client.ip });
@@ -544,7 +558,7 @@ async function linkRoute(req, res, client) {
   };
   const base = publicBase(req, client);
   if (req.method !== "POST") return html(linkCodeForm(base));
-  const f = new URLSearchParams(await readBody(req));
+  const f = new URLSearchParams(await readForm(req));
   const who = { ip: client.ip, account: creds().user };
   const code = f.get("code") || "";
   if (f.get("step") !== "decide") {
@@ -598,28 +612,8 @@ function proxy(req, res) {
 }
 
 /* ---------- request handler ---------- */
-function readBodyN(req, max) {
-  return new Promise((resolve) => {
-    let d = "";
-    const done = () => resolve(d);   // resolve is idempotent; "close" covers destroy()/error
-    req.on("data", c => { d += c; if (Buffer.byteLength(d) > max) req.destroy(); });
-    req.on("end", done);
-    req.on("close", done);
-  });
-}
-const readBody = (req) => readBodyN(req, 1e4);
-// a JSON body of at most max bytes: { body } or { error, code } (413 too large, 400 not JSON)
-async function readJson(req, max) {
-  let big = false;
-  const text = await new Promise((resolve) => {
-    let d = "";
-    req.on("data", (c) => { if (big) return; d += c; if (Buffer.byteLength(d) > max) { big = true; d = ""; } });
-    req.on("end", () => resolve(d));
-    req.on("close", () => resolve(d));
-  });
-  if (big) return { code: 413, error: `too large: at most ${Math.round(max / 1024)} KiB` };
-  try { return { body: JSON.parse(text) }; } catch (_) { return { code: 400, error: "invalid json" }; }
-}
+// a form body (login, link page): its text, or "" when too large
+const readForm = async (req) => (await readText(req, 1e4)).text || "";
 
 /* ---------- docker api (unix socket) ---------- */
 function dockerApi(method, path) {
@@ -678,11 +672,13 @@ async function handle(req, res) {
 
   const client = resolveClient(req);
   const ip = client.ip;
+  // a hub page (login, banned): never cached, never run as script, only its own inline styles
+  const sendHtml = (code, body) => { res.writeHead(code, { "content-type": "text/html", "cache-control": "no-store", "content-security-policy": FORM_CSP, "x-content-type-options": "nosniff" }); res.end(body); };
   const wl = whitelisted(client);
 
   if (!wl) {
     const b = banInfo(ip);
-    if (b) { res.writeHead(403, { "content-type": "text/html", "cache-control": "no-store", "content-security-policy": FORM_CSP, "x-content-type-options": "nosniff" }); return res.end(bannedPage(ip, b)); }
+    if (b) return sendHtml(403, bannedPage(ip, b));
   }
 
   // health check, no auth
@@ -700,37 +696,50 @@ async function handle(req, res) {
   const secure = requestIsHttps(req, { publicUrl: PUBLIC_URL, peerTrusted: client.peerTrusted }) ? "; Secure" : "";
 
   if (req.method === "POST" && req.url === "/__auth/login") {
-    const body = await readBody(req);
-    const params = new URLSearchParams(body);
+    const params = new URLSearchParams(await readForm(req));
     const user = params.get("username") || "";
-    const ok = await checkPass(user, params.get("password") || "");
     const kiosk = kioskValue(params.get("kiosk"));
     const next = nextValue(params.get("next"));
-    if (ok) {
-      clearFails(ip);
-      log.audit("auth.login_ok", { ip, user });
-      res.writeHead(302, {
-        "set-cookie": `sv_session=${makeCookie()}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_HOURS * 3600}${secure}`,
-        location: next ? "/link" : kiosk ? `/?kiosk=${kiosk}` : "/",
-      });
-      return res.end();
-    }
-    await new Promise(r => setTimeout(r, 800)); // slow brute force
-    let msg = { cls: "err", html: trHtml("hub.loginWrong") };
-    if (!wl) {
-      const r = recordFail(ip);
-      log.audit("auth.login_fail", { ip, user, remaining: r.remaining });
-      if (r.banned) {
-        log.audit("auth.banned", { ip, hours: BAN_HOURS });
-        res.writeHead(403, { "content-type": "text/html", "cache-control": "no-store", "content-security-policy": FORM_CSP, "x-content-type-options": "nosniff" });
-        return res.end(bannedPage(ip, banInfo(ip) || {}));
+    const busy = (code) => sendHtml(code, loginPage({ cls: "warn", html: trHtml("hub.loginBusy") }, kiosk, next));
+    // guesses still being checked count against the tries left, so a burst gets no more than MAX_FAILS
+    const counted = !wl && !!ip;
+    if (counted && triesLeft(ip) <= 0) return busy(429);
+    if (counted) checking.set(ip, (checking.get(ip) || 0) + 1);
+    try {
+      let ok;
+      try { ok = await checkPass(user, params.get("password") || ""); }
+      catch (e) { if (e && e.code === "EBUSY") return busy(503); throw e; }
+      // banned while this check ran (another guess of the same burst): no session
+      if (ok && counted && banInfo(ip)) ok = false;
+      if (ok) {
+        clearFails(ip);
+        log.audit("auth.login_ok", { ip, user });
+        res.writeHead(302, {
+          "set-cookie": sessionCookie(makeCookie(), SESSION_HOURS * 3600, secure),
+          location: next ? "/link" : kiosk ? `/?kiosk=${kiosk}` : "/",
+        });
+        return res.end();
       }
-      msg = { cls: "warn", html: r.remaining === 1 ? trHtml("hub.loginLeft1") : trHtml("hub.loginLeftN", { n: r.remaining }) };
-    } else {
-      log.audit("auth.login_fail", { ip, user, whitelisted: true });
+      await new Promise(r => setTimeout(r, 800)); // slow brute force
+      let msg = { cls: "err", html: trHtml("hub.loginWrong") };
+      if (counted) {
+        const r = banInfo(ip) ? { banned: true, remaining: 0 } : recordFail(ip);
+        log.audit("auth.login_fail", { ip, user, remaining: r.remaining });
+        if (r.banned) {
+          log.audit("auth.banned", { ip, hours: BAN_HOURS });
+          return sendHtml(403, bannedPage(ip, banInfo(ip) || {}));
+        }
+        msg = { cls: "warn", html: r.remaining === 1 ? trHtml("hub.loginLeft1") : trHtml("hub.loginLeftN", { n: r.remaining }) };
+      } else {
+        log.audit("auth.login_fail", { ip, user, whitelisted: wl });
+      }
+      return sendHtml(401, loginPage(msg, kiosk, next));
+    } finally {
+      if (counted) {
+        const n = (checking.get(ip) || 1) - 1;
+        if (n > 0) checking.set(ip, n); else checking.delete(ip);
+      }
     }
-    res.writeHead(401, { "content-type": "text/html", "cache-control": "no-store", "content-security-policy": FORM_CSP, "x-content-type-options": "nosniff" });
-    return res.end(loginPage(msg, kiosk, next));
   }
 
   if (req.url === "/__auth/logout") {
@@ -751,8 +760,7 @@ async function handle(req, res) {
   if (pathname === "/link") {
     if (authed) return linkRoute(req, res, client);
     if (req.method === "POST") { res.writeHead(401, { "content-type": "text/plain" }); return res.end("login required"); }
-    res.writeHead(200, { "content-type": "text/html", "cache-control": "no-store", "content-security-policy": FORM_CSP, "x-content-type-options": "nosniff" });
-    return res.end(loginPage(null, "", "link"));
+    return sendHtml(200, loginPage(null, "", "link"));
   }
 
   // dashboard settings: from the state dir, not www/ (the page falls back to its defaults)
@@ -803,8 +811,7 @@ async function handle(req, res) {
     // mute a rule or a node for a time (ms, counted from the hub's clock, at most a year), or
     // until a time (ms since 1970; at most a year ahead); now or earlier (0) unmutes
     if (req.method === "POST" && pathname === "/__ctl/alerts/mute") {
-      let body = null;
-      try { body = JSON.parse(await readBodyN(req, 1024)); } catch (_) { /* answered below */ }
+      const { body } = await readJson(req, 1024);
       const b = body && typeof body === "object" ? body : {};
       // a rule there is; an unmute also for one removed since (its mute went with it)
       const unmute = b.for === undefined && Number(b.until) <= Date.now();
@@ -860,8 +867,9 @@ async function handle(req, res) {
     }
     // "send test": one message, the answer at once
     if (req.method === "POST" && pathname === "/__ctl/alerts/channels/test") {
-      let body = null;
-      try { body = JSON.parse(await readBodyN(req, 1024)); } catch (_) { return json(400, { error: "invalid json" }); }
+      const got = await readJson(req, 1024);
+      if (got.code) return json(got.code, { error: got.error });
+      const body = got.body;
       const id = body && typeof body.id === "string" ? body.id : "";
       log.audit("alert.channel_test", { ip, channel: id.slice(0, 20) });
       return json(200, await notifier.test(id));
@@ -873,8 +881,8 @@ async function handle(req, res) {
                          https: requestIsHttps(req, { publicUrl: PUBLIC_URL, peerTrusted: client.peerTrusted }) });
     }
     if (req.method === "POST" && (pathname === "/__ctl/push/subscribe" || pathname === "/__ctl/push/unsubscribe")) {
-      let body = null;
-      try { body = JSON.parse(await readBodyN(req, 8192)); } catch (_) { return json(400, { error: "invalid json" }); }
+      const { code, error, body } = await readJson(req, 8192);
+      if (code) return json(code, { error });
       if (!body || typeof body !== "object") return json(400, { error: "invalid json" });
       if (pathname.endsWith("/unsubscribe")) {
         const gone = typeof body.endpoint === "string" && pushStore.remove(body.endpoint);
@@ -941,8 +949,8 @@ async function handle(req, res) {
         log.audit("node.revoked", { ip, node: id });
         return json(200, { ok: true });
       }
-      let body = null;
-      try { body = JSON.parse(await readBodyN(req, 4096)); } catch (_) { /* answered below */ }
+      const { code, error, body } = await readJson(req, 4096);
+      if (code) return json(code, { error });
       if (!body || typeof body !== "object" || Array.isArray(body)) return json(400, { error: "invalid json" });
       const managed = withFile(nodes.list().find((x) => x.id === id)).managed;
       for (const k of ["tags", "name"]) {
@@ -970,14 +978,17 @@ async function handle(req, res) {
     // change the admin name and/or password: the current password is required;
     // every other session ends (the login generation goes up)
     if (req.method === "POST" && req.url === "/__ctl/account") {
-      let body;
-      try { body = JSON.parse(await readBodyN(req, 4096)); } catch { return json(400, { error: "invalid json" }); }
+      const { code, error, body } = await readJson(req, 4096);
+      if (code) return json(code, { error });
       const current = creds();
       const user = body && typeof body.user === "string" && body.user !== "" ? body.user : current.user;
       const password = body && typeof body.password === "string" ? body.password : "";
       if (!USER_RE.test(user)) return json(400, { error: "name: 1-64 letters, digits, dot, dash or underscore" });
       if (password !== "" && password.length < 8) return json(400, { error: "password: at least 8 characters" });
-      if (!(await checkPass(current.user, body && typeof body.current === "string" ? body.current : ""))) {
+      let passOk;
+      try { passOk = await checkPass(current.user, body && typeof body.current === "string" ? body.current : ""); }
+      catch (e) { if (e && e.code === "EBUSY") return json(503, { error: "busy: try again" }); throw e; }
+      if (!passOk) {
         await new Promise((r) => setTimeout(r, 800));
         if (!wl) recordFail(ip);
         log.audit("auth.account_denied", { ip });
@@ -992,7 +1003,7 @@ async function handle(req, res) {
       log.audit("auth.account_changed", { ip, user, password_changed: password !== "" });
       res.writeHead(200, {
         "content-type": "application/json",
-        "set-cookie": `sv_session=${makeCookie()}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_HOURS * 3600}${secure}`,
+        "set-cookie": sessionCookie(makeCookie(), SESSION_HOURS * 3600, secure),
       });
       return res.end(JSON.stringify({ ok: true, user }));
     }
@@ -1000,9 +1011,8 @@ async function handle(req, res) {
     // persist the dashboard config (title, favicon, panels, weather, clocks…)
     // any authed user; size-capped; favicon must be a data:image URI
     if (req.method === "POST" && req.url === "/__ctl/config") {
-      const body = await readBodyN(req, 512 * 1024);
-      let obj;
-      try { obj = JSON.parse(body); } catch { return json(400, { error: "invalid json" }); }
+      const { code, error, body: obj } = await readJson(req, 512 * 1024);
+      if (code) return json(code, { error });
       if (!obj || typeof obj !== "object" || Array.isArray(obj)) return json(400, { error: "not an object" });
       delete obj._managed;   // what conf.d sets comes from the files, never from a save
       // managed values keep what was saved before, so removing the file brings the page's own value back
@@ -1037,7 +1047,9 @@ async function handle(req, res) {
         return json(403, { error: "container controls work only on the hub's own host" });
       }
       if (CTL_LAN_ONLY && !wl) return json(403, { error: "container controls are LAN-only" });
-      const name = decodeURIComponent(m[1]), action = m[2];
+      let name = "";
+      try { name = decodeURIComponent(m[1]); } catch (_) { /* refused below */ }
+      const action = m[2];
       if (!SAFE_NAME.test(name)) return json(400, { error: "bad name" });
       if (action === "logs") {
         const r = await dockerApi("GET",
@@ -1062,8 +1074,7 @@ async function handle(req, res) {
   if (authed && pathname === "/js/i18n.js") { req.url = "/i18n.js"; return serveI18n(req, res); }
   if (authed) return UP ? proxy(req, res) : serveStatic(req, res);
 
-  res.writeHead(200, { "content-type": "text/html", "cache-control": "no-store", "content-security-policy": FORM_CSP, "x-content-type-options": "nosniff" });
-  res.end(loginPage(null, kioskFromUrl(req.url)));
+  sendHtml(200, loginPage(null, kioskFromUrl(req.url)));
 }
 
 // a gateway should stay up: log and keep serving rather than exit on a stray throw

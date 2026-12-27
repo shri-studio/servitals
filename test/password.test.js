@@ -55,3 +55,12 @@ test("CLI prints a hash for the password on stdin", () => {
   }).toString().trim();
   assert.strictEqual(describeHash(out), "scrypt");
 });
+
+test("hash checks beyond the waiting limit are refused, not queued", async () => {
+  const { verifyPassword: verify, hashPassword: hash, MAX_WAITING } = require("../hub/lib/password");
+  const stored = await hash("pw-for-queue");
+  const runs = Array.from({ length: MAX_WAITING + 10 }, () => verify("nope", stored).then(() => "ok", (e) => e.code));
+  const got = await Promise.all(runs);
+  assert.ok(got.includes("EBUSY"), "some checks are refused with EBUSY");
+  assert.ok(got.filter((x) => x === "ok").length >= MAX_WAITING, "the first ones still run");
+});

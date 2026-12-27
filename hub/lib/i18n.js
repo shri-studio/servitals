@@ -487,6 +487,7 @@ const STRINGS = {
   "hub.loginButton": "login",
   "hub.loginFoot": "failed attempts are rate-limited; {n} failures block this IP",
   "hub.loginWrong": "invalid credentials",
+  "hub.loginBusy": "too many logins at once: wait a moment and try again",
   "hub.loginLeft1": "invalid credentials — 1 attempt left before this IP is blocked",
   "hub.loginLeftN": "invalid credentials — {n} attempts left before this IP is blocked",
   "hub.blocked": "blocked",
