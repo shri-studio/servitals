@@ -233,6 +233,7 @@ browser, without a key.
 | `WHITELIST` | private ranges | addresses never blocked; LAN access can never be locked out |
 | `TRUSTED_PROXIES`, `PROXY_HEADER` | loopback, `x-forwarded-for` | the only peers whose forwarding headers count |
 | `PUBLIC_URL` | — | the dashboard's public address behind a proxy |
+| `ALLOWED_HOSTS` | — | more names the page may be opened under when `PUBLIC_URL` is set (IP addresses and local names always work) |
 | `CTL_LAN_ONLY` | `1` | container controls for whitelisted (LAN) clients only |
 | `CONFD_DIR` | `/etc/servitals/conf.d` | config as code |
 | `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | — | the proxy for alert channels and Web Push |

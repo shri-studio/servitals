@@ -26,6 +26,7 @@ services:
       - TRUSTED_PROXIES=${TRUSTED_PROXIES:-172.31.250.1}
       - PROXY_HEADER=${PROXY_HEADER:-x-forwarded-for}
       - PUBLIC_URL=${PUBLIC_URL:-}
+      - ALLOWED_HOSTS=${ALLOWED_HOSTS:-}
       - SITE_NAME=${SITE_NAME:-homeserver}
       - WHITELIST=${WHITELIST:-127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
       # container start/stop/restart/logs from the UI: "1" = whitelisted IPs

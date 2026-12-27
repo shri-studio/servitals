@@ -30,6 +30,7 @@ These hold in every version. A change that breaks one needs its own review.
 | asset | attacker | impact | defence |
 | --- | --- | --- | --- |
 | client IP identity | anyone reaching the port directly | forge a LAN address, skip lockout, get container control | proxy headers honoured only from peers in `TRUSTED_PROXIES` (loopback by default); a proxy's own address is never whitelisted; compose pins its gateway address |
+| login and saves | a web page the admin visits, on a name its owner points at the hub (DNS rebinding) | guess the password from a whitelisted browser (no lockout), then act with that session | with `PUBLIC_URL` or `ALLOWED_HOSTS` set, a login or save sent straight to the hub must use one of its names (PUBLIC_URL's, `ALLOWED_HOSTS`, an IP address, localhost, a local name); a trusted proxy chooses its own names |
 | hosted outbound requests | hosted user | SSRF into the hosting network or cloud metadata | destination resolved, private and special ranges refused, IP pinned, no redirects |
 | proxy credentials | anyone reading logs or status pages | use of the organisation's proxy | credentials only in env files (0640/0600); logs and the UI show the proxy host, never `user:password` |
 | code-based linking | code guessing | link a device into someone's account | 8-character codes from a 32-symbol alphabet, 10-minute life, single use, stored hashed, 10 attempts per account and IP per 10 minutes |

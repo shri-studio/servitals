@@ -298,6 +298,13 @@ All notable changes to this project are documented here. The format follows
   listed source file was missing.
 
 ### Security
+- With `PUBLIC_URL` (or the new `ALLOWED_HOSTS`) set, a login or save sent
+  straight to the hub must use one of its names: PUBLIC_URL's, one in
+  `ALLOWED_HOSTS`, an IP address, localhost or a local name (`nas`,
+  `nas.local`, `nas.lan`, `.home.arpa`, `.internal`). A page on a name an
+  attacker points at the hub (DNS rebinding) can no longer log in from a
+  LAN browser, where failed logins are never blocked. Requests through a
+  trusted proxy are not affected.
 - The dashboard runs under a strict Content-Security-Policy (spec 10.5): no
   inline script, no inline styles, only the hub itself and the weather service
   (`api.open-meteo.com`, `geocoding-api.open-meteo.com`). The page is now

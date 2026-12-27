@@ -20,7 +20,7 @@ const path = require("path");
 const { createLogger } = require("./lib/log");
 const { verifyPassword, describeHash, hashPassword } = require("./lib/password");
 const { createClientResolver, parseCidrList, isWhitelisted } = require("./lib/clientip");
-const { originAllowed, requestIsHttps } = require("./lib/origin");
+const { originAllowed, hostAllowed, requestIsHttps } = require("./lib/origin");
 const { VERSION } = require("./lib/version");
 const { createStatic } = require("./lib/static");
 const { tr } = require("./lib/i18n");
@@ -55,6 +55,8 @@ const MAX_FAILS = parseInt(process.env.MAX_FAILS || "3", 10);
 const BAN_HOURS = parseFloat(process.env.BAN_HOURS || "0");   // 0 => permanent
 const SESSION_HOURS = parseFloat(process.env.SESSION_HOURS || "720");
 const PUBLIC_URL = process.env.PUBLIC_URL || "";
+// more names the page may use when PUBLIC_URL is set (comma or space separated), e.g. a LAN name with a dot
+const ALLOWED_HOSTS = (process.env.ALLOWED_HOSTS || "").toLowerCase().split(/[\s,]+/).filter(Boolean);
 const PROXY_HEADER = (process.env.PROXY_HEADER || "x-forwarded-for").toLowerCase();
 const SITE   = process.env.SITE_NAME || "servitals";
 const PORT   = parseInt(process.env.PORT || "8080", 10);
@@ -717,6 +719,11 @@ async function handle(req, res) {
   const stateChange = req.method === "POST" && req.url && (
     req.url === "/__auth/login" || req.url === "/__auth/logout" || req.url.startsWith("/__ctl/") ||
     req.url.split("?")[0] === "/link");
+  if (stateChange && !hostAllowed(req, { publicUrl: PUBLIC_URL, peerTrusted: client.peerTrusted, allowedHosts: ALLOWED_HOSTS })) {
+    log.warn("auth.host_refused", { ip, url: req.url, host: String(req.headers.host || "").slice(0, 100) });
+    res.writeHead(403, { "content-type": "text/plain" });
+    return res.end("this hub does not answer to that name: add it to ALLOWED_HOSTS");
+  }
   if (stateChange && !originAllowed(req, { publicUrl: PUBLIC_URL, peerTrusted: client.peerTrusted })) {
     log.warn("auth.origin_refused", { ip, url: req.url, origin: req.headers.origin || "" });
     res.writeHead(403, { "content-type": "text/plain" });
