@@ -456,7 +456,7 @@ cmd_backup() {
           [ ! -e "$DATA_DIR/$p" ] || die "could not copy $p"
       fi
     done
-  if [ -r "$ETC_DIR/hub.env" ]; then cp -p "$ETC_DIR/hub.env" "$BACKUP_DIR/etc/"; fi
+  if [ -r "$ETC_DIR/hub.env" ]; then cp --preserve=mode,timestamps "$ETC_DIR/hub.env" "$BACKUP_DIR/etc/"; fi
   confd=$(confd_dir)
   if [ -d "$confd" ]; then cp -rp "$confd/." "$BACKUP_DIR/etc/conf.d"; fi
   jq -n --arg v "$(sv_version)" --arg h "$(hostname 2>/dev/null || echo unknown)" --arg t "$(date -u +%FT%TZ)" \

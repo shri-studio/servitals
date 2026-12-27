@@ -210,3 +210,10 @@ test("hub.env in the package is 0640 root:_servitals, also after an upgrade; sys
   const unit = lines(read("debian/servitals.service"));
   assert.ok(unit.includes("EnvironmentFile=/etc/servitals/hub.env") && unit.includes("User=_servitals"));
 });
+
+test("the daily backup copies hub.env without its owner (the backup unit may not chown; hub.env is root:_servitals)", () => {
+  const ctl = fs.readFileSync(path.join(__dirname, "..", "bin", "servitals-ctl"), "utf8");
+  const line = ctl.split("\n").find((l) => l.includes('"$BACKUP_DIR/etc/"') && l.includes("hub.env"));
+  assert.ok(line, "the backup copies hub.env");
+  assert.doesNotMatch(line, /cp -p\b|cp -a\b|--preserve=[^ ]*ownership/);
+});
