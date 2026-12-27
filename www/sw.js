@@ -77,8 +77,9 @@ self.addEventListener("fetch", (e) => {
     // a proxy in front of the hub answers 502/503/504 when the hub is down: as good as offline
     if (res.status >= 500) return lastCopy(e.request).then((hit) => hit || res);
     if (keep(e.request, res)) {
-      // a page load is kept as the page, whatever its query (?kiosk...): one copy, not one per query
-      const copy = res.clone(), as = e.request.mode === "navigate" ? "/" : e.request;
+      // the page is kept once as "/", whatever its query (?kiosk...); anything else under its own name
+      const page = e.request.mode === "navigate" && new URL(e.request.url).pathname === "/";
+      const copy = res.clone(), as = page ? "/" : e.request;
       e.waitUntil(caches.open(CACHE).then((c) => c.put(as, copy)).catch(() => {}));
     }
     return res;

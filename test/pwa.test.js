@@ -403,6 +403,7 @@ test("a refused answer from the nodes list (403, a ban) says so, not 'hub unreac
   let s = scope(async () => page(403));
   await s.loadNodes();
   assert.deepStrictEqual([s.state(), s.hubText()], ["refused", require("../hub/lib/i18n").tr("status.refused")]);
+  assert.strictEqual(s.hubStateOf(page(403, "application/json")), "ok", "the hub's own JSON refusal is an answer, not a ban");
   s = scope(async () => page(200));
   await s.loadNodes();
   assert.strictEqual(s.state(), "login", "the login page instead of the list: the session ended");
@@ -426,6 +427,13 @@ test("service worker: a page load is kept under /, whatever its query, and a fai
   await kept;
   assert.strictEqual(w.cached.get("/"), page);
   assert.ok(!w.cached.has("/?kiosk=1"));
+  const icon = answer(200, "image/png");
+  const w2 = await installed(async () => icon);
+  let kept2, res3;
+  w2.listeners.fetch({ request: { url: "https://hub.example/icons/icon-192.png", method: "GET", mode: "navigate" }, respondWith: (x) => { res3 = x; }, waitUntil: (p) => { kept2 = p; } });
+  await res3;
+  await kept2;
+  assert.strictEqual(w2.cached.get("/"), "shell", "another file opened in a tab never replaces the page");
   const self = { addEventListener: (t, f) => { self[t] = f; }, location: { origin: "https://hub.example" } };
   const caches = { open: async () => ({ put: async () => { throw new Error("quota"); } }) };
   new Function("self", "caches", "fetch", fs.readFileSync(path.join(WWW, "sw.js"), "utf8"))(self, caches, async () => page);

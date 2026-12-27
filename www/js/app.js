@@ -467,11 +467,12 @@ const nodeQuery = () => (currentNode ? "?node=" + encodeURIComponent(currentNode
 // "refused" (403: the hub refused this browser, a ban or a name it does not answer to)
 let hubState = "ok";
 // what an answer says about the hub: JSON is the hub's own; the login page (200 or 401)
-// means the session ended; a 403 is a refusal; any other answer is a proxy saying the hub is down
+// means the session ended; any other 403 (the ban page, a refused name) is a refusal; any other
+// answer is a proxy saying the hub is down
 function hubStateOf(r) {
   if (r.status === 401) return "login";
-  if (r.status === 403) return "refused";
   if (/json/.test(r.headers.get("content-type") || "")) return "ok";
+  if (r.status === 403) return "refused";
   return r.ok ? "login" : "down";
 }
 // the hub's JSON API, for this file and the ones loaded later. postJson: { r, j }, j the
