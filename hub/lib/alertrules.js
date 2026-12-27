@@ -14,6 +14,7 @@
  *   defaultsForPage() → the default rules in the file's units, for the editor
  */
 const { DEFAULT_RULES, SEVERITY: SEVERITIES, isObj, MIN, DAY } = require("./alerts");
+const { NODE_ID, TAG } = require("./nodes");
 
 // what a rule of one's own can watch; offline stays the default rule's
 const METRICS = {
@@ -22,8 +23,6 @@ const METRICS = {
 };
 const OPS = [">=", "<=", "=="];
 const YESNO = ["reboot_required", "container.down"];   // true or false: an override only turns them off
-const NODE_ID = /^[a-z2-7]{12}$/;
-const TAG = /^[a-z0-9][a-z0-9._-]{0,31}$/;
 const CUSTOM_ID = /^c_[a-z0-9]{1,16}$/;
 const MAX_RULES = 100, MAX_OVERRIDES = 50, WEEK_MIN = 7 * 24 * 60;
 

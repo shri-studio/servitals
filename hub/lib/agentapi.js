@@ -56,8 +56,9 @@ function createAgentApi({ nodes, log, onSnapshot, maxBody = 256 * 1024, now = Da
   // the replay check again, now that the body is read: an overlapping request (a copy
   // sent while the original was still in flight) may have been accepted meanwhile.
   // false: refuse it; the mark never moves back
+  const stale = (key, ts) => ts <= (lastTs.get(key) || 0);
   function acceptTs(key, ts) {
-    if (ts <= (lastTs.get(key) || 0)) return false;
+    if (stale(key, ts)) return false;
     lastTs.set(key, ts);
     if (!replayFile) return true;
     try { writeFileAtomic(replayFile, JSON.stringify(Object.fromEntries(lastTs)), 0o600); }
@@ -73,18 +74,19 @@ function createAgentApi({ nodes, log, onSnapshot, maxBody = 256 * 1024, now = Da
     failures.set(ip, { n: 1, until: t + FAIL_WINDOW_MS });
     if (failures.size > FAIL_TRACKED) trimFailures(t);
   }
-  // bounded memory under a flood from many addresses: expired entries go first,
-  // then the oldest that are not blocked, so a flood lifts an earned limit only once every
-  // tracked address is blocked (memory stays bounded)
+  // bounded memory under a flood from many addresses: entries that block nothing go first
+  // (expired, or under the limit), oldest first; a flood lifts an earned limit only once
+  // every tracked address is blocked
+  const isBlocked = (f, t) => f.until >= t && f.n >= FAIL_LIMIT;
   function trimFailures(t) {
-    for (const drop of [(f) => f.until < t, (f) => f.n < FAIL_LIMIT, () => true]) {
+    for (const drop of [(f) => !isBlocked(f, t), () => true]) {
       for (const [k, f] of failures) {
         if (failures.size <= FAIL_TRACKED * 0.9) return;
         if (drop(f)) failures.delete(k);
       }
     }
   }
-  const blocked = (ip) => { const f = failures.get(ip); return !!f && f.until >= now() && f.n >= FAIL_LIMIT; };
+  const blocked = (ip) => { const f = failures.get(ip); return !!f && isBlocked(f, now()); };
   const lastPush = new Map();   // id -> hub time of the last stored push
   const lastWake = new Map();   // id -> hub time of the last wake sent
   const waiters = new Map();    // id -> { res, secret, ts, timer }
@@ -147,7 +149,7 @@ function createAgentApi({ nodes, log, onSnapshot, maxBody = 256 * 1024, now = Da
       return fail(res, 401, "clock_skew", { body: { hub_ms: hubMs } });
     }
     const key = `${id} ${endpoint}`;
-    if (ts <= (lastTs.get(key) || 0)) return fail(res, 401, "replay");   // agents retry these; not a failure
+    if (stale(key, ts)) return fail(res, 401, "replay");   // agents retry these; not a failure
     const tooLarge = () => fail(res, 413, "too_large", { headers: { connection: "close" } });
     if (Number(h["content-length"] || 0) > maxBody) { req.resume(); return tooLarge(); }
     const body = await readLimited(req, maxBody);
@@ -211,4 +213,4 @@ function createAgentApi({ nodes, log, onSnapshot, maxBody = 256 * 1024, now = Da
   };
 }
 
-module.exports = { createAgentApi, clampWait, FAIL_LIMIT };
+module.exports = { createAgentApi, clampWait, FAIL_LIMIT, FAIL_TRACKED };

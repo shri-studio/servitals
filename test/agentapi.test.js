@@ -536,7 +536,7 @@ test("alert rules and channels: a body over the limit is 413 too large, not inva
 
 // in-process: createAgentApi with fake requests, so two requests can overlap at will
 const { EventEmitter } = require("node:events");
-const { createAgentApi, FAIL_LIMIT } = require("../hub/lib/agentapi");
+const { createAgentApi, FAIL_LIMIT, FAIL_TRACKED } = require("../hub/lib/agentapi");
 const NODE = { id: "abcdefghijkm", secret: "cd".repeat(32) };
 function inProcess({ now = Date.now } = {}) {
   const quiet = { info() {}, warn() {}, error() {} };
@@ -554,7 +554,7 @@ function fakeCall(api, { ts, id = NODE.id, ip = "192.0.2.1" }) {
   Object.assign(res, { status: 0, writableEnded: false, writeHead(s) { this.status = s; },
                        end(b) { this.writableEnded = true; done({ status: this.status, body: b || "" }); } });
   api.handle(req, res);
-  return { req, res, finish: () => req.emit("end") };
+  return { res, finish: () => req.emit("end") };
 }
 const tick = () => new Promise((r) => setImmediate(r));
 
@@ -567,7 +567,7 @@ test("overlapping waits never move the replay mark back: the newer timestamp sta
   const again = fakeCall(api, { ts: t + 2 });
   again.finish();
   const r = await again.res.answer;
-  assert.deepStrictEqual([r.status, JSON.parse(r.body).error], [401, "replay"]);
+  assert.deepStrictEqual([r.status, err(r)], [401, "replay"]);
   api.close();
 });
 
@@ -578,7 +578,7 @@ test("a captured request replayed while the original is still in flight is refus
   first.finish(); await tick();
   copy.finish();
   const r = await copy.res.answer;
-  assert.deepStrictEqual([r.status, JSON.parse(r.body).error], [401, "replay"]);
+  assert.deepStrictEqual([r.status, err(r)], [401, "replay"]);
   api.close();
 });
 
@@ -587,6 +587,6 @@ test("a flood of failing addresses does not reset the limit of one that earned i
   const api = inProcess({ now: () => t });
   const unknown = (ip) => fakeCall(api, { ts: t, id: "aaaaaaaaaaaa", ip });
   for (let i = 0; i < FAIL_LIMIT; i++) unknown("198.51.100.9");
-  for (let i = 0; i < 10001; i++) unknown(`2001:db8::${i.toString(16)}`);
+  for (let i = 0; i <= FAIL_TRACKED; i++) unknown(`2001:db8::${i.toString(16)}`);
   assert.strictEqual(unknown("198.51.100.9").res.status, 429, "the offender is still slowed down");
 });

@@ -37,12 +37,15 @@ function createNodeStore(file) {
     return nodes;
   }
 
-  // write the changed list; when the write fails, memory goes back to the last saved copy,
-  // so a change that never reached the file cannot linger (and be saved later)
-  function save() {
-    try { writeFileAtomic(file, JSON.stringify(nodes, null, 2) + "\n", 0o600); }
-    catch (e) { mtime = -2; load(); throw e; }
+  // change a copy of the list and keep it only once it is written, so a change that never
+  // reached the file (a full disk) cannot linger in memory and be saved later
+  function commit(fn) {
+    const next = structuredClone(nodes);
+    const out = fn(next);
+    writeFileAtomic(file, JSON.stringify(next, null, 2) + "\n", 0o600);
+    nodes = next;
     mtime = fs.statSync(file).mtimeMs;
+    return out;
   }
 
   function get(id) {
@@ -60,8 +63,7 @@ function createNodeStore(file) {
     if (existing) return { id: existing, created: false };
     if (unreadable) throw new Error(`${file} exists but does not parse; fix or remove it`);
     const id = newNodeId();
-    nodes[id] = { name, secret: crypto.randomBytes(32).toString("hex"), local: true, created: Date.now() };
-    save();
+    commit((all) => { all[id] = { name, secret: crypto.randomBytes(32).toString("hex"), local: true, created: Date.now() }; });
     return { id, created: true };
   }
 
@@ -87,16 +89,14 @@ function createNodeStore(file) {
     if (unreadable) throw new Error(`${file} exists but does not parse; fix or remove it`);
     let id;
     do { id = newNodeId(); } while (nodes[id]);
-    nodes[id] = { name: clean, secret, local: false, created: Date.now(), tags: [...new Set(tags)] };
-    save();
+    commit((all) => { all[id] = { name: clean, secret, local: false, created: Date.now(), tags: [...new Set(tags)] }; });
     return { id, secret };
   }
 
   function change(id, fn) {
     load();
     if (!Object.prototype.hasOwnProperty.call(nodes, id) || nodes[id].revoked) throw new Error(`no node ${id}`);
-    fn(nodes[id]);
-    save();
+    commit((all) => fn(all[id]));
   }
   const rename = (id, name) => change(id, (n) => { n.name = checkName(name); });
   const setTags = (id, tags) => change(id, (n) => {
