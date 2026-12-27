@@ -64,3 +64,12 @@ test("hash checks beyond the waiting limit are refused, not queued", async () =>
   assert.ok(got.includes("EBUSY"), "some checks are refused with EBUSY");
   assert.ok(got.filter((x) => x === "ok").length >= MAX_WAITING, "the first ones still run");
 });
+
+test("making a new hash waits for a slot even when checks are being refused", async () => {
+  const { verifyPassword: verify, hashPassword: hash, MAX_WAITING } = require("../hub/lib/password");
+  const stored = await hash("pw-for-queue-2");
+  const flood = Array.from({ length: MAX_WAITING + 5 }, () => verify("nope", stored).catch(() => null));
+  const fresh = await hash("a-new-password").then(() => "ok", (e) => e.code);
+  await Promise.all(flood);
+  assert.strictEqual(fresh, "ok");
+});

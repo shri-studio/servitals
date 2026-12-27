@@ -702,14 +702,16 @@ async function handle(req, res) {
 
   if (req.method === "POST" && req.url === "/__auth/login") {
     const form = await readText(req, 1e4);
-    if (form.code) return sendHtml(form.code, loginPage({ cls: "err", html: trHtml("hub.loginWrong") }));
+    if (form.code) { res.setHeader("connection", "close"); return sendHtml(form.code, loginPage({ cls: "err", html: trHtml("hub.loginWrong") })); }
     const params = new URLSearchParams(form.text);
     const user = params.get("username") || "";
     const kiosk = kioskValue(params.get("kiosk"));
     const next = nextValue(params.get("next"));
     const busy = (code) => sendHtml(code, loginPage({ cls: "warn", html: trHtml("hub.loginBusy") }, kiosk, next));
     // guesses still being checked count against the tries left, so a burst gets no more than MAX_FAILS
-    const counted = !wl && !!ip;
+    // no address at all (the socket's did not parse) cannot be counted or banned: no check
+    if (!wl && !ip) return sendHtml(400, loginPage({ cls: "err", html: trHtml("hub.loginWrong") }, kiosk, next));
+    const counted = !wl;
     if (counted && triesLeft(ip) <= 0) return busy(429);
     if (counted) checking.set(ip, (checking.get(ip) || 0) + 1);
     try {

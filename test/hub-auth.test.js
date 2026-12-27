@@ -62,3 +62,23 @@ test("a body over the limit is 413 at once, without waiting for the rest", async
   req.emit("data", Buffer.from('{"a":"0123456789"}'));
   assert.strictEqual((await got).code, 413);
 });
+
+test("an endless login body is answered 413 and its connection closed", async () => {
+  const http = require("node:http");
+  await withHub({}, async (hub) => {
+    const got = await new Promise((resolve) => {
+      const req = http.request({ host: "127.0.0.1", port: hub.port, method: "POST", path: "/__auth/login",
+        headers: { origin: `http://127.0.0.1:${hub.port}`, "content-type": "application/x-www-form-urlencoded" } });
+      let status = 0;
+      const chunk = Buffer.alloc(64 * 1024, 97);
+      const pump = setInterval(() => { if (!req.destroyed) req.write(chunk); }, 5);
+      req.on("response", (res) => { status = res.statusCode; res.resume(); });
+      const t0 = Date.now();
+      req.on("close", () => { clearInterval(pump); resolve({ status, ms: Date.now() - t0 }); });
+      req.on("error", () => {});
+      setTimeout(() => { clearInterval(pump); req.destroy(); }, 5000);
+    });
+    assert.strictEqual(got.status, 413);
+    assert.ok(got.ms < 4000, `connection stayed open ${got.ms} ms`);
+  });
+});
