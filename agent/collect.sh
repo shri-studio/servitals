@@ -40,14 +40,11 @@ for f in "$HERE"/lib/*.sh; do
 done
 
 on() { [ "${1:-1}" != 0 ]; }   # COLLECT_<GROUP>=0 turns a group off; it becomes null
-# group VAR FUNCTION [ARG]: VAR gets FUNCTION's JSON, or null when it failed (no
-# output, or an error message), so one unreadable source never costs the whole
-# tick (spec 9: every group degrades)
-group() {
-  local out
-  out=$("$2" "${@:3}")
-  case $out in "{"*|"["*) printf -v "$1" '%s' "$out" ;; *) printf -v "$1" null ;; esac
-}
+# group VAR FUNCTION [ARG]: VAR gets FUNCTION's output, as it is. collect's one jq
+# reads each as JSON, and one that is not an object or a list (no output, an error
+# message, a list cut off) is null alone, so one unreadable source never costs the
+# whole tick (spec 9: every group degrades). No local here: it would hide a VAR of its name.
+group() { printf -v "$1" '%s' "$("$2" "${@:3}")"; }
 
 collect() {  # $1 = destination file
   local host mem=null cpu=null temp=null disks=null io=null net=null docker=null pressure=null processes=null ubuntu=null hardware=null list
@@ -74,13 +71,14 @@ collect() {  # $1 = destination file
   if on "${COLLECT_HARDWARE:-1}"; then group hardware hardware_json; fi
 
   jq -cn \
-    --argjson host "$host" --argjson mem "$mem" --argjson cpu "$cpu" \
-    --argjson temp "$temp" --argjson disks "$disks" --argjson io "$io" --argjson net "${net:-null}" \
-    --argjson docker "$docker" --argjson processes "$processes" --argjson ubuntu "$ubuntu" --argjson hardware "$hardware" --argjson pressure "$pressure" --argjson interval "$INTERVAL" --arg agent "$AGENT_NAME" \
-    '{schema: 1, ts: (now * 1000 | floor), interval: $interval, agent: $agent,
-      host: ($host + {os: "linux"}), mem: $mem, cpu: $cpu, pressure: $pressure, temp: $temp,
-      disks: $disks, io: $io, net: $net, docker: $docker, processes: $processes, ubuntu: $ubuntu}
-      + ($hardware // {fans: null, voltages: null, battery: null, batteries: null})' \
+    --argjson host "$host" --arg mem "$mem" --arg cpu "$cpu" \
+    --arg temp "$temp" --arg disks "$disks" --arg io "$io" --arg net "$net" \
+    --arg docker "$docker" --arg processes "$processes" --arg ubuntu "$ubuntu" --arg hardware "$hardware" --arg pressure "$pressure" --argjson interval "$INTERVAL" --arg agent "$AGENT_NAME" \
+    'def j: (try fromjson catch null) | if type == "object" or type == "array" then . else null end;
+     {schema: 1, ts: (now * 1000 | floor), interval: $interval, agent: $agent,
+      host: ($host + {os: "linux"}), mem: ($mem | j), cpu: ($cpu | j), pressure: ($pressure | j), temp: ($temp | j),
+      disks: ($disks | j), io: ($io | j), net: ($net | j), docker: ($docker | j), processes: ($processes | j), ubuntu: ($ubuntu | j)}
+      + (($hardware | j | objects) // {fans: null, voltages: null, battery: null, batteries: null})' \
     > "$1.tmp" 2>/dev/null && mv "$1.tmp" "$1"
 }
 

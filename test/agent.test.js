@@ -51,6 +51,31 @@ test("COLLECT_<GROUP>=0 turns a group off", () => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test("a group whose output is not JSON becomes null alone; the rest of the tick is kept", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sv-agent-"));
+  const agent = path.join(dir, "agent");
+  fs.cpSync(path.join(__dirname, "..", "agent"), agent, { recursive: true });
+  // sourced last, so these replace the real groups: output that starts like JSON but is not
+  fs.writeFileSync(path.join(agent, "lib", "zz-broken.sh"),
+    "ubuntu_json() { echo '{\"broken'; }\nprocesses_json() { echo '[1,'; }\nhardware_json() { echo '{} {'; }\n");
+  const out = path.join(dir, "data.json");
+  const r = spawnSync("bash", [path.join(agent, "collect.sh")], {
+    env: { ...process.env, HOST_ROOT: "/", OUT_FILE: out, STATE_DIR: dir, ONCE: "1", DISKS: "/", COLLECT_DOCKER: "0" },
+    timeout: 30000,
+  });
+  assert.strictEqual(r.status, 0, r.stderr.toString());
+  const d = JSON.parse(fs.readFileSync(out, "utf8"));
+  assert.strictEqual(d.ubuntu, null);
+  assert.strictEqual(d.processes, null);
+  for (const k of ["fans", "voltages", "battery"]) assert.strictEqual(d[k], null, k);
+  assert.ok(d.mem.total > 0, "the other groups are kept");
+  // group() fills the variable it is named, whatever that name (none of its own may hide it)
+  const g = spawnSync("bash", ["-c", `eval "$(sed -n '/^group() {/,/^}/p' "$1")"; f() { echo '{"a":1}'; }
+    for v in out _out x; do group "$v" f; printf '%s ' "\${!v}"; done`, "_", path.join(agent, "collect.sh")], { encoding: "utf8" });
+  assert.strictEqual(g.stdout, '{"a":1} {"a":1} {"a":1} ', g.stderr);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test("a host that denies the cpu and memory files still reports what it can (a phone under Termux)", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "sv-root-"));
   for (const [f, text] of Object.entries({ "etc/hostname": "phone\n", "proc/uptime": "100.0 50.0\n",
