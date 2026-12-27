@@ -7,7 +7,6 @@
    and POST /__ctl/alerts/rules. Its third tab sets where alerts go (spec 8.3, 8.4): the
    channels, quiet hours and the digest's time, from GET and POST /__ctl/alerts/channels,
    with a test per channel. Loaded by openAlerts() in app.js on first use. */
-const ALERT_SEV = ["critical", "warning", "info"];
 let alertsSeq = 0;
 // each rule's name (a rule of one's own) and metric, from GET /__ctl/alerts: { id: { name?, metric } }
 let alertRuleInfo = {};
@@ -31,11 +30,8 @@ function alertValue(rule, v) {
   if (m === "failed_units" || m === "security_updates") return String(v);
   return "";
 }
-// a time: the clock today, the date and the clock before
-function alertWhen(t) {
-  const d = new Date(t);
-  return d.toDateString() === new Date().toDateString() ? fmtTime(d) : d.toLocaleDateString(undefined, { month: "short", day: "numeric" }) + " " + fmtTime(d);
-}
+// the severities as select options, worst first
+const SEV_OPTS = ALERT_SEV.map(s => [s, tr("alert.sev." + s)]);
 const sevTag = sev => `<span class="asev ${esc(sev)}">${esc(tr("alert.sev." + (ALERT_SEV.includes(sev) ? sev : "info")))}</span>`;
 const alertWhat = a => esc(a.name || ruleLabel(a.rule)) + (a.sub ? ` <span class="asub">${esc(a.sub)}</span>` : "");
 
@@ -101,8 +97,7 @@ async function muteAlert(kind, id, ms) {
   if (muting) return;
   muting = true;
   try {
-    const r = await fetch("/__ctl/alerts/mute", { method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify(ms > 0 ? { [kind]: id, for: ms } : { [kind]: id, until: 0 }) });
+    const { r } = await postJson("/__ctl/alerts/mute", ms > 0 ? { [kind]: id, for: ms } : { [kind]: id, until: 0 });
     if (!r.ok) throw new Error(String(r.status));
     toast(ms > 0 ? tr("alerts.muted") : tr("alerts.unmuted"));
   } catch (e) { toast(tr("alerts.muteFailed"), true); }
@@ -115,7 +110,8 @@ async function muteAlert(kind, id, ms) {
 /* ------------------------------------------------------------------ the rule editor */
 // rows: one per rule, the defaults first: { id, own, name, metric, op, threshold, for, clear,
 // severity, on, scope ("", "node:<id>", "tag:<tag>"), sub, overrides: [{ who, threshold, off }] }
-const rulesState = { defaults: [], metrics: [], rows: [], dirty: false };
+// seq: each load's number; an answer for an older one is dropped
+const rulesState = { defaults: [], metrics: [], rows: [], dirty: false, seq: 0 };
 const YESNO = ["reboot_required", "container.down"];   // true or false: no threshold to set
 const USUAL = { "disk.used": 90, mem: 90, cpu: 95, temp: 85 };   // a new metric's threshold (counts and yes-no: 1)
 const metricLabel = m => tr("alert.metric." + String(m).replace(/[._]([a-z])/g, (x, c) => c.toUpperCase()));
@@ -185,7 +181,6 @@ const numVal = v => (v === null || v === undefined || Number.isNaN(v) ? "" : esc
 
 function rulesHtml(rows) {
   const targets = rulesTargets();
-  const sevs = ["critical", "warning", "info"].map(s => [s, tr("alert.sev." + s)]);
   const known = w => targets.some(([v]) => v === w) ? targets : [...targets, [w, w.replace(/^(node|tag):/, "")]];
   let h = (rulesState.ignored ? `<p class="warn">${esc(tr("rules.ignored", { error: rulesState.ignored }))}</p>` : "")
     + `<p class="hint">${esc(tr("rules.intro"))}</p>`;
@@ -206,7 +201,7 @@ function rulesHtml(rows) {
       row += `<label>${esc(tr("rules.for"))} <input type="number" min="0" step="1" class="rnum" data-f="for" value="${numVal(r.for)}"> ${esc(tr("rules.min"))}</label>`;
       if (!yesno && r.op !== "==") row += `<label>${esc(tr("rules.clear"))} <input type="number" step="any" class="rnum" data-f="clear" value="${numVal(shown(r.metric, r.clear))}"></label>`;
     }
-    row += `<select data-f="severity" aria-label="${esc(tr("rules.severity"))}">${opts(sevs, r.severity)}</select>`;
+    row += `<select data-f="severity" aria-label="${esc(tr("rules.severity"))}">${opts(SEV_OPTS, r.severity)}</select>`;
     if (r.own) {
       row += `<select data-f="scope" aria-label="${esc(tr("rules.scope"))}">${opts([["", tr("rules.all")], ...(r.scope ? known(r.scope) : targets)], r.scope || "")}</select>`;
       if (/^(disk\.used|container\.down)$/.test(r.metric)) {
@@ -254,13 +249,12 @@ function readRules() {
 }
 function drawRules() { $("#rules-body").innerHTML = rulesHtml(rulesState.rows); }
 
+// a load never draws over a newer one, nor over edits made while it was on its way
 async function loadRules(force) {
   if (rulesState.dirty && !force) { drawRules(); return; }
-  let d = null;
-  try {
-    const r = await fetch("/__ctl/alerts/rules?t=" + Date.now());
-    d = r.ok ? await r.json() : null;
-  } catch (e) { d = null; }
+  const seq = ++rulesState.seq;
+  const d = await getJson("/__ctl/alerts/rules?t=" + Date.now());
+  if (seq !== rulesState.seq || rulesState.dirty) return;
   if (!d || !Array.isArray(d.defaults)) { $("#rules-body").innerHTML = `<div class="muted">${esc(tr("rules.loadFailed"))}</div>`; return; }
   rulesState.defaults = d.defaults;
   rulesState.metrics = Array.isArray(d.metrics) ? d.metrics : [];
@@ -272,16 +266,15 @@ async function loadRules(force) {
 
 async function saveRules() {
   readRules();
+  rulesState.dirty = false;   // set again by any change made while it saves
   try {
-    const r = await fetch("/__ctl/alerts/rules", { method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify(rulesFile(rulesState.rows, rulesState.defaults)) });
-    const j = await r.json().catch(() => ({}));
+    const { r, j } = await postJson("/__ctl/alerts/rules", rulesFile(rulesState.rows, rulesState.defaults));
     if (!r.ok) throw new Error(j.error || String(r.status));
-    rulesState.dirty = false;
     toast(tr("rules.saved"));
-    await loadRules(true);
+    // edits made while it saved stay; the next save sends them
+    if (!rulesState.dirty) await loadRules(true);
     loadAlerts();
-  } catch (e) { toast(tr("rules.saveFailed", { error: e.message }), true); }
+  } catch (e) { rulesState.dirty = true; toast(tr("rules.saveFailed", { error: e.message }), true); }
 }
 
 // a click on the editor's buttons: change the rows, then draw them again
@@ -306,7 +299,7 @@ function rulesAction(act, i, j) {
 
 /* ------------------------------------------------------------------ the channels */
 // rows: { id, type, name, min, on, digest, config: { key: value } }; secrets come as ********
-const chState = { types: {}, status: {}, rows: [], quiet: null, digestAt: "07:00", dirty: false };
+const chState = { types: {}, status: {}, rows: [], quiet: null, digestAt: "07:00", dirty: false, seq: 0 };
 
 function chRows(v) {
   return (Array.isArray(v.channels) ? v.channels : []).map(c => ({ id: c.id, type: c.type, name: c.name, min: c.min, on: c.on !== false,
@@ -319,13 +312,11 @@ function chFile(rows, quiet, digestAt) {
 }
 // a channel's last send, in words
 function chStatus(s) {
-  const t = x => alertWhen(x);
-  if (s && s.lastError && (!s.lastOk || s.at > s.lastOk)) return tr("ch.lastError", { error: s.lastError, time: t(s.at) });
-  return s && s.lastOk ? tr("ch.lastOk", { time: t(s.lastOk) }) : tr("ch.never");
+  if (s && s.lastError && (!s.lastOk || s.at > s.lastOk)) return tr("ch.lastError", { error: s.lastError, time: alertWhen(s.at) });
+  return s && s.lastOk ? tr("ch.lastOk", { time: alertWhen(s.lastOk) }) : tr("ch.never");
 }
 
 function chHtml() {
-  const sevs = ["critical", "warning", "info"].map(s => [s, tr("alert.sev." + s)]);
   const q = chState.quiet;
   let h = (chState.ignored ? `<p class="warn">${esc(tr("ch.ignored", { error: chState.ignored }))}</p>` : "")
     + `<p class="hint">${esc(tr("ch.intro"))}</p><div class="rline cglobal">`
@@ -339,7 +330,7 @@ function chHtml() {
       + `<input type="checkbox" data-f="on" aria-label="${esc(tr("rules.on"))}"${r.on ? " checked" : ""}>`
       + `<input type="text" class="rname" data-f="name" maxlength="60" value="${esc(r.name)}" aria-label="${esc(tr("ch.name"))}">`
       + `<span class="ctype">${esc(r.type)}</span>`
-      + `<label>${esc(tr("ch.min"))} <select data-f="min">${opts(sevs, r.min)}</select></label>`
+      + `<label>${esc(tr("ch.min"))} <select data-f="min">${opts(SEV_OPTS, r.min)}</select></label>`
       + `<label><input type="checkbox" data-f="digest"${r.digest ? " checked" : ""}> ${esc(tr("ch.digest"))}</label>`
       + `<span class="grow"></span><button data-act="test">${esc(tr("ch.test"))}</button><button data-act="remove">${esc(tr("rules.remove"))}</button></div>`
       + `<div class="rov cfields">` + fields.map(f => `<label>${esc(tr("ch.field." + f.key))}${f.optional ? " " + esc(tr("ch.optional")) : ""} `
@@ -347,7 +338,9 @@ function chHtml() {
           ? `<select class="cval" data-k="${esc(f.key)}">${opts(f.choices.map(c => [c, c]), r.config[f.key] || f.choices[0])}</select>`
           : f.secret && r.config[f.key] === "********"
           // a saved secret: an empty box (the page never holds it) that a password manager will not fill
+          // (an optional one can be cleared)
           ? `<input type="password" class="cval" data-k="${esc(f.key)}" autocomplete="new-password" data-saved="1" value="" placeholder="${esc(tr("ch.saved"))}">`
+            + (f.optional ? `</label><label class="cclear"><input type="checkbox" data-clear="${esc(f.key)}"> ${esc(tr("ch.clear"))}` : "")
           : `<input type="${f.secret ? "password" : "text"}" class="cval" data-k="${esc(f.key)}" autocomplete="${f.secret ? "new-password" : "off"}" value="${esc(r.config[f.key] || "")}">`)
         + `</label>`).join("")
       + `</div><div class="rov cstat">${esc(chStatus(chState.status[r.id]))}</div></div>`;
@@ -367,6 +360,8 @@ function readChannels() {
     for (const f of el.querySelectorAll("[data-f]")) r[f.dataset.f] = f.type === "checkbox" ? f.checked : f.value;
     // a saved secret left empty stays as it is
     for (const f of el.querySelectorAll("[data-k]")) r.config[f.dataset.k] = f.value === "" && f.dataset.saved ? "********" : f.value;
+    // a saved optional secret ticked to clear: empty, so the hub drops it
+    for (const c of el.querySelectorAll("[data-clear]")) if (c.checked) r.config[c.dataset.clear] = "";
   }
   const qv = k => { const el = $$("#channels-body [data-q=" + k + "]")[0]; return el ? (el.type === "checkbox" ? el.checked : el.value) : null; };
   if (qv("on") !== null) {
@@ -377,13 +372,12 @@ function readChannels() {
   }
 }
 
+// like loadRules: never over a newer load, nor over edits made meanwhile
 async function loadChannels(force) {
   if (chState.dirty && !force) { drawChannels(); return; }
-  let d = null;
-  try {
-    const r = await fetch("/__ctl/alerts/channels?t=" + Date.now());
-    d = r.ok ? await r.json() : null;
-  } catch (e) { d = null; }
+  const seq = ++chState.seq;
+  const d = await getJson("/__ctl/alerts/channels?t=" + Date.now());
+  if (seq !== chState.seq || chState.dirty) return;
   if (!d || !Array.isArray(d.channels)) { $("#channels-body").innerHTML = `<div class="muted">${esc(tr("ch.loadFailed"))}</div>`; return; }
   Object.assign(chState, { types: d.types || {}, status: d.status || {}, rows: chRows(d), quiet: d.quiet || null, digestAt: d.digestAt || "07:00", dirty: false,
     ignored: typeof d.ignored === "string" ? d.ignored : "" });
@@ -394,9 +388,7 @@ async function saveChannels() {
   readChannels();
   chState.dirty = false;   // set again by any change made while it saves
   try {
-    const r = await fetch("/__ctl/alerts/channels", { method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify(chFile(chState.rows, chState.quiet, chState.digestAt)) });
-    const j = await r.json().catch(() => ({}));
+    const { r, j } = await postJson("/__ctl/alerts/channels", chFile(chState.rows, chState.quiet, chState.digestAt));
     if (!r.ok) throw new Error(j.error || String(r.status));
     toast(tr("ch.savedAll"));
     // edits made while it saved stay; the next save sends them
@@ -405,11 +397,8 @@ async function saveChannels() {
 }
 // the channels' last sends, drawn without touching what is being edited
 async function refreshStatus() {
-  try {
-    const r = await fetch("/__ctl/alerts/channels?t=" + Date.now());
-    const d = r.ok ? await r.json() : null;
-    if (d && d.status) chState.status = d.status;
-  } catch (e) { /* the old status stays */ }
+  const d = await getJson("/__ctl/alerts/channels?t=" + Date.now());
+  if (d && d.status) chState.status = d.status;   // else the old status stays
   if (chState.dirty) drawChannels(); else loadChannels(true);
 }
 
@@ -421,8 +410,8 @@ async function testChannel(i) {
   if (chState.dirty) { toast(tr("ch.saveFirst"), true); return; }
   let j = null;
   try {
-    const res = await fetch("/__ctl/alerts/channels/test", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: r.id }) });
-    j = res.ok ? await res.json() : null;
+    const res = await postJson("/__ctl/alerts/channels/test", { id: r.id });
+    j = res.r.ok ? res.j : null;
   } catch (e) { j = null; }
   if (j && j.ok) toast(tr("ch.testOk"));
   else toast(tr("ch.testFailed", { error: j && j.error ? j.error : "–" }), true);
@@ -481,7 +470,6 @@ function initAlerts() {
     if (b.dataset.act === "save") { saveRules(); return; }
     rulesAction(b.dataset.act, row ? Number(row.dataset.i) : -1, ov ? Number(ov.dataset.o) : -1);
   };
-  // a change that alters the form's shape (metric, operator, on, off) draws it again
   // every change is read at once (a tab change keeps it); one that alters the form's shape
   // draws it again, and a new metric starts from its usual threshold
   $("#rules-body").onchange = e => {

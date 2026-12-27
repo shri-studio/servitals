@@ -7,12 +7,12 @@
 }
 @font-face { font-family: 'Press Start 2P'; font-style: normal; font-weight: 400; font-display: swap; src: url('../fonts/press-start-2p-400.woff2') format('woff2'); }
 :root[data-style="8bit"] .head, :root[data-style="8bit"] .panel { image-rendering: pixelated; }
-:root[data-style="8bit"] .head .title, :root[data-style="8bit"] .panel > h2, :root[data-style="8bit"] .keyhint b,
+:root[data-style="8bit"] .head .title, :root[data-style="8bit"] .panel > h2, :root[data-style="8bit"] .keyhint .key,
 :root[data-style="8bit"] .modal h3, :root[data-style="8bit"] .ps1, :root[data-style="8bit"] .sb,
 :root[data-style="8bit"] button, :root[data-style="8bit"] .ncard .nhead { font-family: 'Press Start 2P', monospace; letter-spacing: 0; }
 :root[data-style="8bit"] .head .title { font-size: 12px; line-height: 1.8; }
 :root[data-style="8bit"] .panel > h2, :root[data-style="8bit"] .ncard .nhead { font-size: 9px; line-height: 1.9; }
-:root[data-style="8bit"] .keyhint b, :root[data-style="8bit"] .tabs button { font-size: 9px; line-height: 2.2; }
+:root[data-style="8bit"] .keyhint .key, :root[data-style="8bit"] .tabs button { font-size: 9px; line-height: 2.2; }
 :root[data-style="8bit"] .modal h3 { font-size: 9px; line-height: 2; }
 :root[data-style="8bit"] .head .dot, :root[data-style="8bit"] .lamp { border-radius: 0; }
 :root[data-style="8bit"] .head .dot { animation: blink8bit 1s steps(1) infinite; }

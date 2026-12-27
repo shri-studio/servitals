@@ -40,7 +40,7 @@ function seriesLabel(name) {
 // a point's time: the clock for a day or less, the date beyond
 function fmtTimeOrDay(t, range) {
   const d = new Date(t * 1000);
-  return range === "1h" || range === "24h" ? fmtTime(d) : d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return range === "1h" || range === "24h" ? fmtTime(d) : fmtDay(d);
 }
 
 // the chart: per run of points with data, the low-high band and the average line; a run
@@ -113,7 +113,7 @@ async function loadHistory(force) {
   histState.at = Date.now();
   const seq = ++histState.seq;
   const stale = () => seq !== histState.seq || node !== (currentNode || localNode);
-  const q = s => fetch(`/__ctl/history?node=${encodeURIComponent(node)}&${s}`).then(r => (r.ok ? r.json() : null)).catch(() => null);
+  const q = s => getJson(`/__ctl/history?node=${encodeURIComponent(node)}&${s}`);
   if (fresh) { $("#hist-chart").innerHTML = ""; $("#hist-note").textContent = ""; }
   const list = await q("series=list");
   if (stale()) return;

@@ -141,7 +141,7 @@ a:hover { text-decoration: underline; }
 .brand-foot a { color: var(--dim); }
 .brand-foot a:hover, .brand-foot a:focus-visible { color: var(--fg-bright); }
 .brand-foot b { color: var(--fg); font-weight: 500; }
-.keyhint b { color: var(--cyan); font-weight: 500; cursor: pointer; }
+.keyhint .key { background: none; border: 0; padding: 0; font: inherit; color: var(--cyan); font-weight: 500; cursor: pointer; }
 
 /* ---- grid: 6-col; panels are normal (2), wide (3), or full (6) ---- */
 .grid {
@@ -346,7 +346,8 @@ a:hover { text-decoration: underline; }
   display: grid; grid-template-columns: minmax(120px, 1.5fr) minmax(56px, 1.2fr) 42px 48px;
   gap: 12px; align-items: center; padding: 5px 0;
 }
-.svclist.ctl .svc-main { cursor: pointer; }
+/* with controls the row is a button: it looks like the row */
+button.svc-main { width: 100%; background: none; border: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
 .svclist.ctl .svc-main:hover, .svc.open .svc-main { background: var(--bg); }
 .svc .sname {
   color: var(--fg-bright); overflow: hidden; line-height: 1.25; word-break: break-word;
@@ -467,7 +468,7 @@ a:hover { text-decoration: underline; }
 .modal section > label:not(.check) { display: block; color: var(--fg-bright); font-size: 12px; letter-spacing: .1em; text-transform: uppercase; margin-bottom: 8px; }
 .modal .item { display: flex; align-items: center; gap: 8px; margin-bottom: 5px; }
 .modal .item .txt { flex: 1; color: var(--fg); }
-.modal .item .rm { color: var(--red); cursor: pointer; border: var(--border-w, 1px) solid var(--border); padding: 0 7px; }
+#overlay .modal .item .rm { color: var(--red); padding: 0 7px; }
 .modal input[type=text], .modal input[type=password], .modal input[type=number], .modal select {
   background: var(--bg); border: var(--border-w, 1px) solid var(--border); color: var(--fg-bright);
   font-family: inherit; font-size: 12px; padding: 5px 8px; width: 100%;
@@ -512,8 +513,8 @@ a:hover { text-decoration: underline; }
 .pcf.off .pn, .pcf.off select { opacity: .4; }
 .modal .btns { display: flex; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--border); flex-wrap: wrap; }
 .modal .geo-results { margin-top: 6px; }
-.modal .geo-results div { padding: 3px 6px; cursor: pointer; color: var(--fg); }
-.modal .geo-results div:hover { background: var(--track); color: var(--fg-bright); }
+#overlay .modal .geo-results button { display: block; width: 100%; text-align: left; white-space: normal; border: 0; background: none; padding: 3px 6px; color: var(--fg); }
+#overlay .modal .geo-results button:hover, #overlay .modal .geo-results button:focus-visible { background: var(--track); color: var(--fg-bright); }
 .modal textarea {
   width: 100%; height: 160px; background: var(--bg); border: var(--border-w, 1px) solid var(--border);
   color: var(--fg); font-family: inherit; font-size: 12px; padding: 8px; margin-top: 8px;

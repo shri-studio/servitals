@@ -34,13 +34,13 @@ test("the settings panel has the login section wired up", () => {
     assert.ok(HTML.includes(`id="${id}"`), `missing #${id}`);
   }
   assert.match(HTML, /\$\("#acct-save"\)\.onclick = saveAccount;/);
-  assert.match(HTML, /fetch\("\/__ctl\/account"/);
+  assert.match(HTML, /postJson\("\/__ctl\/account"/);
 });
 
 test("the fleet grid and node tabs are wired up", () => {
   for (const id of ["tabs", "fleet"]) assert.ok(HTML.includes(`id="${id}"`), `missing #${id}`);
   assert.match(HTML, /fetch\("\/__ctl\/nodes\?t="/);
-  assert.match(HTML, /`\/__ctl\/node\/\$\{currentNode\}`/);
+  assert.match(HTML, /`\/__ctl\/node\/\$\{node\}`/);
   assert.match(HTML, /"\/__ctl\/refresh\?node=all"/);
   assert.match(HTML, /window\.addEventListener\("hashchange"/);
   // container buttons only for the hub's own host
@@ -229,12 +229,12 @@ test("units: temperature, sizes, network rates and the clock follow the settings
   assert.strictEqual(fmtTemp({ temp: "f" })(-40), "-40°");
   assert.strictEqual(fmtTemp()(null), "–");
 
-  const fmtBytes = (over) => pageFn("fmtBytes", { units: u(over) });
+  const fmtBytes = (over) => pageFn("fmtBytes", { units: u(over), scaled: pageFunction("scaled") });
   assert.strictEqual(fmtBytes()(1024 ** 3 * 4.7), "4.7G");
   assert.strictEqual(fmtBytes({ size: "decimal" })(1e12), "1.0T", "a 1 TB drive reads 1.0T");
   assert.strictEqual(fmtBytes()(1e12), "931G");
 
-  const fmtRate = (over) => pageFn("fmtRate", { units: u(over) });
+  const fmtRate = (over) => pageFn("fmtRate", { units: u(over), scaled: pageFunction("scaled") });
   assert.strictEqual(fmtRate()(1536), "1.5 KB/s");
   assert.strictEqual(fmtRate({ size: "decimal" })(1500), "1.5 KB/s");
   assert.strictEqual(fmtRate({ rate: "bits" })(1.25e6), "10 Mbit/s", "bits are always powers of 1000");
@@ -317,7 +317,7 @@ test("each disk shows its device's read and write rates, once the hub can compar
   // the network setting may say bits per second; a disk's throughput is always in bytes
   const UNIT_CHOICES = { temp: ["c", "f"], size: ["binary", "decimal"], rate: ["bytes", "bits"], clock: ["auto", "24h", "12h"] };
   const units = pageFn("units", { cfg: { units: { rate: "bits" } }, UNIT_CHOICES });
-  const fmtRate = pageFn("fmtRate", { units });
+  const fmtRate = pageFn("fmtRate", { units, scaled: pageFunction("scaled") });
   assert.strictEqual(fmtRate(4e6), "32 Mbit/s", "the network keeps its setting");
   const real = pageFn("diskIo", { esc, fmtRate });
   assert.strictEqual(real({ device: "sdb1" }, [{ device: "sdb1", readRate: 4194304, writeRate: 0 }]),
@@ -409,7 +409,7 @@ test("the history panel is in the node view and loads its script when shown", ()
   for (const id of ["hist-series", "hist-chart", "hist-note"]) assert.ok(HTML.includes(`id="${id}"`), id);
   assert.match(HTML, /data-panel="hist"/);
   assert.match(HTML, /class="hrange" data-r="24h"/);
-  assert.match(JS, /s\.src = "js\/history\.js";/);
+  assert.match(JS, /lazyScript\("js\/history\.js", "initHistory"\)/);
   assert.match(fs.readFileSync(path.join(__dirname, "..", "www", "sw.js"), "utf8"), /"\/js\/history\.js"/, "kept for the offline copy");
 });
 
@@ -458,7 +458,7 @@ test("the panel order always lists every panel once, also after an import", () =
   const cfg = { panelOrder: ["cpu", "cpu", "bogus", "mem"] };
   pageFn("fixPanelOrder", { cfg, DEFAULTS: { panels: { mem: 1, cpu: 1, temp: 1 } } })();
   assert.deepStrictEqual(cfg.panelOrder, ["cpu", "mem", "temp"]);
-  assert.match(HTML, /cfg = deepMerge\(structuredClone\(DEFAULTS\), r\.cfg\);\n    fixPanelOrder\(\);/);
+  assert.match(HTML, /cfg = deepMerge\(structuredClone\(DEFAULTS\), r\.cfg\);\n    applyManaged\(\); fixPanelOrder\(\);/);
 });
 
 test("review: an imported file cannot reach Object.prototype, and nested junk is dropped", () => {
@@ -564,7 +564,7 @@ test("conf.d review: the page never sends a managed field, never drags a managed
   const row = { dataset: { id: "abcdefghijkm", managed: "tags" }, q: { ".srv-name": { value: "nas2" }, ".srv-tags": { value: "storage" } } };
   const saveServer = pageFn("saveServer", {
     $: (sel, root) => root.q[sel], toast: () => {}, loadNodes: async () => {},
-    fetch: async (url, o) => { sent.push(JSON.parse(o.body)); return { ok: true, json: async () => ({}) }; },
+    postJson: appLib({ fetch: async (url, o) => { sent.push(JSON.parse(o.body)); return { ok: true, json: async () => ({}) }; } }).postJson,
   });
   await saveServer(row);
   assert.deepStrictEqual(sent, [{ name: "nas2" }]);
@@ -590,22 +590,29 @@ test("strict CSP (spec 10.5): no inline script, no event-handler attributes, no 
   assert.doesNotMatch(JS + BOOT, /\beval\(|new Function\(|setTimeout\("/, "no string evaluation");
   // the settings panel and the login form load when opened, not with the page
   assert.doesNotMatch(MARKUP, /js\/settings\.js/);
-  assert.match(JS, /s\.src = "js\/settings\.js";/);
+  assert.match(JS, /lazyScript\("js\/settings\.js", "initSettings"\)/);
 });
 
 test("review: a settings.js that does not load or run tells the person to reload, and is not appended twice", async () => {
   const appended = [];
   const toasts = [];
+  const window = {};
   const document = { createElement: () => ({}), head: { appendChild: (s) => appended.push(s) } };
+  const lazyScript = pageFn("lazyScript", { lazy: {}, window, document });
   // settings.js "loaded" but defines nothing: the hub sent its login page instead (session over)
-  const openSettings = pageFn("openSettings", { document, toast: (m) => toasts.push(m), showSettings: () => { throw new Error("never"); },
-    settingsReady: null });
+  const openSettings = pageFn("openSettings", { lazyScript, toast: (m) => toasts.push(m), showSettings: () => { throw new Error("never"); } });
   const first = openSettings();
   appended[0].onload();
   await first;
   assert.match(toasts[0], /reload the page/);
+  // asked for again; it runs, but its setup fails: from then on only the setup runs again
+  const second = openSettings();
+  window.initSettings = () => { throw new Error("half-run"); };
+  appended[1].onload();
+  await second;
   await openSettings();
-  assert.strictEqual(appended.length, 1, "a half-run settings.js is never appended again (its declarations would clash)");
+  assert.strictEqual(appended.length, 2, "a half-run settings.js is never appended again (its declarations would clash)");
+  assert.strictEqual(toasts.length, 3);
 });
 
 test("review: boot.js runs in <head> before the stylesheet, synchronously; app.js is deferred", () => {
@@ -640,6 +647,7 @@ function historyHarness(fetchImpl, store = {}) {
   const env = { lsGet: (k) => store[k] ?? null, lsSet: (k, v) => { store[k] = v; }, $: el, $$: () => [], fetch: fetchImpl,
     esc: (x) => String(x), tr: (k, v) => k + (v ? ":" + JSON.stringify(v) : ""), STRINGS: {}, fmtShare: (v) => v + "%", fmtTemp: String, fmtRate: String, fmtBytes: String,
     fmtTime: () => "", currentNode: "nodeaaaaaaaa", localNode: "nodeaaaaaaaa", lastData: { interval: 60 } };
+  Object.assign(env, appLib(env));
   const api = new Function(...Object.keys(env), `${src}; return { loadHistory, histState };`)(...Object.values(env));
   return { ...api, els };
 }
@@ -690,7 +698,7 @@ test("history: a series list that failed is asked again; a container past 24 h s
 // alerts (spec 8, 10.1): badges on the header, tabs and cards, and the alerts view
 const escA = (x) => String(x).replace(/[&<>"']/g, (m) => "&#" + m.charCodeAt(0) + ";");
 test("alert badge: a count coloured by the worst severity, words for a screen reader, nothing when none", () => {
-  const alertBadge = pageFn("alertBadge", { esc: escA });
+  const alertBadge = pageFn("alertBadge", { esc: escA, ALERT_SEV: appLib({}).ALERT_SEV });
   assert.strictEqual(alertBadge(null), "");
   assert.strictEqual(alertBadge({ count: 0, worst: "critical" }), "");
   assert.strictEqual(alertBadge({ count: 3, worst: "critical" }), '<span class="abadge critical" title="alerts: 3, worst critical">3</span>');
@@ -699,7 +707,7 @@ test("alert badge: a count coloured by the worst severity, words for a screen re
 
 test("the header adds up every node's badge and takes the worst colour", () => {
   const el = { className: "", textContent: "" };
-  const run = (fleetNodes) => { pageFn("renderAlertCount", { $: () => el, fleetNodes })(); return [el.className, el.textContent]; };
+  const run = (fleetNodes) => { pageFn("renderAlertCount", { $: () => el, fleetNodes, ALERT_SEV: appLib({}).ALERT_SEV })(); return [el.className, el.textContent]; };
   assert.deepStrictEqual(run([{ alerts: { count: 2, worst: "info" } }, { alerts: { count: 1, worst: "warning" } }, { alerts: null }]),
     ["abadge warning", "3"]);
   assert.deepStrictEqual(run([{ alerts: null }, {}]), ["abadge info hidden", ""], "none: hidden");
@@ -714,6 +722,7 @@ test("alerts view: firing worst first with mute buttons, running mutes with unmu
   const { STRINGS } = require("../hub/lib/i18n");
   const env = { esc: escA, STRINGS, fmtShare: (v) => v + "%", fmtTemp: (v) => v + "°C", fmtDur: () => "5m",
     fmtTime: () => "12:00", Date };
+  Object.assign(env, appLib(env));
   const scope = new Function(...Object.keys(env), "tr", `${fs.readFileSync(path.join(__dirname, "..", "www", "js", "alerts.js"), "utf8")};
     return { alertsHtml, ruleLabel, alertValue };`)(...Object.values(env), tr);
   assert.deepStrictEqual(["disk_full", "security_updates", "my_rule"].map(scope.ruleLabel), ["disk full", "security updates", "my_rule"]);
@@ -751,6 +760,7 @@ function alertsHarness(fetchImpl) {
   const env = { $: el, fetch: fetchImpl, esc: (x) => String(x), tr: (k) => k, STRINGS: {}, fmtShare: String, fmtTemp: String,
     fmtDur: String, fmtTime: () => "", fleetNodes: [], toast: (m, err) => toasts.push([m, !!err]), hubStateOf: () => "ok",
     loadNodes: async () => { calls.loadNodes++; }, renderFleetIfShown: () => { calls.renderFleetIfShown++; } };
+  Object.assign(env, appLib(env));
   const src = fs.readFileSync(path.join(__dirname, "..", "www", "js", "alerts.js"), "utf8");
   const api = new Function(...Object.keys(env), `${src}; return { loadAlerts, muteAlert, initAlerts };`)(...Object.values(env));
   return { ...api, els, toasts, calls };
@@ -797,7 +807,7 @@ test("alerts view: mute sends the rule or node and the chosen time, unmute sends
 
 test("the alerts view is a dialog loaded on first use: [a], its button, esc; kept for the offline copy", () => {
   for (const id of ["alerts-overlay", "alerts-body", "alerts-for", "btn-alerts", "alerts-count", "alerts-close"]) assert.ok(HTML.includes(`id="${id}"`), id);
-  assert.match(JS, /s\.src = "js\/alerts\.js";/);
+  assert.match(JS, /lazyScript\("js\/alerts\.js", "initAlerts"\)/);
   assert.match(JS, /if \(e\.key === "a"\)/);
   assert.match(JS, /if \(e\.key === "Escape"\) \{ closeSettings\(\); closeAlerts\(\);/);
   assert.match(fs.readFileSync(path.join(__dirname, "..", "www", "sw.js"), "utf8"), /"\/js\/alerts\.js"/);
@@ -806,6 +816,7 @@ test("the alerts view is a dialog loaded on first use: [a], its button, esc; kep
 test("alerts view: an alert held back by its offline server says so; a mute row has its own columns", () => {
   const { STRINGS } = require("../hub/lib/i18n");
   const env = { esc: escA, STRINGS, fmtShare: (v) => v + "%", fmtTemp: String, fmtDur: () => "5m", fmtTime: () => "12:00", Date };
+  Object.assign(env, appLib(env));
   const { alertsHtml } = new Function(...Object.keys(env), "tr", `${fs.readFileSync(path.join(__dirname, "..", "www", "js", "alerts.js"), "utf8")};
     return { alertsHtml };`)(...Object.values(env), tr);
   const now = Date.now();
@@ -827,10 +838,11 @@ function rulesScope(extra = {}) {
   const { defaultsForPage } = require("../hub/lib/alertrules");
   const env = { esc: escA, STRINGS, fmtShare: String, fmtTemp: String, fmtDur: String, fmtTime: () => "", Date,
     units: () => ({ temp: "c" }), tempUnit: () => "°C", fleetNodes: [], $: () => ({}), $$: () => [], toast() {}, fetch: async () => answer({}),
-    loadNodes: async () => {}, renderFleetIfShown() {}, hubStateOf: () => "ok", ...extra };
+    loadNodes: async () => {}, renderFleetIfShown() {}, hubStateOf: () => "ok" };
+  Object.assign(env, appLib(env), extra);
   const src = fs.readFileSync(path.join(__dirname, "..", "www", "js", "alerts.js"), "utf8");
   const api = new Function(...Object.keys(env), "tr", `${src}; return { rulesRows, rulesFile, rulesHtml, readRules, saveRules, rulesAction, rulesState, shown, typed, initAlerts,
-    chState, chRows, chFile, chHtml, readChannels, testChannel, saveChannels, chAction,
+    chState, chRows, chFile, chHtml, readChannels, testChannel, saveChannels, chAction, loadRules, loadChannels,
     alertsHtmlWith: (info, d) => { alertRuleInfo = info; return alertsHtml(d, {}); } };`)(...Object.values(env), tr);
   api.rulesState.defaults = JSON.parse(JSON.stringify(defaultsForPage()));
   api.rulesState.metrics = require("../hub/lib/alertrules").METRICS;
@@ -1098,6 +1110,7 @@ test("alerts view: an ended session says so, instead of 'could not load'", async
   const els = {};
   const env = { $: (s) => (els[s] = els[s] || { innerHTML: "" }), fetch: async () => ({ ok: false, status: 401, headers: new Headers({ "content-type": "text/plain" }), json: async () => ({}) }),
     esc: (x) => String(x), tr, STRINGS: {}, fleetNodes: [], hubStateOf: (r) => (r.status === 401 ? "login" : "ok"), fmtShare: String, fmtTemp: String, fmtDur: String, fmtTime: () => "" };
+  Object.assign(env, appLib(env));
   const { loadAlerts } = new Function(...Object.keys(env), `${fs.readFileSync(path.join(__dirname, "..", "www", "js", "alerts.js"), "utf8")}; return { loadAlerts };`)(...Object.values(env));
   await loadAlerts();
   assert.match(els["#alerts-body"].innerHTML, /logged out/);
@@ -1139,6 +1152,230 @@ test("alerts view: a second click while a mute is under way sends nothing more",
 });
 
 test("an alerts.js that fails to load says so in the dialog, not 'loading…' for ever", () => {
-  assert.match(JS, /alertsReady\.then\(\(\) => loadAlerts\(\), \(\) => \{ \$\("#alerts-body"\)\.textContent = tr\("alerts\.openFailed"\); toast\(tr\("alerts\.openFailed"\), true\); \}\)/);
-  assert.match(JS, /s\.onload = \(\) => \(typeof initAlerts === "function" \? \(initAlerts\(\), ok\(\)\) : \(alertsReady = null, fail\(new Error\("alerts\.js"\)\)\)\);/);
+  assert.match(JS, /lazyScript\("js\/alerts\.js", "initAlerts"\)\.then\(\(\) => loadAlerts\(\),\n\s+\(\) => \{ \$\("#alerts-body"\)\.textContent = tr\("alerts\.openFailed"\); toast\(tr\("alerts\.openFailed"\), true\); \}\)/);
+});
+
+/* ------------------------------------------------------------------ review of the page (fix/page-review) */
+// the helpers app.js gives the files that load after it
+function appLib(env) {
+  const f = (...a) => env.fetch(...a);
+  const fmtDay = pageFn("fmtDay", {});
+  return {
+    ALERT_SEV: new Function(`${/^const ALERT_SEV = [^;]+;/m.exec(JS)[0]} return ALERT_SEV;`)(),
+    postJson: pageFn("postJson", { fetch: f }), getJson: pageFn("getJson", { fetch: f }), fmtDay,
+    alertWhen: pageFn("alertWhen", { fmtTime: (...a) => env.fmtTime(...a), fmtDay }),
+  };
+}
+const fakeEl = () => ({ textContent: "", innerHTML: "", className: "", title: "", classList: { toggle() {}, add() {}, remove() {}, contains: () => false }, closest() { return fakeEl(); } });
+
+test("review: Enter on a focused cancel or close leaves the confirm dialog to that button; Enter elsewhere confirms", () => {
+  const closed = [];
+  const overlay = (open) => ({ classList: { contains: (c) => c === "open" && open } });
+  const onKey = pageFn("onKey", { $: (s) => overlay(s === "#confirm-overlay"), closeConfirm: (v) => closed.push(v),
+    document: { body: "BODY" } });
+  const key = (target) => onKey({ key: "Enter", target, preventDefault() {} });
+  key({ tagName: "BUTTON", id: "confirm-no" });
+  key({ tagName: "SPAN", id: "confirm-x" });
+  assert.deepStrictEqual(closed, [], "cancel or close is never a confirm");
+  key("BODY");
+  key({ tagName: "BUTTON", id: "confirm-yes" });
+  assert.deepStrictEqual(closed, [true, true]);
+  assert.match(JS, /document\.addEventListener\("keydown", onKey\);/);
+});
+
+test("review: switching servers applies that server's own panel set", () => {
+  const calls = [];
+  const el = () => ({ classList: { toggle() {} } });
+  const route = pageFn("route", { location: { hash: "#node=bbbbbbbbbbbb" }, fleetNodes: [{ id: "aaaaaaaaaaaa" }, { id: "bbbbbbbbbbbb" }],
+    view: "node", currentNode: null, lastData: null, dockerData: null, netData: null, hist: {}, trendFromServer: false,
+    $: el, renderTabs() {}, applyLayout: () => calls.push("layout") });
+  route();
+  assert.deepStrictEqual(calls, ["layout"]);
+});
+
+// renderMetrics with a stub page: every element answers
+function metricsRun(d) {
+  const els = {};
+  const $ = (s) => (els[s] = els[s] || fakeEl());
+  const stubs = { $, $$: () => [], seedTrend() {}, pushHist() {}, hist: { cpu: [], mem: [], temp: [] }, HCLS: { ok: "", warn: "", crit: "" }, HL: { ok: "", warn: "", crit: "" },
+    health: pageFunction("health"), meter: () => "", sparkSvg: () => "", clamp: (n, a, b) => Math.max(a, Math.min(b, n)), waitHtml: () => "",
+    pressureHtml: () => "", fmtTemp: (v) => v + "C", tempUnit: () => "°C", tempPct: () => 0, cfg: {}, diskLabel: String, esc: escA, diskIo: () => "",
+    fmtRate: String, fmtBytes: pageFn("fmtBytes", { units: () => ({ size: "binary" }), scaled: pageFunction("scaled") }), fmtDur: String, fmtShare: String, netData: null, renderNetBars() {},
+    panelSet: () => ({ panels: {} }), currentNode: null, localNode: null, procRows: () => "", systemHtml: () => ({}), hardwareHtml: () => "",
+    dockerData: null, renderDocker() {} };
+  pageFn("renderMetrics", stubs)(d);
+  return els;
+}
+
+test("review: a snapshot without the cpu's load or usage still draws every panel, with a dash", () => {
+  const els = metricsRun({ cpu: { cores: 4 }, mem: { total: 100 }, temp: { package: 40, sensors: [{ value: 41 }] } });
+  assert.strictEqual(els["#cpu-load"].innerHTML.replace(/<[^>]+>/g, ""), "–");
+  assert.strictEqual(els["#cpu-pct"].textContent, "–");
+  assert.doesNotMatch(els["#mem-note"].textContent, /NaN/);
+  assert.doesNotMatch(els["#temp-cores"].textContent, /undefined/);
+});
+
+test("review: fans, voltages and vnStat bars without a label or a value read a dash or 0, never undefined or NaN", () => {
+  const hw = pageFn("hardwareHtml", { esc: escA, STRINGS: {} })({ fans: [{}], voltages: [{ label: "vcore" }] });
+  assert.doesNotMatch(hw, /undefined|NaN/);
+  const els = {};
+  const $ = (s) => (els[s] = els[s] || fakeEl());
+  pageFn("renderNetBars", { $, $$: () => [], esc: escA, netView: "30d", netData: { days: [{}, { rx: 5, tx: 5, label: "1 Jan", title: "1 Jan" }] },
+    fmtBytes: (n) => n + "B" })();
+  assert.doesNotMatch(els["#net-bars"].innerHTML + els["#net-days-range"].innerHTML, /undefined|NaN/);
+});
+
+test("review: the header controls and the container toggles are buttons a keyboard reaches", () => {
+  for (const id of ["btn-refresh", "btn-settings", "btn-alerts", "btn-theme", "btn-style"]) {
+    assert.match(HTML, new RegExp(`<button type="button" class="key" id="${id}"`), id);
+  }
+  const { CSS } = require("./helpers/page");
+  assert.doesNotMatch(CSS + fs.readFileSync(path.join(__dirname, "..", "www", "styles", "8bit.css"), "utf8"), /\.keyhint b\b/);
+  assert.match(JS, /<button type="button" class="svc-main" aria-expanded="\$\{open \? "true" : "false"\}">/);
+  assert.match(JS, /setAttribute\("aria-expanded", String\(open\)\)/);
+  // settings: the removers and the place search's answers
+  assert.match(JS, /<button type="button" class="rm" data-wxrm="\$\{i\}"/);
+  assert.match(JS, /<button type="button" class="rm" data-clkrm="\$\{i\}"/);
+  assert.match(JS, /<button type="button" data-i="\$\{i\}">/);
+  assert.doesNotMatch(JS, /<span class="rm"|wx-results div\[data-i\]/);
+});
+
+test("review: an import keeps only weather places and clocks of the right shape", () => {
+  const importSettings = pageFn("importSettings", {});
+  const r = importSettings(JSON.stringify({
+    weather: [null, 3, { name: "Muscat", latitude: 23.6, longitude: 58.4 }, { name: "x", latitude: "1", longitude: 2 }, { latitude: 1, longitude: 2 }],
+    clocks: [null, { label: "UTC", tz: "UTC" }, { label: 1, tz: "UTC" }, ["a"]],
+  }));
+  assert.ok(r.ok);
+  assert.deepStrictEqual(r.cfg.weather, [{ name: "Muscat", latitude: 23.6, longitude: 58.4 }]);
+  assert.deepStrictEqual(r.cfg.clocks, [{ label: "UTC", tz: "UTC" }]);
+});
+
+test("review: a time in the future reads 0m, not -1d -1h -1m", () => {
+  assert.strictEqual(pageFunction("fmtDur")(-90061), "0m");
+  assert.strictEqual(pageFunction("fmtDur")(90061), "1d 1h 1m");
+});
+
+test("review: the refresh control is never silent; a load answered for another server is dropped", () => {
+  assert.match(JS, /\$\("#btn-refresh"\)\.onclick = \(\) => refreshNow\(\);/);
+  const tick = HTML.slice(HTML.indexOf("async function tick("), HTML.indexOf("\n}\n", HTML.indexOf("async function tick(")));
+  assert.match(tick, /if \(node !== currentNode \|\| view !== "node"\) return;/);
+});
+
+test("review: a page file that loaded without its setup (the login page came back) is asked for again; one that ran is not added twice", async () => {
+  const appended = [];
+  const win = {};
+  const lazyScript = pageFn("lazyScript", { lazy: {}, window: win,
+    document: { createElement: () => ({}), head: { appendChild: (s) => appended.push(s) } } });
+  const first = lazyScript("js/history.js", "initHistory");
+  appended[0].onload();                                  // no initHistory: the hub's login page
+  await assert.rejects(first);
+  const second = lazyScript("js/history.js", "initHistory");
+  assert.strictEqual(appended.length, 2, "asked for again");
+  let runs = 0;
+  win.initHistory = () => { if (++runs === 1) throw new Error("setup failed"); };
+  appended[1].onload();
+  await assert.rejects(second);
+  await lazyScript("js/history.js", "initHistory");
+  assert.deepStrictEqual([appended.length, runs], [2, 2], "its setup again, the file never twice");
+  await lazyScript("js/history.js", "initHistory");
+  assert.strictEqual(runs, 2, "once set up, kept");
+  for (const [src, init] of [["history", "initHistory"], ["alerts", "initAlerts"], ["settings", "initSettings"]]) {
+    assert.match(JS, new RegExp(`lazyScript\\("js/${src}\\.js", "${init}"\\)`));
+  }
+});
+
+test("review: kiosk turned on or off, or its time changed, in settings takes effect at once", () => {
+  const fn = HTML.slice(HTML.indexOf("async function saveSettings("), HTML.indexOf("\n}\n", HTML.indexOf("async function saveSettings(")));
+  assert.match(fn, /if \(cfg\.kiosk !== was \|\| cfg\.kioskSec !== wasSec\) \{ applyAppearanceDefaults\(\); startKiosk\(\); \}/);
+});
+
+test("review: one server reads '1 node', not '1 nodes'", () => {
+  const els = {};
+  const $ = (s) => (els[s] = els[s] || fakeEl());
+  const run = (nodes) => { pageFn("fleetStatus", { $, hiddenIds: () => new Set(), fleetNodes: nodes, cfg: {}, hubState: "ok", fmtTime: () => "" })(); return els["#hostmeta"].textContent; };
+  assert.strictEqual(run([{ status: "online" }]), "1 node · 1 online");
+  assert.strictEqual(run([{ status: "online" }, { status: "offline" }]), "2 nodes · 1 online");
+});
+
+test("channels: a saved optional secret can be cleared", () => {
+  const s = rulesScope();
+  Object.assign(s.chState, { types: CH_VIEW.types, rows: s.chRows(CH_VIEW), status: {} });
+  const html = s.chHtml();
+  assert.match(html, /<label class="cclear"><input type="checkbox" data-clear="token"> clear<\/label>/, "optional: can be cleared");
+  assert.doesNotMatch(html, /data-clear="url"/, "needed: cannot");
+  const clear = (on) => [{ dataset: { i: "0" }, querySelectorAll: (sel) => (sel === "[data-f]" ? [] : sel === "[data-clear]" ? [{ dataset: { clear: "token" }, checked: on }]
+    : [{ dataset: { k: "topic" }, value: "sv" }, { dataset: { k: "token", saved: "1" }, value: "" }]) }];
+  let form = clear(true);
+  const t = rulesScope({ $$: (sel) => (sel === "#channels-body .chan" ? form : []) });
+  Object.assign(t.chState, { types: CH_VIEW.types, rows: t.chRows(CH_VIEW) });
+  t.readChannels();
+  assert.strictEqual(t.chState.rows[0].config.token, "");
+  assert.deepStrictEqual(t.chFile(t.chState.rows, null, "07:00").channels[0].config, { topic: "sv" }, "cleared: not sent, the hub drops it");
+  form = clear(false);
+  t.chState.rows[0].config.token = "********";
+  t.readChannels();
+  assert.strictEqual(t.chState.rows[0].config.token, "********");
+});
+
+test("rule editor: a save never reloads over edits made while it was on its way; a late load never draws over a newer one", async () => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  let loads = 0;
+  const s = rulesScope({ fetch: async (url, opt) => { if (opt) { await gate; return { ok: true, json: async () => ({}) }; } if (url.includes("/rules")) loads++; return answer({ defaults: [], saved: { rules: [] } }); } });
+  s.rulesState.dirty = true;
+  const save = s.saveRules();
+  assert.strictEqual(s.rulesState.dirty, false, "clean while it saves");
+  s.rulesState.dirty = true;                                // an edit meanwhile
+  release(); await save;
+  assert.deepStrictEqual([loads, s.rulesState.dirty], [0, true], "no reload over the edit");
+  const pending = [];
+  const t = rulesScope({ $: () => ({ innerHTML: "" }), fetch: () => { const l = later(); pending.push(l); return l.p; } });
+  const a = t.loadRules(true), b = t.loadRules(true);
+  pending[1].done(answer({ defaults: [{ id: "new", metric: "cpu", op: ">=", threshold: 1, for: 1, clear: null, severity: "info" }], saved: { rules: [] } }));
+  await b;
+  pending[0].done(answer({ defaults: [], saved: { rules: [] } }));
+  await a;
+  assert.deepStrictEqual(t.rulesState.rows.map((r) => r.id), ["new"]);
+});
+
+test("channels: a late load never draws over a newer one", async () => {
+  const pending = [];
+  const t = rulesScope({ $: () => ({ innerHTML: "" }), fetch: () => { const l = later(); pending.push(l); return l.p; } });
+  const a = t.loadChannels(true), b = t.loadChannels(true);
+  pending[1].done(answer({ ...CH_VIEW, channels: [] }));
+  await b;
+  pending[0].done(answer(CH_VIEW));
+  await a;
+  assert.deepStrictEqual(t.chState.rows, []);
+});
+
+test("review: settings reset and import keep what conf.d files manage, and the panel order whole", () => {
+  const init = HTML.slice(HTML.indexOf("function initSettings("), HTML.indexOf("\n}\n", HTML.indexOf("function initSettings(")));
+  assert.match(init, /cfg = structuredClone\(DEFAULTS\);\n\s+applyManaged\(\); fixPanelOrder\(\);/);
+  assert.match(init, /cfg = deepMerge\(structuredClone\(DEFAULTS\), r\.cfg\);\n\s+applyManaged\(\); fixPanelOrder\(\);/);
+});
+
+test("review: settings that cannot reach the hub say so; an ended session is not 'not saved'", async () => {
+  const toasts = [];
+  const row = { dataset: { id: "aaaaaaaaaaaa", managed: "" } };
+  const fail = async () => { throw new TypeError("Failed to fetch"); };
+  const env = { fetch: fail };
+  const lib = appLib(env);
+  const saveServer = pageFn("saveServer", { ...lib, $: () => ({ value: "x" }), toast: (m, e) => toasts.push([m, !!e]), loadNodes() {} });
+  await saveServer(row);
+  const revokeServer = pageFn("revokeServer", { ...lib, $: () => ({ value: "x" }), toast: (m, e) => toasts.push([m, !!e]), confirmDialog: async () => true });
+  await revokeServer(row);
+  assert.deepStrictEqual(toasts, [[tr("set.srvNotSaved"), true], [tr("set.revokeFailed"), true]]);
+  const msg = { textContent: "" };
+  const els = { "#acct-msg": msg, "#acct-user": { value: "admin" }, "#acct-new": { value: "" }, "#acct-new2": { value: "" }, "#acct-current": { value: "p" } };
+  env.fetch = async () => ({ ok: true, status: 200, headers: new Headers({ "content-type": "text/html" }), json: async () => { throw new SyntaxError("<"); } });
+  await pageFn("saveAccount", { ...lib, $: (s) => els[s], hubStateOf: pageFn("hubStateOf", {}), whoUser: "" })();
+  assert.strictEqual(msg.textContent, tr("status.loggedOut"));
+});
+
+test("review: turning notifications on checks the hub's key before dropping the old subscription", () => {
+  const fn = HTML.slice(HTML.indexOf("async function enablePush("), HTML.indexOf("\n}\n", HTML.indexOf("async function enablePush(")));
+  assert.ok(fn.indexOf("info.publicKey") < fn.indexOf("old.unsubscribe()"), "the key first");
+  assert.match(fn, /if \(!info \|\| typeof info\.publicKey !== "string"\) throw/);
 });

@@ -192,6 +192,28 @@ All notable changes to this project are documented here. The format follows
   trailing dot; a rules or channels save over 64 KiB is 413, not "invalid
   json"; quiet hours turned off keep their times; a double click mutes once;
   an alerts view that fails to load says so.
+- Dashboard: Enter on a focused cancel or close in the confirm dialog no
+  longer confirms (a container stop, a server revoke); a server's own panel
+  set applies when switching to it; a snapshot without the cpu's load or
+  usage still draws every panel; fans, voltages, sensors and vnStat bars
+  without a label or value read a dash, not "undefined" or "NaN"; a time in
+  the future reads 0m; one server reads "1 node"; the fleet draws at once
+  when the hub returns after an offline start; an answer for a server the
+  page already left is dropped; the refresh control is never silent.
+- Keyboard and screen readers: the header controls, the container row that
+  shows its controls (with `aria-expanded`), the weather and clock removers
+  and the place search's answers are buttons.
+- Settings: an import keeps only weather places and clocks it can draw (a
+  `null` entry no longer leaves settings unopenable); reset and import keep
+  what conf.d files manage; a server rename or revoke that cannot reach the
+  hub says so; an ended session reads "logged out" in the login form; kiosk
+  on or off, or its time, takes effect at once; turning notifications on
+  checks the hub's key before dropping the old subscription.
+- Settings, history and alerts files that loaded without running (the login
+  page came back) are asked for again on the next use.
+- Alerts: a saved optional secret can be cleared; a rules or channels save
+  never reloads over edits made meanwhile, and a late load never draws over
+  a newer one.
 - A rules or channels file the hub cannot read (edited by hand, say) is
   reported in its tab and kept aside as `*.ignored-<time>` on the next save,
   never overwritten.

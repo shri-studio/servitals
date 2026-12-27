@@ -28,6 +28,13 @@ function fmtTime(date, timeZone) {
   const locale = timeZone && c === "auto" ? "en-GB" : undefined;
   return date.toLocaleTimeString(locale, { timeZone, hour12: c === "12h" ? true : c === "24h" ? false : undefined });
 }
+// a date without the year: "Jan 5"
+function fmtDay(d) { return d.toLocaleDateString(undefined, { month: "short", day: "numeric" }); }
+// a time: the clock today, the date and the clock before
+function alertWhen(t) {
+  const d = new Date(t);
+  return d.toDateString() === new Date().toDateString() ? fmtTime(d) : fmtDay(d) + " " + fmtTime(d);
+}
 /* CSP (spec 10.5): generated markup carries no style attributes. Sizes arrive as
    data-w / data-h (percent) and are set through the CSSOM, which the policy allows,
    before the next paint. */
@@ -42,26 +49,25 @@ new MutationObserver(list => {
   for (const m of list) for (const n of m.addedNodes) if (n.nodeType === 1) applySizes(n);
 }).observe(document.documentElement, { childList: true, subtree: true });
 
-function fmtBytes(n) {
-  n = Number(n) || 0;
-  const base = units().size === "decimal" ? 1000 : 1024;
-  const u = ["B", "K", "M", "G", "T", "P"];
+// v in the largest of the units it reaches, one decimal below 10
+function scaled(v, base, u, sep) {
   let i = 0;
-  while (n >= base && i < u.length - 1) { n /= base; i++; }
-  return (n < 10 && i > 0 ? n.toFixed(1) : Math.round(n)) + u[i];
+  while (v >= base && i < u.length - 1) { v /= base; i++; }
+  return (v < 10 && i > 0 ? v.toFixed(1) : Math.round(v)) + sep + u[i];
+}
+function fmtBytes(n) {
+  return scaled(Number(n) || 0, units().size === "decimal" ? 1000 : 1024, ["B", "K", "M", "G", "T", "P"], "");
 }
 // the network follows the "network" unit setting; a disk passes inBytes, always bytes
 function fmtRate(Bps, inBytes) {
   Bps = Number(Bps) || 0;
   const bits = !inBytes && units().rate === "bits";
   const base = bits || units().size === "decimal" ? 1000 : 1024;   // network speeds in bits are always powers of 1000
-  const u = bits ? ["bit/s", "kbit/s", "Mbit/s", "Gbit/s"] : ["B/s", "KB/s", "MB/s", "GB/s"];
-  let v = bits ? Bps * 8 : Bps, i = 0;
-  while (v >= base && i < u.length - 1) { v /= base; i++; }
-  return (v < 10 && i > 0 ? v.toFixed(1) : Math.round(v)) + " " + u[i];
+  return scaled(bits ? Bps * 8 : Bps, base, bits ? ["bit/s", "kbit/s", "Mbit/s", "Gbit/s"] : ["B/s", "KB/s", "MB/s", "GB/s"], " ");
 }
+// a time in the future (a clock ahead of the hub's) is no time ago
 function fmtDur(sec) {
-  sec = Number(sec) || 0;
+  sec = Math.max(0, Number(sec) || 0);
   const d = Math.floor(sec / 86400);
   const h = Math.floor((sec % 86400) / 3600);
   const m = Math.floor((sec % 3600) / 60);
@@ -137,11 +143,13 @@ function hardwareHtml(d) {
     h += row(tr("hw.battery"), `<span class="${cls}">${known ? b.capacity + "%" : "–"}</span>${status}`);
   }
   if (d.fans && d.fans.length) {
-    h += `<div class="plbl">${esc(tr("hw.fans"))}</div>` + d.fans.map(f => row(f.label,
-      f.rpm > 0 ? esc(tr("hw.rpm", { n: f.rpm })) : `<span class="hl-red">${esc(tr("hw.rpm", { n: f.rpm }))}</span>`)).join("");
+    h += `<div class="plbl">${esc(tr("hw.fans"))}</div>` + d.fans.map(f => {
+      const rpm = esc(tr("hw.rpm", { n: Number(f.rpm) || 0 }));
+      return row(f.label || "–", f.rpm > 0 ? rpm : `<span class="hl-red">${rpm}</span>`);
+    }).join("");
   }
   if (d.voltages && d.voltages.length) {
-    h += `<div class="plbl">${esc(tr("hw.voltages"))}</div>` + d.voltages.map(v => row(v.label, esc(tr("hw.volts", { v: v.value.toFixed(2) })))).join("");
+    h += `<div class="plbl">${esc(tr("hw.voltages"))}</div>` + d.voltages.map(v => row(v.label || "–", esc(tr("hw.volts", { v: Number.isFinite(v.value) ? v.value.toFixed(2) : "–" })))).join("");
   }
   return h;
 }
@@ -153,7 +161,6 @@ function meter(pct, forceCls) {
     + `<span class="pct">${Math.round(pct)}%</span></div>`;
 }
 
-// thin line sparkline as inline SVG (crisper than block chars at small sizes)
 // trend line as inline SVG; `pct` values are 0–100, coloured green→amber→red
 // by height (a past spike stays visibly red at that point of the line)
 let sparkUid = 0;
@@ -403,8 +410,10 @@ function applyAppearanceDefaults() {
 /* ------------------------------------------------------------------ kiosk
    Cycles through the nodes every kioskSec seconds (spec 10.3). */
 let kioskTimer = null;
+// again after a change in settings: never two timers
 function startKiosk() {
   clearInterval(kioskTimer);
+  kioskTimer = null;
   if (!document.documentElement.hasAttribute("data-kiosk")) return;
   kioskTimer = setInterval(() => {
     const ids = fleetNodes.filter(n => !hiddenIds().has(n.id)).map(n => n.id);
@@ -458,6 +467,19 @@ function hubStateOf(r) {
   if (/json/.test(r.headers.get("content-type") || "")) return "ok";
   return r.ok ? "login" : "down";
 }
+// the hub's JSON API, for this file and the ones loaded later. postJson: { r, j }, j the
+// answer's JSON or {}; it throws only when the hub cannot be reached. getJson: the JSON, or null.
+async function postJson(url, body) {
+  const r = await fetch(url, body === undefined ? { method: "POST" }
+    : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  return { r, j: await r.json().catch(() => ({})) };
+}
+async function getJson(url) {
+  try {
+    const r = await fetch(url);
+    return r.ok ? await r.json() : null;
+  } catch (e) { return null; }
+}
 function hubText() {
   return hubState === "login" ? tr("status.loggedOut")
     : tr("status.hubDown") + (navigator.onLine === false ? " " + tr("status.deviceOffline") : "");
@@ -475,21 +497,22 @@ async function loadNodes() {
   const local = fleetNodes.find(n => n.local);
   localNode = local ? local.id : null;
   // the app started offline (no servers known) and the hub is back with several: the fleet
-  if (before < 2 && fleetNodes.length > 1 && !location.hash) { route(); renderAlertCount(); return; }
+  if (before < 2 && fleetNodes.length > 1 && !location.hash) { route(); renderFleetIfShown(); renderAlertCount(); return; }
   renderTabs();
   renderAlertCount();
 }
 
 /* alert badges (spec 10.1): per node the firing alerts that were told, their worst
    severity as the colour; the header adds them up */
+const ALERT_SEV = ["critical", "warning", "info"];   // worst first
 function alertBadge(a) {
   if (!a || !(a.count > 0)) return "";
-  const sev = ["critical", "warning", "info"].includes(a.worst) ? a.worst : "info";
+  const sev = ALERT_SEV.includes(a.worst) ? a.worst : "info";
   return `<span class="abadge ${sev}" title="${esc(tr("alerts.badge", { n: a.count, severity: tr("alert.sev." + sev) }))}">${a.count}</span>`;
 }
 function renderAlertCount() {
   const all = fleetNodes.map(n => n.alerts).filter(a => a && a.count > 0);
-  const sev = ["critical", "warning", "info"].find(s => all.some(a => a.worst === s));
+  const sev = ALERT_SEV.find(s => all.some(a => a.worst === s));
   const n = all.reduce((t, a) => t + a.count, 0);
   const el = $("#alerts-count");
   el.className = "abadge " + (sev || "info") + (n ? "" : " hidden");
@@ -511,6 +534,7 @@ function route() {
   $("#fleet").classList.toggle("hidden", view !== "fleet");
   $("#grid").classList.toggle("hidden", view === "fleet");
   renderTabs();
+  applyLayout();   // a server may have its own panel set
 }
 
 function renderTabs() {
@@ -609,7 +633,8 @@ function fleetStatus() {
   dot.classList.remove("down", "stale");
   if (online < shown.length) dot.classList.add(shown.some(n => n.status === "offline") ? "down" : "stale");
   $("#hostname").textContent = cfg.title || "servitals";
-  $("#hostmeta").textContent = tr("head.nodes", { n: shown.length, online });
+  const count = { n: shown.length, online };
+  $("#hostmeta").textContent = shown.length === 1 ? tr("head.node", count) : tr("head.nodes", count);
   // the installable app opens from its copy when the hub cannot be reached: say so
   if (hubState !== "ok") {
     dot.classList.add("down");
@@ -624,12 +649,14 @@ async function tick() {
   // the tabs' lamps and badges and the header's alert count: at most every 30 s here
   if (Date.now() - nodesAt > 30000) await loadNodes();
   loadAlertsIfOpen();
+  const node = currentNode;
   try {
     let r;
-    try { r = await fetch((currentNode ? `/__ctl/node/${currentNode}` : "data.json") + "?t=" + Date.now()); }
+    try { r = await fetch((node ? `/__ctl/node/${node}` : "data.json") + "?t=" + Date.now()); }
     catch (e) { hubState = "down"; throw e; }
     hubState = hubStateOf(r);
     const d = await r.json();
+    if (node !== currentNode || view !== "node") return;   // the page moved on meanwhile: not this server's
     if (!r.ok) throw new Error(d.error || "no snapshot");
     lastData = d;
     renderMetrics(d);
@@ -669,7 +696,7 @@ function renderMetrics(d) {
 
   // memory
   if (d.mem) {
-    const m = d.mem, pct = m.total ? (m.used / m.total) * 100 : 0;
+    const m = d.mem, pct = m.total ? ((Number(m.used) || 0) / m.total) * 100 : 0;
     const swapPct = m.swapTotal ? (m.swapUsed / m.swapTotal) * 100 : 0;
     pushHist("mem", pct);
     const hc = HCLS[health(pct, 75, 90)];
@@ -689,16 +716,18 @@ function renderMetrics(d) {
 
   // cpu
   if (d.cpu) {
-    const c = d.cpu;
-    pushHist("cpu", c.usage);
-    $("#cpu-pct").textContent  = c.usage;
-    $("#cpu-pct").closest(".big").className = "big " + HCLS[health(c.usage, 70, 90)];
-    $("#cpu-bar").innerHTML    = meter(c.usage);
+    // usage and load are optional in a snapshot: a dash, and the panels below still draw
+    const c = d.cpu, usage = Number.isFinite(c.usage) ? c.usage : null;
+    const load = Array.isArray(c.load) && c.load.every(Number.isFinite) && c.load.length ? c.load : null;
+    if (usage !== null) pushHist("cpu", usage);
+    $("#cpu-pct").textContent  = usage === null ? "–" : usage;
+    $("#cpu-pct").closest(".big").className = "big " + HCLS[health(usage || 0, 70, 90)];
+    $("#cpu-bar").innerHTML    = meter(usage || 0);
     $("#cpu-spark").innerHTML = sparkSvg(hist.cpu);
-    const ratio = c.cores ? c.load[0] / c.cores : 0;
+    const ratio = c.cores && load ? load[0] / c.cores : 0;
     const lh = HL[health(ratio, 1, 2)];
-    $("#cpu-load").innerHTML = `<span class="${lh}">${c.load.map(x => x.toFixed(2)).join(" / ")}</span>`;
-    $("#cpu-loadn").textContent = c.cores ? ratio.toFixed(2) + " × " + c.cores : "—";
+    $("#cpu-load").innerHTML = `<span class="${lh}">${load ? load.map(x => x.toFixed(2)).join(" / ") : "–"}</span>`;
+    $("#cpu-loadn").textContent = c.cores && load ? ratio.toFixed(2) + " × " + c.cores : "—";
     $("#cpu-note").textContent = tr("cpu.threads", { n: c.cores });
     // an agent from before 5a sends no iowait: the row stays hidden
     $("#cpu-wait-row").classList.toggle("hidden", typeof c.iowait !== "number");
@@ -732,10 +761,11 @@ function renderMetrics(d) {
       const av = hist.temp.reduce((a, b) => a + b, 0) / hist.temp.length;
       $("#temp-range").textContent = tr("temp.rangeValue", { lo: fmtTemp(lo), hi: fmtTemp(hi), avg: fmtTemp(av) });
     }
-    const cores = (t.sensors || []).filter(s => /core/i.test(s.label));
+    const sensors = (t.sensors || []).map(s => ({ label: String(s.label || "–"), value: s.value }));
+    const cores = sensors.filter(s => /core/i.test(s.label));
     $("#temp-cores").textContent = cores.length
       ? cores.map(s => s.label.replace(/^Core /, "c") + " " + fmtTemp(s.value)).join("  ")
-      : (t.sensors || []).map(s => s.label + " " + fmtTemp(s.value)).join("  ");
+      : sensors.map(s => s.label + " " + fmtTemp(s.value)).join("  ");
   }
 
   // storage
@@ -836,7 +866,9 @@ function renderNetBars() {
   const n = netData;
   if (!n) return;
   $$(".nvtoggle").forEach(s => s.classList.toggle("on", s.dataset.v === netView));
-  const rows = (netView === "24h" ? n.hours : n.days) || [];
+  // vnStat's fields, each optional: a bar without them is empty, not "undefined"
+  const rows = ((netView === "24h" ? n.hours : n.days) || []).map(x => ({
+    title: String(x.title ?? ""), label: String(x.label ?? ""), rx: Number(x.rx) || 0, tx: Number(x.tx) || 0 }));
   const peak = Math.max(...rows.map(x => x.rx + x.tx), 1);
   $("#net-bars").innerHTML = rows.map(x =>
     `<span class="d" data-t="${esc(x.title)}" data-rx="${x.rx}" data-tx="${x.tx}">`
@@ -902,7 +934,8 @@ function renderDocker() {
     + (haveStats ? ` · ${fmtBytes(totMem)} · ${tr("svc.cpu", { pct: totCpu.toFixed(0) })}` : "")
     + (!isLocalView() ? " · " + tr("svc.hubOnly") : ctlAllowed ? "" : " · " + tr("svc.lanOnly"));
   $$(".svsort").forEach(s => s.classList.toggle("on", s.dataset.s === svcSort));
-  $("#docker-list").classList.toggle("ctl", ctlAllowed && isLocalView());
+  const ctl = ctlAllowed && isLocalView();
+  $("#docker-list").classList.toggle("ctl", ctl);
   const openNames = new Set($$(".svc.open", $("#docker-list")).map(el => el.dataset.name));
 
   const running = up.slice().sort((a, b) => svcSort === "cpu"
@@ -929,7 +962,8 @@ function renderDocker() {
       : name + `<span class="sstate">${esc(c.state)}</span>`;
     return `<div class="svc ${cpuClass(c.cpu)}${open}" data-name="${esc(c.name)}" `
       + `title="${esc(c.name)} — ${esc(c.status || "")}">`
-      + `<div class="svc-main">${main}</div>`
+      // with controls, the row is a button that shows them (a keyboard reaches it)
+      + (ctl ? `<button type="button" class="svc-main" aria-expanded="${open ? "true" : "false"}">${main}</button>` : `<div class="svc-main">${main}</div>`)
       + ctlButtons(c)
       + `</div>`;
   };
@@ -977,8 +1011,7 @@ async function containerAction(name, action, btn) {
   if (btn) { btn.disabled = true; }
   const verb = tr("svc.act." + action);   // the id is for the API; people read the word
   try {
-    const r = await fetch(`/__ctl/container/${encodeURIComponent(name)}/${action}${nodeQuery()}`, { method: "POST" });
-    const j = await r.json().catch(() => ({}));
+    const { r, j } = await postJson(`/__ctl/container/${encodeURIComponent(name)}/${action}${nodeQuery()}`);
     if (!r.ok) { toast(j.error || tr("svc.failedCode", { action: verb, status: r.status }), true); return; }
     toast(tr("svc.done", { name, action: verb }));
     refreshNow();                       // pick up the new state
@@ -1143,57 +1176,69 @@ function closeSettings() {
   applyLayout();
   $("#overlay").classList.remove("open");
 }
-/* ------------------------------------------------------------------ history, loaded on first use (spec 10.5) */
-let historyReady = null;
+/* ------------------------------------------------------------------ files loaded on first use (spec 10.5)
+   One promise per file, kept once it is set up. Any failure forgets it, so the next use
+   tries again: a file that never ran (offline, or the hub sent its login page because the
+   session ended) is asked for again; one that ran but whose setup failed only runs its
+   setup again, as its declarations would clash if it were added twice. */
+const lazy = {};
+function lazyScript(src, init) {
+  lazy[src] = lazy[src] || new Promise((ok, fail) => {
+    const setup = () => {
+      if (typeof window[init] !== "function") throw new Error(src);
+      window[init](); ok();
+    };
+    if (typeof window[init] === "function") return setup();
+    const s = document.createElement("script");
+    s.src = src;
+    s.onload = () => { try { setup(); } catch (e) { fail(e); } };
+    s.onerror = () => fail(new Error(src));
+    document.head.appendChild(s);
+  }).catch(e => { delete lazy[src]; throw e; });
+  return lazy[src];
+}
+
 function showHistory() {
   const panel = $("[data-panel=hist]");
   if (view !== "node" || !panel || panel.classList.contains("hidden")) return;
-  historyReady = historyReady || new Promise((ok, fail) => {
-    const s = document.createElement("script");
-    s.src = "js/history.js";
-    s.onload = () => (typeof initHistory === "function" ? (initHistory(), ok()) : fail(new Error("history.js")));
-    s.onerror = () => { historyReady = null; fail(new Error("history.js")); };
-    document.head.appendChild(s);
-  });
-  historyReady.then(() => loadHistory(), () => {});
+  lazyScript("js/history.js", "initHistory").then(() => loadHistory(), () => {});
 }
 
-/* ------------------------------------------------------------------ alerts, loaded on first use (spec 10.5) */
-let alertsReady = null;
 function openAlerts() {
-  alertsReady = alertsReady || new Promise((ok, fail) => {
-    const s = document.createElement("script");
-    s.src = "js/alerts.js";
-    s.onload = () => (typeof initAlerts === "function" ? (initAlerts(), ok()) : (alertsReady = null, fail(new Error("alerts.js"))));
-    s.onerror = () => { alertsReady = null; fail(new Error("alerts.js")); };
-    document.head.appendChild(s);
-  });
   $("#alerts-overlay").classList.add("open");
-  return alertsReady.then(() => loadAlerts(), () => { $("#alerts-body").textContent = tr("alerts.openFailed"); toast(tr("alerts.openFailed"), true); });
+  return lazyScript("js/alerts.js", "initAlerts").then(() => loadAlerts(),
+    () => { $("#alerts-body").textContent = tr("alerts.openFailed"); toast(tr("alerts.openFailed"), true); });
 }
 function closeAlerts() { $("#alerts-overlay").classList.remove("open"); }
 function loadAlertsIfOpen() {
   if ($("#alerts-overlay").classList.contains("open") && typeof loadAlerts === "function") loadAlerts();
 }
 
-let settingsReady = null;
 function openSettings() {
-  settingsReady = settingsReady || new Promise((ok, fail) => {
-    const s = document.createElement("script");
-    s.src = "js/settings.js";
-    // a file that loads but sets nothing up (the hub sent its login page because the session
-    // ended, or the hub was upgraded under this page) is not appended again: reload
-    s.onload = () => {
-      try {
-        if (typeof initSettings !== "function") throw new Error("settings.js did not load");
-        initSettings(); ok();
-      } catch (e) { fail(e); }
-    };
-    s.onerror = () => { settingsReady = null; fail(new Error("settings.js")); };
-    document.head.appendChild(s);
-  });
-  return settingsReady.then(() => showSettings(),
+  return lazyScript("js/settings.js", "initSettings").then(() => showSettings(),
     () => toast(tr("set.openFailed"), true));
+}
+
+/* ------------------------------------------------------------------ keys */
+function onKey(e) {
+  if (["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName)) return;
+  if ($("#confirm-overlay").classList.contains("open")) {
+    if (e.key === "Escape") closeConfirm(false);
+    // a focused cancel or close answers Enter itself: only the page or confirm confirms
+    if (e.key === "Enter" && (e.target === document.body || e.target.id === "confirm-yes")) { e.preventDefault(); closeConfirm(true); }
+    return;
+  }
+  if ($("#alerts-overlay").classList.contains("open")) {
+    if (e.key === "a" || e.key === "Escape") closeAlerts();
+    return;
+  }
+  if (e.key === "s") { e.preventDefault(); $("#overlay").classList.contains("open") ? closeSettings() : openSettings(); }
+  if (e.key === "t") toggleTheme();
+  if (e.key === "y") toggleStyle();
+  if (e.key === "r") { e.preventDefault(); refreshNow(); }
+  if (e.key === "f" && fleetNodes.length > 1) location.hash = "#fleet";
+  if (e.key === "a") { e.preventDefault(); $("#alerts-overlay").classList.contains("open") ? closeAlerts() : openAlerts(); }
+  if (e.key === "Escape") { closeSettings(); closeAlerts(); $("#logs-overlay").classList.remove("open"); }
 }
 
 /* ------------------------------------------------------------------ boot */
@@ -1228,7 +1273,7 @@ function openSettings() {
   $("#settings-close").onclick = closeSettings;
   $("#btn-theme").onclick = toggleTheme;
   $("#btn-style").onclick = toggleStyle;
-  $("#btn-refresh").onclick = refreshNow;
+  $("#btn-refresh").onclick = () => refreshNow();
   $("#svc-more").onclick = () => { svcExpanded = !svcExpanded; renderDocker(); };
   $$(".svsort").forEach(s => s.onclick = () => { svcSort = s.dataset.s; renderDocker(); });
   $("#overlay").onclick = e => { if (e.target === $("#overlay")) closeSettings(); };
@@ -1254,11 +1299,15 @@ function openSettings() {
     }
     // click the row (not a link) to reveal / hide its controls
     if (e.target.closest("a")) return;
-    const main = e.target.closest(".svc-main");
-    if (main && ctlAllowed) {
+    const main = e.target.closest("button.svc-main");
+    if (main) {
       const row = main.parentElement, wasOpen = row.classList.contains("open");
-      $$(".svc.open", $("#docker-list")).forEach(el => el.classList.remove("open"));
-      row.classList.toggle("open", !wasOpen);   // one open at a time
+      for (const el of $$(".svc", $("#docker-list"))) {   // one open at a time
+        const open = el === row && !wasOpen;
+        el.classList.toggle("open", open);
+        const b = $("button.svc-main", el);
+        if (b) b.setAttribute("aria-expanded", String(open));
+      }
     }
   });
   $("#logs-close").onclick = () => $("#logs-overlay").classList.remove("open");
@@ -1292,23 +1341,5 @@ function openSettings() {
   // logging out leaves no copy of the page behind
   $(".logout-form").addEventListener("submit", () => { if (window.caches) caches.keys().then(keys => keys.forEach(k => caches.delete(k))); });
 
-  document.addEventListener("keydown", e => {
-    if (["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName)) return;
-    if ($("#confirm-overlay").classList.contains("open")) {
-      if (e.key === "Escape") closeConfirm(false);
-      if (e.key === "Enter") { e.preventDefault(); closeConfirm(true); }
-      return;
-    }
-    if ($("#alerts-overlay").classList.contains("open")) {
-      if (e.key === "a" || e.key === "Escape") closeAlerts();
-      return;
-    }
-    if (e.key === "s") { e.preventDefault(); $("#overlay").classList.contains("open") ? closeSettings() : openSettings(); }
-    if (e.key === "t") toggleTheme();
-    if (e.key === "y") toggleStyle();
-    if (e.key === "r") { e.preventDefault(); refreshNow(); }
-    if (e.key === "f" && fleetNodes.length > 1) location.hash = "#fleet";
-    if (e.key === "a") { e.preventDefault(); $("#alerts-overlay").classList.contains("open") ? closeAlerts() : openAlerts(); }
-    if (e.key === "Escape") { closeSettings(); closeAlerts(); $("#logs-overlay").classList.remove("open"); }
-  });
+  document.addEventListener("keydown", onKey);
 })();

@@ -271,7 +271,7 @@ test("settings: notifications need HTTPS (with the guide), a browser that can, p
   key.generateKeys();
   const reg = { pushManager: { getSubscription: async () => sub,
     subscribe: async (o) => { sub = { endpoint: "https://push.example/1", o, toJSON: () => ({ endpoint: "https://push.example/1", keys: { p256dh: "p", auth: "a" } }), unsubscribe: async () => { sub = null; } }; return sub; } } };
-  const env = (o) => pageScope(["pushSupport", "deviceLabel", "pushSub", "drawPush", "enablePush", "disablePush", "endpointId", "alertWhenOr"], {
+  const env = (o) => pageScope(["pushSupport", "deviceLabel", "pushSub", "drawPush", "enablePush", "disablePush", "endpointId", "postJson", "getJson"], {
     $, toast: (m, err) => toasts.push([m, !!err]), atob: (s) => Buffer.from(s, "base64").toString("binary"),
     b64uBytes: (s) => Uint8Array.from(Buffer.from(s, "base64url")),
     // the hub lists a device once it subscribed, until it unsubscribes
@@ -320,7 +320,7 @@ test("settings: a subscription the hub does not know shows as off; the hub's dev
   const reg = { pushManager: { getSubscription: async () => sub } };
   const subtle = { digest: async (alg, data) => require("node:crypto").createHash("sha256").update(Buffer.from(data)).digest() };
   const mine = require("node:crypto").createHash("sha256").update(sub.endpoint).digest("hex").slice(0, 12);
-  const env = (nav) => pageScope(["pushSupport", "pushSub", "drawPush", "removeDevice", "endpointId", "alertWhenOr"], {
+  const env = (nav) => pageScope(["pushSupport", "pushSub", "drawPush", "removeDevice", "endpointId", "postJson", "getJson"], {
     $, toast() {}, esc: (x) => String(x), alertWhen: () => "Oct 11", crypto: { subtle }, TextEncoder,
     fetch: async (url, opt) => { if (opt) { sent.push([url, JSON.parse(opt.body)]); devices = []; } return { ok: true, json: async () => ({ publicKey: "k", devices }) }; },
     window: { isSecureContext: true, PushManager: function () {} }, navigator: nav, Notification: { permission: "granted" }, setTimeout });
@@ -380,7 +380,7 @@ test("the fleet comes back when the hub does, after the app started offline", as
   const s = pageScope(["loadNodes"], {
     fetch: async () => ({ ok: true, json: async () => [{ id: "nodeaaaaaaaa", local: true }, { id: "nodebbbbbbbb" }] }),
     fleetNodes: [], localNode: null, nodesAt: 0, location: { hash: "" },
-    renderTabs() {}, renderAlertCount() {}, route() { calls.push("route"); } });
+    renderTabs() {}, renderAlertCount() {}, route() { calls.push("route"); }, renderFleetIfShown() { calls.push("fleet"); } });
   await s.loadNodes();
-  assert.deepStrictEqual(calls, ["route"], "two servers where there were none: the fleet view");
+  assert.deepStrictEqual(calls, ["route", "fleet"], "two servers where there were none: the fleet view, drawn at once");
 });

@@ -27,7 +27,11 @@ function importSettings(text) {
   const plain = o => Object.fromEntries(Object.entries(o).filter(([k]) => !UNSAFE.includes(k))
     .map(([k, v]) => [k, kindOf(v) === "object" ? plain(v) : v]));
   const words = v => (Array.isArray(v) ? v.filter(x => typeof x === "string") : undefined);
+  // a list of places or clocks keeps only the entries the panels can draw
+  const entries = (list, ok) => list.filter(x => kindOf(x) === "object" && ok(x)).map(plain);
   const clean = {
+    weather: w => entries(w, x => typeof x.name === "string" && Number.isFinite(x.latitude) && Number.isFinite(x.longitude)),
+    clocks: c => entries(c, x => typeof x.label === "string" && typeof x.tz === "string"),
     fleet: f => Object.fromEntries(Object.entries(f).map(([k, v]) =>
       [k, ["pinned", "hidden", "card"].includes(k) ? words(v) : k === "sort" && typeof v === "string" ? v
         : k === "group" && typeof v === "boolean" ? v : undefined]).filter(([, v]) => v !== undefined)),
@@ -84,9 +88,8 @@ async function saveServer(row) {
   const body = {};
   if (!managed.includes("name")) body.name = $(".srv-name", row).value;
   if (!managed.includes("tags")) body.tags = $(".srv-tags", row).value.split(/[\s,]+/).map(t => t.toLowerCase()).filter(Boolean);
-  const r = await fetch(`/__ctl/node/${row.dataset.id}`, { method: "POST",
-    headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-  const j = await r.json().catch(() => ({}));
+  let r, j;
+  try { ({ r, j } = await postJson(`/__ctl/node/${row.dataset.id}`, body)); } catch (e) { return toast(tr("set.srvNotSaved"), true); }
   if (!r.ok) return toast(j.error || tr("set.srvNotSaved"), true);
   toast(tr("set.srvSaved"));
   await loadNodes();
@@ -96,8 +99,8 @@ async function revokeServer(row) {
   const ok = await confirmDialog(tr("set.revokeQ", { name }), { title: tr("set.revokeTitle"), yes: tr("set.srvRevoke"), danger: true,
     note: tr("set.revokeNote") });
   if (!ok) return;
-  const r = await fetch(`/__ctl/node/${row.dataset.id}/revoke`, { method: "POST" });
-  const j = await r.json().catch(() => ({}));
+  let r, j;
+  try { ({ r, j } = await postJson(`/__ctl/node/${row.dataset.id}/revoke`)); } catch (e) { return toast(tr("set.revokeFailed"), true); }
   if (!r.ok) return toast(j.error || tr("set.revokeFailed"), true);
   toast(tr("set.revoked", { name }));
   await loadNodes();
@@ -168,7 +171,7 @@ async function endpointId(endpoint) {
 }
 async function removeDevice(id) {
   try {
-    await fetch("/__ctl/push/unsubscribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ endpoint: id }) });
+    await postJson("/__ctl/push/unsubscribe", { endpoint: id });
   } catch (e) { toast(tr("push.failed"), true); }
   await drawPush();
 }
@@ -180,9 +183,9 @@ async function drawPush() {
   if (s === "https") { $("#push-msg").textContent = tr("push.needHttps"); return; }
   if (s !== "ok") { $("#push-msg").textContent = tr("push.unsupported"); return; }
   if (Notification.permission === "denied") { $("#push-msg").textContent = tr("push.denied"); return; }
-  let sub = null, info = null;
+  let sub = null;
   try { sub = (await pushSub()).sub; } catch (e) { $("#push-msg").textContent = tr("push.unsupported"); return; }
-  try { info = await (await fetch("/__ctl/push")).json(); } catch (e) { info = null; }
+  info = await getJson("/__ctl/push");
   const devices = info && Array.isArray(info.devices) ? info.devices : [];
   // on only when the hub lists this browser's subscription too (keys renewed, a device gone:
   // off, so "enable" makes a new one)
@@ -191,23 +194,22 @@ async function drawPush() {
   $("#push-msg").textContent = on ? tr("push.onHere") : tr("push.offHere");
   $("#push-on").classList.toggle("hidden", on);
   $("#push-off").classList.toggle("hidden", !on);
-  $("#push-devices").innerHTML = devices.map(d => `<div class="pushdev"><span>${esc(d.label || "?")} · ${esc(d.service)} · ${esc(alertWhenOr(d.created))}`
+  $("#push-devices").innerHTML = devices.map(d => `<div class="pushdev"><span>${esc(d.label || "?")} · ${esc(d.service)} · ${esc(alertWhen(d.created))}`
     + `${d.id === mine ? " " + esc(tr("push.thisDevice")) : ""}</span><button data-device="${esc(d.id)}">${esc(tr("push.remove"))}</button></div>`).join("");
 }
-// a date as the alerts view writes it (alerts.js may not be loaded yet)
-function alertWhenOr(t) { return typeof alertWhen === "function" ? alertWhen(t) : new Date(t).toLocaleDateString(); }
 async function enablePush() {
   try {
     if (await Notification.requestPermission() !== "granted") { $("#push-msg").textContent = tr("push.denied"); return; }
-    const info = await (await fetch("/__ctl/push")).json();
+    // the hub's key first: without it the subscription this browser has stays
+    const info = await getJson("/__ctl/push");
+    if (!info || typeof info.publicKey !== "string") throw new Error("no key");
     const { reg, sub: old } = await pushSub();
     if (old) {   // made with keys the hub may no longer have: renew, and the hub forgets the old one
-      await fetch("/__ctl/push/unsubscribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ endpoint: old.endpoint }) }).catch(() => {});
+      await postJson("/__ctl/push/unsubscribe", { endpoint: old.endpoint }).catch(() => {});
       await old.unsubscribe();
     }
     const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uBytes(info.publicKey) });
-    const r = await fetch("/__ctl/push/subscribe", { method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ subscription: sub.toJSON(), label: deviceLabel() }) });
+    const { r } = await postJson("/__ctl/push/subscribe", { subscription: sub.toJSON(), label: deviceLabel() });
     if (!r.ok) throw new Error(String(r.status));
     toast(tr("push.enabled"));
   } catch (e) { toast(tr("push.failed"), true); }
@@ -217,7 +219,7 @@ async function disablePush() {
   try {
     const { sub } = await pushSub();
     if (sub) {
-      await fetch("/__ctl/push/unsubscribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ endpoint: sub.endpoint }) });
+      await postJson("/__ctl/push/unsubscribe", { endpoint: sub.endpoint });
       await sub.unsubscribe();
     }
   } catch (e) { toast(tr("push.failed"), true); }
@@ -233,13 +235,12 @@ async function saveAccount() {
   const password = $("#acct-new").value;
   if (password !== $("#acct-new2").value) { msg.textContent = tr("set.loginDiffer"); return; }
   let r, d;
-  try {
-    r = await fetch("/__ctl/account", {
-      method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ current: $("#acct-current").value, user, password }),
-    });
-    d = await r.json();
-  } catch (e) { msg.textContent = tr("set.loginUnreachable"); return; }
+  try { ({ r, j: d } = await postJson("/__ctl/account", { current: $("#acct-current").value, user, password })); }
+  catch (e) { msg.textContent = tr("set.loginUnreachable"); return; }
+  // the session ended (the login page came back), or a proxy says the hub is gone
+  const state = hubStateOf(r);
+  if (state === "login") { msg.textContent = tr("status.loggedOut"); return; }
+  if (state === "down") { msg.textContent = tr("set.loginUnreachable"); return; }
   if (!r.ok) { msg.textContent = d.error || tr("set.loginNotSaved"); return; }
   whoUser = d.user;
   ["#acct-current", "#acct-new", "#acct-new2"].forEach(sel => { $(sel).value = ""; });
@@ -249,10 +250,7 @@ async function saveAccount() {
 /* panels: order (drag, or the up and down buttons) is shared; which panels show
    and their sizes can be one server's own (spec 10.4) */
 let dragPanel = null;
-function editedSet() {
-  if (panelFor === "all") return panelSet(null);
-  return panelSet(panelFor);
-}
+const editedSet = () => panelSet(panelFor === "all" ? null : panelFor);
 // a server's own set starts as a copy of the shared one, on its first change
 function ownSet() {
   if (panelFor === "all") return panelSet(null);
@@ -285,12 +283,12 @@ function drawPanelCfg() {
       <label><input type="checkbox" data-vis ${on ? "checked" : ""}> <span>${esc(tr("set.panelShow"))}</span></label>
     </div>`;
   }).join("");
-  const move = (p, by) => {
-    const from = cfg.panelOrder.indexOf(p), to = from + by;
-    if (from < 0 || to < 0 || to >= cfg.panelOrder.length) return;
+  const reorder = (from, to) => {
+    if (from < 0 || to < 0 || to >= cfg.panelOrder.length || from === to) return;
     cfg.panelOrder.splice(to, 0, cfg.panelOrder.splice(from, 1)[0]);
     drawPanelCfg();
   };
+  const move = (p, by) => { const from = cfg.panelOrder.indexOf(p); if (from >= 0) reorder(from, from + by); };
   $$(".pcf", host).forEach(row => {
     row.ondragstart = e => {
       if (orderManaged) return;
@@ -301,10 +299,7 @@ function drawPanelCfg() {
     row.ondrop = e => {
       e.preventDefault(); row.classList.remove("drag-over");
       if (orderManaged) return;
-      const from = cfg.panelOrder.indexOf(dragPanel), to = cfg.panelOrder.indexOf(row.dataset.p);
-      if (from < 0 || to < 0 || from === to) return;
-      cfg.panelOrder.splice(to, 0, cfg.panelOrder.splice(from, 1)[0]);
-      drawPanelCfg();
+      reorder(cfg.panelOrder.indexOf(dragPanel), cfg.panelOrder.indexOf(row.dataset.p));
     };
     row.querySelector("[data-up]").onclick = () => move(row.dataset.p, -1);
     row.querySelector("[data-down]").onclick = () => move(row.dataset.p, 1);
@@ -325,13 +320,13 @@ function drawPanelCfg() {
 function drawWeatherCfg() {
   $("#cfg-weather").innerHTML = (cfg.weather || []).map((l, i) =>
     `<div class="item"><span class="txt">${esc(l.name)} <span class="muted">(${(+l.latitude).toFixed(2)}, ${(+l.longitude).toFixed(2)})</span></span>
-     <span class="rm" data-wxrm="${i}">x</span></div>`).join("") || `<span class="muted">${esc(tr("set.none"))}</span>`;
+     <button type="button" class="rm" data-wxrm="${i}" aria-label="${esc(tr("set.remove", { name: l.name }))}">x</button></div>`).join("") || `<span class="muted">${esc(tr("set.none"))}</span>`;
   $$("[data-wxrm]").forEach(b => b.onclick = () => { cfg.weather.splice(+b.dataset.wxrm, 1); drawWeatherCfg(); });
 }
 function drawClockCfg() {
   $("#cfg-clocks").innerHTML = (cfg.clocks || []).map((c, i) =>
     `<div class="item"><span class="txt">${esc(c.label)} <span class="muted">${esc(c.tz)}</span></span>
-     <span class="rm" data-clkrm="${i}">x</span></div>`).join("") || `<span class="muted">${esc(tr("set.none"))}</span>`;
+     <button type="button" class="rm" data-clkrm="${i}" aria-label="${esc(tr("set.remove", { name: c.label }))}">x</button></div>`).join("") || `<span class="muted">${esc(tr("set.none"))}</span>`;
   $$("[data-clkrm]").forEach(b => b.onclick = () => { cfg.clocks.splice(+b.dataset.clkrm, 1); drawClockCfg(); });
 }
 
@@ -349,9 +344,9 @@ async function wxSearch() {
         country: x.country || "", latitude: +x.latitude, longitude: +x.longitude,
       }));
     $("#wx-results").innerHTML = res.length
-      ? res.map((x, i) => `<div data-i="${i}">${esc(x.name)} <span class="muted">· ${esc(x.country)}</span></div>`).join("")
+      ? res.map((x, i) => `<button type="button" data-i="${i}">${esc(x.name)} <span class="muted">· ${esc(x.country)}</span></button>`).join("")
       : `<span class="muted">${esc(tr("set.wxNoMatch"))}</span>`;
-    $$("#wx-results div[data-i]").forEach(el => el.onclick = () => {
+    $$("#wx-results button[data-i]").forEach(el => el.onclick = () => {
       const { name, latitude, longitude } = res[+el.dataset.i];
       cfg.weather.push({ name, latitude, longitude });
       $("#wx-results").innerHTML = ""; $("#wx-search").value = "";
@@ -370,11 +365,12 @@ async function saveSettings() {
     cfg.mode = currentMode();
     cfg.density = currentDensity();
   }
-  const was = !!cfg.kiosk;
+  const was = !!cfg.kiosk, wasSec = cfg.kioskSec;
   cfg.kiosk = $("#cfg-kiosk").checked;
   // whoever turns kiosk on for everyone keeps the controls in this browser
   if (cfg.kiosk && !was && lsGet("kiosk") === null) lsSet("kiosk", "0");
   cfg.kioskSec = clamp(+$("#cfg-kiosksec").value || 20, 5, 600);
+  if (cfg.kiosk !== was || cfg.kioskSec !== wasSec) { applyAppearanceDefaults(); startKiosk(); }
   cfg.units = Object.fromEntries(Object.keys(UNIT_CHOICES).map((k) => [k, $("#cfg-u-" + k).value]));
   const form = readServersForm(), drawn = $$("#cfg-servers .srv").length > 0, prev = cfg.fleet || {};
   cfg.fleet = {
@@ -396,12 +392,8 @@ async function saveSettings() {
   const { favicon, ...rest } = cfg;   // put favicon last so config.json stays readable
   const payload = { ...rest, favicon };
   try {
-    const r = await fetch("/__ctl/config", {
-      method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify(payload),
-    });
+    const { r, j } = await postJson("/__ctl/config", payload);
     if (r.ok) { lsDel("cfg"); toast(tr("set.saved")); return; }
-    const j = await r.json().catch(() => ({}));
     saveConfig(); toast(j.error ? tr("set.savedLocalWhy", { error: j.error }) : tr("set.savedLocal"));
   } catch (e) {
     saveConfig(); toast(tr("set.savedLocal"));
@@ -439,6 +431,7 @@ function initSettings() {
   $("#cfg-reset").onclick = () => {
     lsDel("cfg");
     cfg = structuredClone(DEFAULTS);
+    applyManaged(); fixPanelOrder();
     applyBranding(); openSettings(); renderClocks(); applyLayout(); renderWeather(true); startLoop();
   };
   $("#cfg-export").onclick = () => {
@@ -457,7 +450,7 @@ function initSettings() {
     if (!r.ok) return toast(r.error, true);
     if (!beforeImport) beforeImport = cfg;
     cfg = deepMerge(structuredClone(DEFAULTS), r.cfg);
-    fixPanelOrder();
+    applyManaged(); fixPanelOrder();
     openSettings();
     toast(r.skipped.length ? tr("set.importedSkipped", { keys: r.skipped.join(", ") }) : tr("set.imported"));
   };
