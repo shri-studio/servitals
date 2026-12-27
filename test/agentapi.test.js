@@ -438,6 +438,8 @@ test("alert channels: saved from the page with secrets masked; an alert reaches 
       assert.deepStrictEqual((await get()).channels, []);
       const ch = { id: "ch_w", type: "webhook", name: "hook", min: "warning", on: true, config: { url } };
       assert.strictEqual((await save({ channels: [ch] })).status, 200);
+      // the log line comes through the hub's stdout pipe, which may lag the answer
+      for (let i = 0; i < 50 && !/event=alert\.channels_saved/.test(hub.logs()); i++) await new Promise((r) => setTimeout(r, 20));
       assert.match(hub.logs(), /event=alert\.channels_saved/);
       assert.deepStrictEqual((await get()).channels[0].config, { url: "********" }, "a webhook URL is a secret");
       assert.strictEqual(fs.statSync(path.join(hub.dataDir, "alerts", "channels.json")).mode & 0o777, 0o600);
