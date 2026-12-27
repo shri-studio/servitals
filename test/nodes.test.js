@@ -5,13 +5,22 @@ const assert = require("node:assert");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { createNodeStore, newNodeId, localAgentEnv } = require("../hub/lib/nodes");
+const { createNodeStore, newNodeId, localAgentEnv, NAME } = require("../hub/lib/nodes");
 
 const tmpfile = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), "sv-nodes-")), "nodes.json");
 const bumpMtime = (f) => fs.utimesSync(f, new Date(), new Date(Date.now() + 5000));
 
 test("node ids are 12 base32 characters", () => {
   for (let i = 0; i < 50; i++) assert.match(newNodeId(), /^[a-z2-7]{12}$/);
+});
+
+test("names refuse control, bidi override and zero-width characters; other Unicode is fine", () => {
+  for (const ok of ["nas", "büro-server", "サーバー", "my box (2)", "x".repeat(64)]) assert.ok(NAME.test(ok), ok);
+  for (const bad of ["", "x".repeat(65), "a\u0007b", "a\u007fb", "a\u0085b", "evil\u202Etxt.exe", "a\u2066b\u2069", "a\u200Fb",
+                     "a\u061Cb", "a\u200Bb", "a\u200Db", "a\u2060b", "\uFEFFnas"]) {
+    assert.ok(!NAME.test(bad), JSON.stringify(bad));
+  }
+  assert.throws(() => createNodeStore(tmpfile()).check("nas\u202E"), /name: 1-64 printable characters/);
 });
 
 test("ensureLocal creates one local node, once, in a private file", () => {

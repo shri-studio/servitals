@@ -11,7 +11,9 @@ const { writeFileAtomic } = require("./fsutil");
 
 const B32 = "abcdefghijklmnopqrstuvwxyz234567";
 const NODE_ID = /^[a-z2-7]{12}$/;
-const NAME = /^[^\u0000-\u001f\u007f]{1,64}$/;
+// printable: no control characters (C0, DEL, C1), no bidi marks or overrides (a name
+// that reads backwards) and no zero-width characters (two names that look alike)
+const NAME = /^[^\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]{1,64}$/;
 const TAG = /^[a-z0-9][a-z0-9._-]{0,31}$/;
 const newNodeId = () => [...crypto.randomBytes(12)].map((b) => B32[b & 31]).join("");
 
