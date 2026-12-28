@@ -89,3 +89,19 @@ test("a broken nodes.json stops the gateway instead of replacing the nodes", asy
   assert.match(r.logs, /nodes\.unreadable/);
   assert.strictEqual(fs.readFileSync(path.join(dir, "nodes.json"), "utf8"), "{ not json");
 });
+
+test("writeFileAtomic never writes through a link planted at its temp name, even in a race", () => {
+  const fs2 = require("node:fs"), path2 = require("node:path");
+  const dir = tmp("sv-atomic-");
+  const file = path2.join(dir, "nodes.json"), target = path2.join(dir, "target");
+  // an attacker that re-plants the link right after any unlink of a temp name
+  const realUnlink = fs2.unlinkSync;
+  fs2.unlinkSync = (p) => { realUnlink(p); if (String(p).startsWith(file + ".")) fs2.symlinkSync(target, p); };
+  try {
+    fs2.symlinkSync(target, `${file}.${process.pid}.tmp`);
+    writeFileAtomic(file, "secret\n", 0o600);
+  } finally { fs2.unlinkSync = realUnlink; }
+  assert.strictEqual(fs2.existsSync(target), false, "nothing written through the link");
+  assert.strictEqual(fs2.readFileSync(file, "utf8"), "secret\n");
+  assert.strictEqual(fs2.statSync(file).mode & 0o777, 0o600);
+});
