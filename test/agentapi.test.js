@@ -556,6 +556,37 @@ test("Web Push: a browser subscribes, gets a channel, receives an alert it can d
   } finally { service.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("alert rules and channels: a save from a stale copy is refused 409 with the current revision; a fresh one or none is kept", async () => {
+  await withHub(async (hub) => {
+    const cookie = cookieFrom(await login(hub.port));
+    const get = async (p) => JSON.parse((await request(hub.port, { path: p, headers: { cookie } })).body);
+    const save = (p, b) => ctlPost(hub.port, cookie, p, JSON.stringify(b));
+    const ch = (name) => ({ channels: [{ id: "ch_w", type: "webhook", name, min: "warning", on: true, config: { url: "http://127.0.0.1:9/h" } }] });
+    for (const [p, body, other, read] of [
+      ["/__ctl/alerts/rules", { rules: [{ id: "memory", threshold: 80 }] }, { rules: [{ id: "memory", threshold: 70 }] }, (d) => d.saved.rules],
+      ["/__ctl/alerts/channels", ch("one"), ch("two"), (d) => d.channels.map((c) => c.name)],
+    ]) {
+      const r0 = (await get(p)).rev;
+      assert.match(r0, /^[0-9a-f]{12}$/, p);
+      // two tabs load the same revision; the first save wins and gets a new one
+      const first = await save(p, { ...body, rev: r0 });
+      assert.strictEqual(first.status, 200, p);
+      const r1 = JSON.parse(first.body).rev;
+      assert.ok(r1 && r1 !== r0, `${p}: a new revision`);
+      assert.strictEqual((await get(p)).rev, r1, `${p}: the one GET shows`);
+      const kept = read(await get(p));
+      // the second, from the copy loaded before, is refused and changes nothing
+      const stale = await save(p, { ...other, rev: r0 });
+      assert.deepStrictEqual([stale.status, JSON.parse(stale.body)], [409, { error: "changed since it was loaded", rev: r1 }], p);
+      assert.deepStrictEqual(read(await get(p)), kept, `${p}: not overwritten`);
+      // a save without a revision (an older page, a script) is kept as before
+      const none = await save(p, other);
+      assert.strictEqual(none.status, 200, p);
+      assert.notStrictEqual(JSON.parse(none.body).rev, r1, p);
+    }
+  });
+});
+
 test("alert rules and channels: a body over the limit is 413 too large, not invalid json", async () => {
   await withHub(async (hub) => {
     const cookie = cookieFrom(await login(hub.port));

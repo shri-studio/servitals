@@ -115,7 +115,9 @@ async function muteAlert(kind, id, ms) {
 // severity, on, scope ("", "node:<id>", "tag:<tag>"), sub, overrides: [{ who, threshold, off }] }
 // seq: each load's number; an answer for an older one is dropped
 // saving: a save on its way; a tab switch meanwhile keeps the rows being saved
-const rulesState = { defaults: [], metrics: [], rows: [], dirty: false, seq: 0, saving: false };
+// rev: the revision loaded, sent back with a save; conflict: a save refused because another
+// tab or browser saved since (409), shown until the current version is loaded
+const rulesState = { defaults: [], metrics: [], rows: [], dirty: false, seq: 0, saving: false, rev: "", conflict: false };
 const YESNO = ["reboot_required", "container.down"];   // true or false: no threshold to set
 const USUAL = { "disk.used": 90, mem: 90, cpu: 95, temp: 85 };   // a new metric's threshold (counts and yes-no: 1)
 const metricLabel = m => tr("alert.metric." + String(m).replace(/[._]([a-z])/g, (x, c) => c.toUpperCase()));
@@ -183,10 +185,30 @@ function rulesTargets() {
 const opts = (list, cur) => list.map(([v, l]) => `<option value="${esc(v)}"${v === cur ? " selected" : ""}>${esc(l)}</option>`).join("");
 const numVal = v => (v === null || v === undefined || Number.isNaN(v) ? "" : esc(String(v)));
 
+// a save refused as made from a stale copy: say so, with the way to the current version
+const conflictHtml = st => (st.conflict
+  ? `<p class="warn">${esc(tr("edit.conflict"))} <button data-act="revert">${esc(tr("edit.reload"))}</button></p>` : "");
+// what a save sends: the file and, if the hub gave one, the revision it was loaded at
+const withRev = (file, st) => (st.rev ? { ...file, rev: st.rev } : file);
+// a save's answer: the new revision kept, a 409 marked as a conflict
+function savedRev(st, r, j) {
+  if (r.status === 409) throw Object.assign(new Error(tr("edit.conflict")), { conflict: true });
+  if (!r.ok) throw new Error(j.error || String(r.status));
+  if (typeof j.rev === "string") st.rev = j.rev;
+}
+// a failed save: the edits stay, still to save; a conflict is drawn until a reload
+function saveFailed(st, e, failed, draw) {
+  st.dirty = true;
+  if (!e.conflict) { toast(failed, true); return; }
+  st.conflict = true;
+  draw();
+  toast(e.message, true);
+}
+
 function rulesHtml(rows) {
   const targets = rulesTargets();
   const known = w => targets.some(([v]) => v === w) ? targets : [...targets, [w, w.replace(/^(node|tag):/, "")]];
-  let h = (rulesState.ignored ? `<p class="warn">${esc(tr("rules.ignored", { error: rulesState.ignored }))}</p>` : "")
+  let h = conflictHtml(rulesState) + (rulesState.ignored ? `<p class="warn">${esc(tr("rules.ignored", { error: rulesState.ignored }))}</p>` : "")
     + `<p class="hint">${esc(tr("rules.intro"))}</p>`;
   h += rows.map((r, i) => {
     const yesno = YESNO.includes(r.metric), offline = r.metric === "offline";
@@ -264,7 +286,8 @@ async function loadRules(force) {
   rulesState.metrics = Array.isArray(d.metrics) ? d.metrics : [];
   rulesState.rows = rulesRows(d.saved, d.defaults);
   rulesState.ignored = typeof d.ignored === "string" ? d.ignored : "";
-  rulesState.dirty = false;
+  rulesState.rev = typeof d.rev === "string" ? d.rev : "";
+  rulesState.dirty = rulesState.conflict = false;
   drawRules();
 }
 
@@ -273,14 +296,14 @@ async function saveRules() {
   rulesState.dirty = false;   // set again by any change made while it saves
   rulesState.saving = true;
   try {
-    const { r, j } = await postJson("/__ctl/alerts/rules", rulesFile(rulesState.rows, rulesState.defaults))
+    const { r, j } = await postJson("/__ctl/alerts/rules", withRev(rulesFile(rulesState.rows, rulesState.defaults), rulesState))
       .finally(() => { rulesState.saving = false; });
-    if (!r.ok) throw new Error(j.error || String(r.status));
+    savedRev(rulesState, r, j);
     toast(tr("rules.saved"));
     // edits made while it saved stay; the next save sends them
     if (!rulesState.dirty) await loadRules(true);
     loadAlerts();
-  } catch (e) { rulesState.dirty = true; toast(tr("rules.saveFailed", { error: e.message }), true); }
+  } catch (e) { saveFailed(rulesState, e, tr("rules.saveFailed", { error: e.message }), drawRules); }
 }
 
 // a click on the editor's buttons: change the rows, then draw them again
@@ -305,7 +328,7 @@ function rulesAction(act, i, j) {
 
 /* ------------------------------------------------------------------ the channels */
 // rows: { id, type, name, min, on, digest, config: { key: value } }; secrets come as ********
-const chState = { types: {}, status: {}, rows: [], quiet: null, digestAt: "07:00", dirty: false, seq: 0, saving: false };
+const chState = { types: {}, status: {}, rows: [], quiet: null, digestAt: "07:00", dirty: false, seq: 0, saving: false, rev: "", conflict: false };
 
 function chRows(v) {
   return (Array.isArray(v.channels) ? v.channels : []).map(c => ({ id: c.id, type: c.type, name: c.name, min: c.min, on: c.on !== false,
@@ -324,7 +347,7 @@ function chStatus(s) {
 
 function chHtml() {
   const q = chState.quiet;
-  let h = (chState.ignored ? `<p class="warn">${esc(tr("ch.ignored", { error: chState.ignored }))}</p>` : "")
+  let h = conflictHtml(chState) + (chState.ignored ? `<p class="warn">${esc(tr("ch.ignored", { error: chState.ignored }))}</p>` : "")
     + `<p class="hint">${esc(tr("ch.intro"))}</p><div class="rline cglobal">`
     + `<label><input type="checkbox" data-q="on"${q ? " checked" : ""}> ${esc(tr("ch.quiet"))}</label>`
     + `<label>${esc(tr("ch.quietFrom"))} <input type="time" data-q="from" value="${esc((q || chState.lastQuiet || {}).from || "23:00")}"${q ? "" : " disabled"}></label>`
@@ -386,7 +409,7 @@ async function loadChannels(force) {
   if (seq !== chState.seq || chState.dirty) return;
   if (!d || !Array.isArray(d.channels)) { $("#channels-body").innerHTML = `<div class="muted">${esc(tr("ch.loadFailed"))}</div>`; return; }
   Object.assign(chState, { types: d.types || {}, status: d.status || {}, rows: chRows(d), quiet: d.quiet || null, digestAt: d.digestAt || "07:00", dirty: false,
-    ignored: typeof d.ignored === "string" ? d.ignored : "" });
+    ignored: typeof d.ignored === "string" ? d.ignored : "", rev: typeof d.rev === "string" ? d.rev : "", conflict: false });
   drawChannels();
 }
 
@@ -395,13 +418,13 @@ async function saveChannels() {
   chState.dirty = false;   // set again by any change made while it saves
   chState.saving = true;
   try {
-    const { r, j } = await postJson("/__ctl/alerts/channels", chFile(chState.rows, chState.quiet, chState.digestAt))
+    const { r, j } = await postJson("/__ctl/alerts/channels", withRev(chFile(chState.rows, chState.quiet, chState.digestAt), chState))
       .finally(() => { chState.saving = false; });
-    if (!r.ok) throw new Error(j.error || String(r.status));
+    savedRev(chState, r, j);
     toast(tr("ch.savedAll"));
     // edits made while it saved stay; the next save sends them
     if (chState.dirty) await refreshStatus(); else await loadChannels(true);
-  } catch (e) { chState.dirty = true; toast(tr("ch.saveFailed", { error: e.message }), true); }
+  } catch (e) { saveFailed(chState, e, tr("ch.saveFailed", { error: e.message }), drawChannels); }
 }
 // the channels' last sends, drawn without touching what is being edited
 async function refreshStatus() {

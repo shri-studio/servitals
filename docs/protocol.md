@@ -306,6 +306,14 @@ UI and hosted service agree on them.
 | `GET /__ctl/push` | Web Push: the public VAPID key and the subscribed devices (never an endpoint) |
 | `POST /__ctl/push/subscribe`, `/unsubscribe` | a browser's push subscription; unsubscribe takes an endpoint or a device id |
 
+A GET of the rules or the channels carries `rev`, the saved file's revision: an opaque
+string, new at each save and at each start of the hub (random, so it tells nothing of a
+secret). A POST may send it back as `rev` in its JSON body; if another save came first, the
+hub refuses it with `409 {"error":"changed since it was loaded","rev":"<the current one>"}`
+and keeps what is saved. The page then says so and offers to load the current version; it
+never sends its edits again over the other save. A POST without `rev` (an older page, a
+script) is saved as before. A saved POST answers `{"ok":true,"rev":"<the new one>"}`.
+
 ## 8. Test vectors
 
 Secret (hex): `000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f`

@@ -1126,6 +1126,49 @@ test("settings: tags typed with capitals are kept in lower case", () => {
   assert.match(JS, /\.split\(\/\[\\s,\]\+\/\)\.map\(t => t\.toLowerCase\(\)\)\.filter\(Boolean\)/);
 });
 
+test("rules and channels: a save sends the revision loaded and keeps the new one; one refused as stale says so, offers a reload, never overwrites", async () => {
+  for (const kind of ["rules", "channels"]) {
+    const sent = [];
+    let post = () => ({ ok: true, status: 200, json: async () => ({ ok: true, rev: "r2" }) });
+    let getRev = "r1";
+    const toasts = [];
+    const s = rulesScope({ $: () => ({ innerHTML: "" }), $$: () => [], toast: (m, err) => toasts.push([m, !!err]),
+      fetch: async (url, opt) => {
+        if (opt) { sent.push(JSON.parse(opt.body)); return post(); }
+        return answer({ defaults: s.rulesState.defaults, saved: { rules: [] }, ...CH_VIEW, rev: getRev });
+      } });
+    const state = kind === "rules" ? s.rulesState : s.chState;
+    const load = kind === "rules" ? s.loadRules : s.loadChannels, save = kind === "rules" ? s.saveRules : s.saveChannels;
+    const html = () => (kind === "rules" ? s.rulesHtml(s.rulesState.rows) : s.chHtml());
+    const act = kind === "rules" ? (a) => s.rulesAction(a, -1, -1) : (a) => s.chAction(a, -1);
+    await load(true);
+    assert.strictEqual(state.rev, "r1", kind);
+    // an edit made while the save is on its way is not reloaded over: the new revision is kept all the same
+    post = () => { state.dirty = true; return { ok: true, status: 200, json: async () => ({ ok: true, rev: "r2" }) }; };
+    await save();
+    assert.strictEqual(sent[0].rev, "r1", `${kind}: the revision loaded goes with the save`);
+    assert.strictEqual(state.rev, "r2", `${kind}: the new revision is kept`);
+    // another tab saved meanwhile: refused, and the page says so
+    post = () => ({ ok: false, status: 409, json: async () => ({ error: "changed since it was loaded", rev: "r3" }) });
+    const before = JSON.stringify(state.rows);
+    await save();
+    assert.strictEqual(sent.length, 2, `${kind}: nothing sent again over the other save`);
+    assert.strictEqual(sent[1].rev, "r2");
+    assert.deepStrictEqual([state.dirty, state.conflict, JSON.stringify(state.rows)], [true, true, before], `${kind}: the edits stay, unsaved`);
+    assert.deepStrictEqual(toasts.at(-1), [tr("edit.conflict"), true], kind);
+    const h = html();
+    assert.ok(h.includes(`<p class="warn">${escA(tr("edit.conflict"))} <button data-act="revert">${escA(tr("edit.reload"))}</button></p>`), `${kind}: ${h.slice(0, 300)}`);
+    await save();
+    assert.strictEqual(sent.at(-1).rev, "r2", `${kind}: a second try still carries the old revision, so it is refused too`);
+    // reload: the current version, its revision, and the message gone
+    getRev = "r3";
+    act("revert");
+    await new Promise((r) => setImmediate(r));
+    assert.deepStrictEqual([state.rev, state.conflict, state.dirty], ["r3", false, false], kind);
+    assert.ok(!html().includes(tr("edit.conflict")), kind);
+  }
+});
+
 test("the rules and channels tabs say when the hub ignored its file", () => {
   const s = rulesScope();
   s.rulesState.ignored = "cpu: severity: one of critical, warning, info";

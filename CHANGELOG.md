@@ -164,6 +164,10 @@ All notable changes to this project are documented here. The format follows
 ### Fixed
 - A host with several batteries (a ThinkPad's BAT0 and BAT1) shows each one
   by name under the combined charge in the hardware panel.
+- Two tabs editing the alert rules or channels no longer lose one tab's
+  changes: a save made from a copy that another tab has saved over since is
+  refused (409), and the page says so and offers to reload the current
+  version. A save without a revision (an older page, a script) still works.
 - Alerts: a rule waiting out its time (for example 15 minutes of high CPU)
   counted the time across a gap in the pushes, so a server back after being
   off fired at once on a condition nobody saw hold. The wait now runs only over

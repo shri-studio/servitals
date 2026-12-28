@@ -253,6 +253,8 @@ const STRINGS = {
   "alert.metric.diskUsed": "disk used", "alert.metric.mem": "memory", "alert.metric.cpu": "cpu", "alert.metric.temp": "temperature",
   "alert.metric.containerDown": "container down", "alert.metric.failedUnits": "failed units",
   "alert.metric.rebootRequired": "reboot required", "alert.metric.securityUpdates": "security updates",
+  "edit.conflict": "Not saved: this was changed in another tab or browser since it was loaded. Reload the current version to see it (your changes here are then lost).",
+  "edit.reload": "reload the current version",
   "rules.ignored": "The hub could not read its rules file ({error}), so the default rules apply. Saving keeps that file aside, next to the new one.",
   "rules.intro": "Changes apply when saved. An override for one server wins over one for its tag; off turns the rule off there.",
   "rules.on": "on",

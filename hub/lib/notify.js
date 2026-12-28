@@ -20,7 +20,9 @@
  * after a restart (the one under way may go twice). The digest is emptied at its time even
  * when no channel is on (the events stay in the alert log).
  *   createNotifier({ dir, outbound, now, log, sleep, env }) → { onEvent(e), tick(), test(id),
- *     setConfig(input), view(), flush() }
+ *     setConfig(input), rev(), view(), flush() }
+ *   rev(): the saved config's revision, a random id made at start and at each save; the
+ *     page sends it back with a save so the hub can refuse one made from a stale copy
  *   checkChannels(input, old) → the clean config, or throws an Error naming the channel
  */
 const crypto = require("crypto");
@@ -308,6 +310,8 @@ function alertMessage(e) {
 }
 
 /* ------------------------------------------------------------------ the notifier */
+// a saved file's revision: random, so it tells nothing of what the file holds (its secrets)
+const newRev = () => crypto.randomBytes(6).toString("hex");
 function createNotifier({ dir, outbound, now = Date.now, log = { info() {}, warn() {} }, sleep = (ms) => new Promise((r) => setTimeout(r, ms)).then(() => {}), env = process.env,
                           execFile = childProcess.execFile, sendMail = smtp.sendMail, push = null } = {}) {
   fs.mkdirSync(dir, { recursive: true });
@@ -318,6 +322,7 @@ function createNotifier({ dir, outbound, now = Date.now, log = { info() {}, warn
   try { cfg = checkChannels(JSON.parse(fs.readFileSync(cfgFile, "utf8"))); }
   catch (e) { if (e.code !== "ENOENT") { ignored = e.message; log.warn("alerts.channels_ignored", { error: e.message }); } }
   // the files hold tokens: only the hub reads them, also when an older build or a hand made them
+  let revision = newRev();
   for (const f of [cfgFile, stFile]) { try { fs.chmodSync(f, 0o600); } catch (_) { /* not there yet */ } }
   let st = { held: [], digest: [], digestDay: null };
   try {
@@ -538,13 +543,15 @@ function createNotifier({ dir, outbound, now = Date.now, log = { info() {}, warn
       if (ignored) { try { fs.renameSync(cfgFile, `${cfgFile}.ignored-${now()}`); } catch (_) { /* gone meanwhile */ } ignored = ""; }
       writeFileAtomic(cfgFile, JSON.stringify(clean, null, 2) + "\n", 0o600);
       cfg = clean;
+      revision = newRev();
       for (const id of Object.keys(status)) if (!cfg.channels.some((c) => c.id === id)) delete status[id];
     },
+    rev: () => revision,
     // for the page: secrets shown as ******** (sent back unchanged, they keep their value)
     view() {
       const mask = (ch) => ({ ...ch, config: Object.fromEntries(Object.entries(ch.config).map(([k, v]) =>
         [k, ADAPTERS[ch.type].fields[k].secret && !ENVREF.test(v) ? SECRET : v])) });
-      return { channels: cfg.channels.map(mask), quiet: cfg.quiet, digestAt: cfg.digestAt, status: { ...status }, ...(ignored ? { ignored } : {}),
+      return { channels: cfg.channels.map(mask), quiet: cfg.quiet, digestAt: cfg.digestAt, rev: revision, status: { ...status }, ...(ignored ? { ignored } : {}),
                types: Object.fromEntries(Object.entries(ADAPTERS).map(([t, a]) => [t, Object.entries(a.fields).map(([k, f]) => ({ key: k, secret: !!f.secret, optional: !!f.optional, ...(f.choices ? { choices: f.choices } : {}) }))])) };
     },
     // for tests: wait for the sends under way
@@ -552,4 +559,4 @@ function createNotifier({ dir, outbound, now = Date.now, log = { info() {}, warn
   };
 }
 
-module.exports = { createNotifier, checkChannels, ADAPTERS, SECRET };
+module.exports = { createNotifier, checkChannels, newRev, ADAPTERS, SECRET };
