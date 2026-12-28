@@ -257,6 +257,17 @@ function setupWith(saved) {
 }
 const LAB = { id: "nodebbbbbbbb", name: "lab-pi", tags: ["lab"] };
 
+test("a rule for one long mount, written out in full, finds that disk as the snapshot cuts it", () => {
+  const { validate } = require("../hub/lib/snapshot");
+  const long = "/srv/" + "x".repeat(150);
+  const { c, a } = setupWith([{ id: "c_long", name: "long", metric: "disk.used", op: ">=", threshold: 70, for: 0, clear: null,
+    severity: "warning", sub: long + "/a" }]);
+  const snap = validate({ schema: 1, ts: c.t, interval: 600, host: { name: "nas", os: "linux" },
+    disks: [{ mount: long + "/a", pct: 99 }, { mount: long + "/b", pct: 99 }] }).value;
+  c.at(0); a.evaluate(N, view({ disks: snap.disks }));
+  assert.deepStrictEqual(a.firing().filter((f) => f.rule === "c_long").map((f) => f.sub), [snap.disks[0].mount]);
+});
+
 test("a rule of one's own: its scope (a server or a tag), its disk, its operator", () => {
   const { c, a, events } = setupWith([
     { id: "c_backup", name: "backup", metric: "disk.used", op: ">=", threshold: 70, for: 0, clear: null, severity: "warning", scope: { node: N.id }, sub: "/mnt/b" },

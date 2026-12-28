@@ -170,8 +170,8 @@ All notable changes to this project are documented here. The format follows
 - conf.d's `fleet.pinned` and `fleet.hidden` also take a server's name: a
   name that is exactly one server's stands for that server's id.
 - A node's previous secret is removed from `nodes.json` once its 24 hours
-  after `servitals-ctl rotate` are over (when the file is read or saved); it
-  was already refused, but stayed in the file.
+  after `servitals-ctl rotate` are over, when the hub starts, rereads the
+  file or saves it; it was already refused, but stayed in the file.
 - The alerts view counts how long an alert has fired from the hub's clock:
   `GET /__ctl/alerts` returns the hub's `now` (ms), so a browser whose clock
   is off no longer shows a wrong or negative "for <time>".
@@ -188,7 +188,9 @@ All notable changes to this project are documented here. The format follows
   alert and one history series. The hub now keeps such a long mount as its
   first 119 characters, `~` and 8 hex digits of a hash of the whole mount, for
   the page, alerts and history alike; mounts of 128 characters or fewer keep
-  their names and their history.
+  their names and their history. A longer mount's history starts again under
+  its new name. An alert rule may name such a disk by its whole mount; a rule
+  saved with the old 128-character cut finds it no more and is set again.
 - History: a query read the series' whole file (55 KB) each time; it now
   reads the header and the points it answers with (under 1 KB for an hour).
 - Disks: a btrfs root (Fedora's default) shows its read and write rates; the

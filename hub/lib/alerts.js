@@ -19,6 +19,7 @@ const fs = require("fs");
 const path = require("path");
 const { writeFileAtomic } = require("./fsutil");
 const { status } = require("./fleet");
+const { cutMount } = require("./snapshot");
 
 const MIN = 60000;
 const DAY = 24 * 60 * MIN;
@@ -229,7 +230,8 @@ function createAlerts(dir, { now = Date.now, onEvent = () => {}, warn = () => {}
         if (r.metric === "offline") { judge(r, node, "", 0, t); continue; }
         let vals = valuesOf(r.metric, v, run);
         if (vals === null) continue;   // the push lacks the group: its alerts stay as they are
-        if (r.sub) vals = vals.filter((x) => x.sub === r.sub);
+        // a rule's disk may be a long mount written out in full: it finds the disk as the snapshot cut it
+        if (r.sub) { const sub = r.metric === "disk.used" ? cutMount(r.sub) : r.sub; vals = vals.filter((x) => x.sub === sub); }
         const seen = new Set(vals.map((x) => x.sub));
         for (const x of vals) judge(r, node, x.sub, x.value, t);
         for (const inst of Object.values(st.instances)) {

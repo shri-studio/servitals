@@ -138,6 +138,23 @@ test("an old secret past its 24 hours is removed from nodes.json, when the file 
   const disk = JSON.parse(fs.readFileSync(f, "utf8"));
   assert.deepStrictEqual([disk[a].oldSecret, disk[a].oldUntil], [undefined, undefined], "and gone from the file");
   assert.ok(disk[b].oldSecret, "one still in its window stays");
+  // an edit made after the hub read the file (servitals-ctl) is never written over by the prune
+  const store2 = createNodeStore(f);
+  const raw2 = JSON.parse(fs.readFileSync(f, "utf8"));
+  raw2[b].oldUntil = Date.now() - 1;
+  fs.writeFileSync(f, JSON.stringify(raw2));
+  bumpMtime(f);
+  const realRead = fs.readFileSync;
+  try {
+    fs.readFileSync = (...args) => {
+      const out = realRead(...args);
+      if (args[0] === f) { fs.writeFileSync(f, JSON.stringify({ ...raw2, [b]: { ...raw2[b], name: "renamed by ctl" } })); fs.utimesSync(f, new Date(), new Date(Date.now() + 9000)); }
+      return out;
+    };
+    store2.get(a);
+  } finally { fs.readFileSync = realRead; }
+  assert.strictEqual(JSON.parse(fs.readFileSync(f, "utf8"))[b].name, "renamed by ctl", "the newer edit stays");
+  fs.writeFileSync(f, JSON.stringify(raw)); bumpMtime(f); store.get(a);
   // a save drops one that expired while the file sat unchanged
   const real = Date.now;
   try {

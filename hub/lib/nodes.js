@@ -54,10 +54,11 @@ function createNodeStore(file) {
       nodes = parsed;
       mtime = st.mtimeMs;
       unreadable = false;
-      // an expired old secret leaves the file too, not just this copy; a file that cannot be
-      // written (read-only) keeps it there, harmless: it is never accepted
+      // an expired old secret leaves the file too, not just this copy, unless the file changed
+      // since it was read (servitals-ctl wrote it: its edit wins, the next read prunes); a file
+      // that cannot be written (read-only) keeps it, harmless: it is never accepted
       if (pruneOld(nodes)) {
-        try { persist(nodes); } catch (_) { /* kept on disk */ }
+        try { if (fs.statSync(file).mtimeMs === st.mtimeMs) persist(nodes); } catch (_) { /* kept on disk */ }
       }
     } catch (_) {
       // half-written or bad hand edit: keep the last good copy; with none, refuse to write

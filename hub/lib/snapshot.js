@@ -27,10 +27,8 @@ function str(v, max, path, { optional = true } = {}) {
 // its first 119 and a short hash of the whole ("/srv/very/long…~1a2b3c4d"), so two that
 // start alike stay apart; 128 or fewer are kept as they are
 const MOUNT_MAX = 128;   // a longer one keeps MOUNT_MAX - 9 characters, then "~" and 8 hex digits
-function mount(v, path) {
-  const m = str(v, Infinity, path, { optional: false });
-  return m.length <= MOUNT_MAX ? m : m.slice(0, MOUNT_MAX - 9) + "~" + sha256hex(m).slice(0, 8);
-}
+const cutMount = (m) => (m.length <= MOUNT_MAX ? m : m.slice(0, MOUNT_MAX - 9) + "~" + sha256hex(m).slice(0, 8));
+const mount = (v, path) => cutMount(str(v, Infinity, path, { optional: false }));
 function num(v, lo, hi, path, { optional = true, int = false } = {}) {
   if (v === undefined) { if (optional) return undefined; throw new Invalid(path); }
   if (v === null) { if (optional) return null; throw new Invalid(path); }
@@ -234,4 +232,4 @@ function view(cur, prev, trend = []) {
   return out;
 }
 
-module.exports = { validate, view, trendPoint, TREND_LEN };
+module.exports = { validate, view, trendPoint, cutMount, TREND_LEN };
