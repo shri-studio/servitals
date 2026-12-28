@@ -58,12 +58,15 @@ function createAgentApi({ nodes, log, onSnapshot, maxBody = 256 * 1024, now = Da
   // sent while the original was still in flight) may have been accepted meanwhile.
   // false: refuse it; the mark never moves back
   const stale = (key, ts) => ts <= (lastTs.get(key) || 0);
+  function saveTs() {
+    if (!replayFile) return;
+    try { writeFileAtomic(replayFile, JSON.stringify(Object.fromEntries(lastTs)), 0o600); }
+    catch (e) { log.warn("api.replay_write_failed", { error: e.code || String(e) }); }
+  }
   function acceptTs(key, ts) {
     if (stale(key, ts)) return false;
     lastTs.set(key, ts);
-    if (!replayFile) return true;
-    try { writeFileAtomic(replayFile, JSON.stringify(Object.fromEntries(lastTs)), 0o600); }
-    catch (e) { log.warn("api.replay_write_failed", { error: e.code || String(e) }); }
+    saveTs();
     return true;
   }
   const failures = new Map();   // client address -> { n, until }
@@ -107,10 +110,13 @@ function createAgentApi({ nodes, log, onSnapshot, maxBody = 256 * 1024, now = Da
     res.end(body);
   }
 
+  // code 401: the node is gone (revoked), said unsigned like any unknown_node
   function finishWait(id, w, code) {
     clearTimeout(w.timer);
     if (waiters.get(id) === w) waiters.delete(id);
-    if (!w.res.writableEnded) reply(w.res, code, w.secret, w.ts, code === 200 ? { sample: true } : undefined);
+    if (w.res.writableEnded) return;
+    if (code === 401) fail(w.res, 401, "unknown_node");
+    else reply(w.res, code, w.secret, w.ts, code === 200 ? { sample: true } : undefined);
   }
 
   async function handle(req, res) {
@@ -213,9 +219,24 @@ function createAgentApi({ nodes, log, onSnapshot, maxBody = 256 * 1024, now = Da
     wake,
     lastPushAt: (id) => lastPush.get(id) || 0,
     lastWakeAt: (id) => lastWake.get(id) || 0,
-    // a revoked node: nothing of it stays behind
-    forget(id) { droppedSeen.delete(id); lastPush.delete(id); lastWake.delete(id); },
-    close() { for (const [id, w] of [...waiters]) finishWait(id, w, 204); },
+    // a revoked node: nothing of it stays behind; its open wait ends as unknown_node
+    forget(id) {
+      const w = waiters.get(id);
+      if (w) finishWait(id, w, 401);
+      droppedSeen.delete(id); lastPush.delete(id); lastWake.delete(id);
+      const had = ["push", "wait"].map((e) => lastTs.delete(`${id} ${e}`));
+      if (had.some(Boolean)) saveTs();
+    },
+    // answers every open wait; resolves once those answers are sent
+    close() {
+      const open = [...waiters];
+      const sent = open.map(([, w]) => new Promise((r) => {
+        if (w.res.writableFinished) return r();
+        w.res.once("finish", r); w.res.once("close", r);
+      }));
+      for (const [id, w] of open) finishWait(id, w, 204);
+      return Promise.all(sent);
+    },
   };
 }
 

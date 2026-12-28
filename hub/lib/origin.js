@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 "use strict";
 const net = require("node:net");
+const { isLoopback } = require("./clientip");
 /*
  * CSRF defence for state-changing browser requests: the Origin header's host
  * must be one of ours (Host, X-Forwarded-Host from a trusted proxy, or
@@ -39,14 +40,32 @@ function originAllowed(req, opts = {}) {
 // nginx) has already chosen which names reach the hub; another trusted proxy's
 // forwarded name is checked like any other.
 const LOCAL_NAME = /^(?:[a-z0-9-]+|[a-z0-9.-]+\.(?:local|lan|home|home\.arpa|internal|intranet|localdomain|corp|fritz\.box))$/;
-// names: ALLOWED_HOSTS plus PUBLIC_URL's (server.js joins them once); client: resolveClient's
-function hostAllowed(req, client, names = []) {
-  if (client.peerTrusted && (client.peer.startsWith("127.") || client.peer === "::1")) return true;   // peer is normalized
-  const raw = (client.peerTrusted && lastHeaderValue(req.headers["x-forwarded-host"])) || String(req.headers.host || "").toLowerCase();
-  const name = raw.startsWith("[") ? raw.slice(1, raw.indexOf("]")) : raw.replace(/:\d+$/, "");
-  if (!name) return false;
-  return !!(net.isIP(name) || name === "localhost" || LOCAL_NAME.test(name) || names.includes(name));
+
+// a Host value as a bare name: lower case, no port, no brackets, no trailing dot
+function hostName(raw) {
+  const h = String(raw || "").trim().toLowerCase();
+  if (net.isIPv6(h)) return h;   // an ALLOWED_HOSTS entry written without brackets
+  const name = h.startsWith("[") ? h.slice(1, h.indexOf("]") < 0 ? h.length : h.indexOf("]")) : h.replace(/:\d*$/, "");
+  return name.replace(/\.$/, "");
 }
+// ALLOWED_HOSTS: comma or space separated; an entry may carry a port or brackets
+const parseHostNames = (s) => String(s || "").split(/[\s,]+/).map(hostName).filter(Boolean);
+
+const loopbackProxy = (client) => client.peerTrusted && isLoopback(client.peer);
+
+// is the name the request was sent to one of ours? names: ALLOWED_HOSTS plus PUBLIC_URL's
+// (server.js joins them once); client: resolveClient's
+function ourName(req, client, names = []) {
+  const name = hostName((client.peerTrusted && lastHeaderValue(req.headers["x-forwarded-host"])) || req.headers.host);
+  return !!name && !!(net.isIP(name) || name === "localhost" || LOCAL_NAME.test(name) || names.includes(name));
+}
+function hostAllowed(req, client, names = []) {
+  return loopbackProxy(client) || ourName(req, client, names);
+}
+// passed only because a proxy on this host sent it: that may be a tunnel, or a rebinding
+// page in a browser on this host, which writes its own X-Forwarded-For. Such a request is
+// never whitelisted by its forwarded address (server.js)
+const onlyByLocalProxy = (req, client, names = []) => loopbackProxy(client) && !ourName(req, client, names);
 
 function requestIsHttps(req, { publicUrl, peerTrusted } = {}) {
   if (req.socket && req.socket.encrypted) return true;
@@ -54,4 +73,4 @@ function requestIsHttps(req, { publicUrl, peerTrusted } = {}) {
   return !!peerTrusted && lastHeaderValue(req.headers["x-forwarded-proto"]) === "https";
 }
 
-module.exports = { originAllowed, hostAllowed, requestIsHttps };
+module.exports = { originAllowed, hostAllowed, onlyByLocalProxy, requestIsHttps, lastHeaderValue, parseHostNames };

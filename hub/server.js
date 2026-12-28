@@ -19,8 +19,8 @@ const fs = require("fs");
 const path = require("path");
 const { createLogger } = require("./lib/log");
 const { verifyPassword, describeHash, hashPassword } = require("./lib/password");
-const { createClientResolver, parseCidrList, isWhitelisted } = require("./lib/clientip");
-const { originAllowed, hostAllowed, requestIsHttps } = require("./lib/origin");
+const { createClientResolver, parseCidrList, isWhitelisted, isLoopback } = require("./lib/clientip");
+const { originAllowed, hostAllowed, onlyByLocalProxy, requestIsHttps, parseHostNames } = require("./lib/origin");
 const { VERSION } = require("./lib/version");
 const { createStatic } = require("./lib/static");
 const { tr } = require("./lib/i18n");
@@ -51,12 +51,13 @@ const CTL_LAN_ONLY = process.env.CTL_LAN_ONLY !== "0";   // control actions: whi
 const USER      = process.env.AUTH_USER    || "admin";
 const PASS      = process.env.AUTH_PASS    || "";
 const PASS_HASH = process.env.AUTH_PASS_HASH || "";           // scrypt:… (or legacy sha256 hex)
-const MAX_FAILS = parseInt(process.env.MAX_FAILS || "3", 10);
+const MAX_FAILS_SET = String(process.env.MAX_FAILS || "3").trim();
+const MAX_FAILS = /^[1-9]\d{0,5}$/.test(MAX_FAILS_SET) ? Number(MAX_FAILS_SET) : 3;   // warned about below
 const BAN_HOURS = parseFloat(process.env.BAN_HOURS || "0");   // 0 => permanent
 const SESSION_HOURS = parseFloat(process.env.SESSION_HOURS || "720");
 const PUBLIC_URL = process.env.PUBLIC_URL || "";
 // more names the page may be opened under (comma or space separated), e.g. a LAN name with a dot
-const OUR_NAMES = (process.env.ALLOWED_HOSTS || "").toLowerCase().split(/[\s,]+/).filter(Boolean);
+const OUR_NAMES = parseHostNames(process.env.ALLOWED_HOSTS);
 try { if (PUBLIC_URL) OUR_NAMES.push(new URL(PUBLIC_URL).hostname.toLowerCase()); } catch (_) { /* a bad PUBLIC_URL names nothing */ }
 const PROXY_HEADER = (process.env.PROXY_HEADER || "x-forwarded-for").toLowerCase();
 const SITE   = process.env.SITE_NAME || "servitals";
@@ -73,6 +74,8 @@ const log = createLogger({
   journal: !!process.env.JOURNAL_STREAM,
   auditFile: path.join(DATA, "audit.log"),
 });
+// a typo must not switch login limits off: NaN would never ban
+if (String(MAX_FAILS) !== MAX_FAILS_SET) log.warn("config.bad_max_fails", { max_fails: MAX_FAILS_SET.slice(0, 20), using: MAX_FAILS, hint: "a whole number from 1" });
 let serveStatic = null;
 let BUILD = "";   // the page's build id (native installs; Docker's nginx serves the files as they are)
 if (!UP) {
@@ -178,8 +181,7 @@ function cleanLists(cfg) {
 // a node as the page sees it: tags and name from conf.d win. Entries for its id and
 // for its name merge (the id's win); an entry found by the name pins the name,
 // because a rename would detach it.
-function withFile(n) {
-  const all = confd.get().nodes;
+function withFile(n, all = confd.get().nodes) {
   const byName = Object.prototype.hasOwnProperty.call(all, n.name) ? all[n.name] : null;
   const byId = Object.prototype.hasOwnProperty.call(all, n.id) ? all[n.id] : null;
   if (!byName && !byId) return { ...n, managed: [] };
@@ -192,7 +194,8 @@ function withFile(n) {
 // conf.d's fleet.pinned and fleet.hidden may name a server: a name that is exactly one
 // server's becomes its id, as the page keeps them; an id, or any other word, stays
 function fleetIds(f) {
-  const all = nodes.list().map(withFile);
+  const files = confd.get().nodes;
+  const all = nodes.list().map((n) => withFile(n, files));
   const idOf = (w) => {
     if (all.some((n) => n.id === w)) return w;
     const named = all.filter((n) => n.name === w);
@@ -202,6 +205,8 @@ function fleetIds(f) {
   for (const k of ["pinned", "hidden"]) if (Array.isArray(f[k])) out[k] = f[k].map(idOf);
   return out;
 }
+// what conf.d sets for one node ([] for an unknown one)
+const managedOf = (id) => { const n = nodes.get(id); return n ? withFile(n).managed : []; };
 
 /* ---------- nodes: the hub's own host is the local node ---------- */
 const nodes = createNodeStore(path.join(DATA, "nodes.json"));
@@ -397,6 +402,32 @@ const checking = new Map();
 function triesLeft(ip) {
   return MAX_FAILS - (currentFails()[ip]?.n || 0) - (checking.get(ip) || 0);
 }
+// one password guess (login, or the current password on /__ctl/account). A counted one
+// (counted: not whitelisted, with an address) is refused once the address has no tries
+// left, guesses still being checked included, so a burst gets no more than MAX_FAILS; a
+// wrong one waits 800 ms (slow brute force), then counts toward a ban.
+// { limited } | { busy } | { ok: true } | { ok: false, banned?, newlyBanned?, remaining? }
+async function passwordGuess(ip, counted, check) {
+  if (counted && triesLeft(ip) <= 0) return { limited: true };
+  if (counted) checking.set(ip, (checking.get(ip) || 0) + 1);
+  try {
+    const ok = await check();
+    if (ok === null) return { busy: true };
+    // another guess of the same burst may have banned this address meanwhile
+    const bannedNow = counted && banInfo(ip);
+    if (ok && !bannedNow) { clearFails(ip); return { ok: true }; }
+    await new Promise((r) => setTimeout(r, 800));
+    if (!counted) return { ok: false };
+    if (bannedNow) return { ok: false, banned: bannedNow };
+    const r = recordFail(ip);
+    return r.banned ? { ok: false, banned: banInfo(ip) || {}, newlyBanned: true } : { ok: false, remaining: r.remaining };
+  } finally {
+    if (counted) {
+      const n = checking.get(ip) - 1;
+      if (n > 0) checking.set(ip, n); else checking.delete(ip);
+    }
+  }
+}
 function recordFail(ip) {
   if (!ip) return { banned: false, remaining: MAX_FAILS };
   const fails = currentFails();
@@ -538,26 +569,23 @@ const bannedPage = (ip, b) => SHELL(SITE + " · " + trHtml("hub.blocked"), `
 
 /* ---------- code-based linking (spec 6.1.1, protocol 5.3) ---------- */
 const links = createLinks();
-const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 // plain HTTP straight from this host: tests and the package smoke test only. A local
 // reverse proxy that adds no forwarding header looks exactly the same, so it is off by default.
 const LINK_ALLOW_LOOPBACK = process.env.LINK_ALLOW_LOOPBACK === "1";
 const FORWARDING = ["x-forwarded-for", "x-forwarded-proto", "x-forwarded-host", "x-real-ip", "forwarded", "via"];
-const lastValue = (v) => String(v || "").split(",").pop().trim().toLowerCase();
 // Stricter than requestIsHttps: the node secret crosses the network here, so this
 // connection itself must be TLS, or come from a trusted proxy that says https,
 // or (LINK_ALLOW_LOOPBACK=1) come straight from this host. An https PUBLIC_URL alone is not enough.
 function linkTransportOk(req, client) {
-  if (req.socket && req.socket.encrypted) return true;
-  if (client.peerTrusted && req.headers["x-forwarded-proto"]) return lastValue(req.headers["x-forwarded-proto"]) === "https";
-  return LINK_ALLOW_LOOPBACK && LOOPBACK.has(req.socket && req.socket.remoteAddress) &&
+  if (requestIsHttps(req, { peerTrusted: client.peerTrusted })) return true;
+  return LINK_ALLOW_LOOPBACK && isLoopback(client.peer) &&
     ![...FORWARDING, PROXY_HEADER].some((h) => req.headers[h] !== undefined);
 }
 // the address people type into a browser to reach this hub
 function publicBase(req, client) {
   if (PUBLIC_URL) return PUBLIC_URL.replace(/\/+$/, "");
   const host = String(req.headers.host || "").toLowerCase();
-  const https = (req.socket && req.socket.encrypted) || (client.peerTrusted && lastValue(req.headers["x-forwarded-proto"]) === "https");
+  const https = requestIsHttps(req, { peerTrusted: client.peerTrusted });
   return /^[a-z0-9.:[\]-]{1,255}$/.test(host) ? `${https ? "https" : "http"}://${host}` : "";
 }
 // what the agent prints after linking: "a***n on hub.example"
@@ -579,7 +607,7 @@ async function handleLinkApi(req, res, client) {
   if (req.method !== "POST") return send(405, { error: "method_not_allowed" }, { allow: "POST" });
   if (!linkTransportOk(req, client)) return send(403, { error: "https_required" });
   const { code, error, body } = await readJson(req, 2048);
-  if (code === 413) return send(413, { error: "too_large", message: error });
+  if (code === 413) return send(413, { error: "too_large", message: error }, { connection: "close" });
   if (!body || typeof body !== "object" || Array.isArray(body)) return send(400, { error: "invalid_request" });
   if (pathname === "/api/v1/link/start") {
     const r = links.start({ secret: body.secret, host: body.host, os: body.os, agent: body.agent, ip: client.ip });
@@ -638,7 +666,9 @@ async function linkRoute(req, res, client) {
   const html = (body) => sendPage(res, 200, body);
   const base = publicBase(req, client);
   if (req.method !== "POST") return html(linkCodeForm(base));
-  const f = new URLSearchParams((await readText(req, 1e4)).text || "");
+  const form = await readText(req, 1e4);
+  if (form.code) { res.setHeader("connection", "close"); return sendPage(res, form.code, linkCodeForm(base, form.error)); }
+  const f = new URLSearchParams(form.text);
   const who = { ip: client.ip, account: creds().user };
   const code = f.get("code") || "";
   if (f.get("step") !== "decide") {
@@ -757,7 +787,9 @@ async function handle(req, res) {
   const client = resolveClient(req);
   const ip = client.ip;
   const sendHtml = (code, body) => sendPage(res, code, body);
-  const wl = whitelisted(client);
+  // a request that passes the name check only because a proxy on this host sent it may be
+  // a rebinding page in a browser here, which wrote its own X-Forwarded-For: never the LAN
+  const wl = !onlyByLocalProxy(req, client, OUR_NAMES) && whitelisted(client);
 
   if (!wl) {
     const b = banInfo(ip);
@@ -788,43 +820,28 @@ async function handle(req, res) {
     const kiosk = kioskValue(params.get("kiosk"));
     const next = nextValue(params.get("next"));
     const busy = (code) => sendHtml(code, loginPage({ cls: "warn", html: trHtml("hub.loginBusy") }, kiosk, next));
-    // guesses still being checked count against the tries left, so a burst gets no more than MAX_FAILS
     // no address at all (the socket's did not parse) cannot be counted or banned: no check
     if (!wl && !ip) return sendHtml(400, loginPage({ cls: "err", html: trHtml("hub.loginWrong") }, kiosk, next));
-    const counted = !wl;
-    if (counted && triesLeft(ip) <= 0) return busy(429);
-    if (counted) checking.set(ip, (checking.get(ip) || 0) + 1);
-    try {
-      const ok = await checkPass(user, params.get("password") || "");
-      if (ok === null) return busy(503);
-      // another guess of the same burst may have banned this address meanwhile
-      const bannedNow = counted && banInfo(ip);
-      if (ok && !bannedNow) {
-        clearFails(ip);
-        log.audit("auth.login_ok", { ip, user });
-        res.writeHead(302, { "set-cookie": sessionCookie(secure), location: next ? "/link" : kiosk ? `/?kiosk=${kiosk}` : "/" });
-        return res.end();
-      }
-      await new Promise(r => setTimeout(r, 800)); // slow brute force
-      if (!counted) {
-        log.audit("auth.login_fail", { ip, user, whitelisted: wl });
-        return sendHtml(401, loginPage({ cls: "err", html: trHtml("hub.loginWrong") }, kiosk, next));
-      }
-      if (bannedNow) return sendHtml(403, bannedPage(ip, bannedNow));
-      const r = recordFail(ip);
-      log.audit("auth.login_fail", { ip, user, remaining: r.remaining });
-      if (r.banned) {
-        log.audit("auth.banned", { ip, hours: BAN_HOURS });
-        return sendHtml(403, bannedPage(ip, banInfo(ip) || {}));
-      }
-      const html = r.remaining === 1 ? trHtml("hub.loginLeft1") : trHtml("hub.loginLeftN", { n: r.remaining });
-      return sendHtml(401, loginPage({ cls: "warn", html }, kiosk, next));
-    } finally {
-      if (counted) {
-        const n = checking.get(ip) - 1;
-        if (n > 0) checking.set(ip, n); else checking.delete(ip);
-      }
+    const g = await passwordGuess(ip, !wl, () => checkPass(user, params.get("password") || ""));
+    if (g.limited) return busy(429);
+    if (g.busy) return busy(503);
+    if (g.ok) {
+      log.audit("auth.login_ok", { ip, user });
+      res.writeHead(302, { "set-cookie": sessionCookie(secure), location: next ? "/link" : kiosk ? `/?kiosk=${kiosk}` : "/" });
+      return res.end();
     }
+    if (wl) {
+      log.audit("auth.login_fail", { ip, user, whitelisted: wl });
+      return sendHtml(401, loginPage({ cls: "err", html: trHtml("hub.loginWrong") }, kiosk, next));
+    }
+    if (g.banned && !g.newlyBanned) return sendHtml(403, bannedPage(ip, g.banned));
+    log.audit("auth.login_fail", { ip, user, remaining: g.remaining || 0 });
+    if (g.banned) {
+      log.audit("auth.banned", { ip, hours: BAN_HOURS });
+      return sendHtml(403, bannedPage(ip, g.banned));
+    }
+    const html = g.remaining === 1 ? trHtml("hub.loginLeft1") : trHtml("hub.loginLeftN", { n: g.remaining });
+    return sendHtml(401, loginPage({ cls: "warn", html }, kiosk, next));
   }
 
   if (req.url === "/__auth/logout") {
@@ -874,7 +891,11 @@ async function handle(req, res) {
   // ---- control endpoints (require a session; restart also requires LAN) ----
   if (req.url && req.url.startsWith("/__ctl/")) {
     if (!authed) { res.writeHead(401, { "content-type": "text/plain" }); return res.end("login required"); }
-    const json = (code, o) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(o)); };
+    // a 413 left the rest of the body unread: the connection closes rather than read it all
+    const json = (code, o) => {
+      res.writeHead(code, { "content-type": "application/json", ...(code === 413 ? { connection: "close" } : {}) });
+      res.end(JSON.stringify(o));
+    };
 
     // ask the local agent to sample now — harmless, any authed user. Within 5 s
     // of a push the data is fresh and a wake would only earn a 429.
@@ -994,7 +1015,8 @@ async function handle(req, res) {
     // the fleet: every node with its status and the numbers a card shows
     if (req.method === "GET" && pathname === "/__ctl/nodes") {
       const badges = alerts.badges();
-      const list = nodes.list().map(withFile).map((n) => {
+      const files = confd.get().nodes;
+      const list = nodes.list().map((n) => withFile(n, files)).map((n) => {
         const rec = latest.get(n.id);
         return { ...n, status: nodeStatus(n.id), lastSeen: rec ? rec.at : null,
                  interval: rec ? rec.snap.interval : null, summary: rec ? fleet.summary(rec.view) : null,
@@ -1036,7 +1058,7 @@ async function handle(req, res) {
       const { code, error, body } = await readJson(req, 4096);
       if (code) return json(code, { error });
       if (!body || typeof body !== "object" || Array.isArray(body)) return json(400, { error: "invalid json" });
-      const managed = withFile(nodes.list().find((x) => x.id === id)).managed;
+      const managed = managedOf(id);
       for (const k of ["tags", "name"]) {
         if (body[k] !== undefined && managed.includes(k)) return json(409, { error: `${k === "tags" ? "tags are" : "the name is"} managed by a file in conf.d` });
       }
@@ -1073,13 +1095,14 @@ async function handle(req, res) {
       const password = body && typeof body.password === "string" ? body.password : "";
       if (!USER_RE.test(user)) return json(400, { error: "name: 1-64 letters, digits, dot, dash or underscore" });
       if (password !== "" && password.length < 8) return json(400, { error: "password: at least 8 characters" });
-      const passOk = await checkPass(current.user, body && typeof body.current === "string" ? body.current : "");
-      if (passOk === null) return json(503, { error: "busy: try again" });
-      if (!passOk) {
-        await new Promise((r) => setTimeout(r, 800));
-        if (!wl) recordFail(ip);
+      // counted like a login guess; an address that did not parse cannot be (it holds a session)
+      const g = await passwordGuess(ip, !wl && !!ip, () => checkPass(current.user, body && typeof body.current === "string" ? body.current : ""));
+      if (g.limited) return json(429, { error: "too many wrong passwords at once: try again shortly" });
+      if (g.busy) return json(503, { error: "busy: try again" });
+      if (!g.ok) {
         log.audit("auth.account_denied", { ip });
-        return json(403, { error: "current password is wrong" });
+        if (g.newlyBanned) log.audit("auth.banned", { ip, hours: BAN_HOURS });
+        return json(403, { error: g.banned ? "this address is now blocked: too many wrong passwords" : "current password is wrong" });
       }
       if (!password && current.hash && describeHash(current.hash) !== "scrypt") {
         return json(400, { error: "choose a new password: the current one is stored in an old format" });
@@ -1179,8 +1202,10 @@ process.on("SIGTERM", () => {
   stopping = true;
   const exit = () => { if (done) return; done = true; historyFlush(); process.exit(0); };
   server.close(exit);
-  agentApi.close();   // answer open long polls so close() is not held up by them
-  server.closeIdleConnections();   // after them: their sockets are idle now
+  // answer open long polls so close() is not held up by them; once those answers are
+  // sent their kept-alive connections are idle, and close too
+  agentApi.close().then(() => setImmediate(() => server.closeIdleConnections()));
+  server.closeIdleConnections();
   setTimeout(exit, 3000).unref();
 });
 

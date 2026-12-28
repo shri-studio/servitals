@@ -703,3 +703,42 @@ test("a flapping sensor logs its dropped set once an hour at most; forget() drop
   assert.strictEqual(count(), 3, "a revoked and re-added node starts afresh");
   api.close();
 });
+
+test("forget() (a revoke) answers the node's open wait and drops its replay marks, on disk too", async () => {
+  const replayFile = path.join(tmp("sv-replay-"), "replay.json");
+  const other = "zzzzzzzzzzzz";
+  fs.writeFileSync(replayFile, JSON.stringify({ [`${other} push`]: 5 }));
+  const api = createAgentApi({ nodes: { get: (id) => (id === NODE.id ? { secret: NODE.secret } : null) },
+                               log: { info() {}, warn() {}, error() {} }, onSnapshot() {}, replayFile, clientIp: (req) => req.ip });
+  const w = fakeCall(api, { ts: Date.now() });
+  w.finish(); await tick();
+  assert.ok(Object.keys(JSON.parse(fs.readFileSync(replayFile, "utf8"))).includes(`${NODE.id} wait`));
+  api.forget(NODE.id);
+  const r = await w.res.answer;
+  assert.deepStrictEqual([r.status, err(r)], [401, "unknown_node"]);
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(replayFile, "utf8")), { [`${other} push`]: 5 }, "only the other node's mark stays");
+  api.close();
+});
+
+test("SIGTERM with a long poll open on a kept-alive connection exits at once, not at the 3 s fallback", async () => {
+  const hub = await startHub();
+  const c = creds(hub);
+  const http = require("node:http");
+  const agent = new http.Agent({ keepAlive: true });
+  try {
+    const ts = nextTs();
+    const answered = new Promise((ok) => {
+      const req = http.request({ host: "127.0.0.1", port: hub.port, path: WAIT, agent, headers: {
+        "x-servitals-proto": "1", "x-servitals-node": c.id, "x-servitals-ts": ts, "x-servitals-wait": "30",
+        "x-servitals-sig": signRequest(c.secret, "GET", WAIT, ts, Buffer.alloc(0)) } }, (res) => { res.resume(); res.on("end", () => ok(res.statusCode)); });
+      req.on("error", () => ok("error"));
+      req.end();
+    });
+    await new Promise((ok) => setTimeout(ok, 300));   // the wait is open
+    const t0 = Date.now();
+    await hub.stop();
+    const ms = Date.now() - t0;
+    assert.strictEqual(await answered, 204);
+    assert.ok(ms < 2000, `exit took ${ms} ms`);
+  } finally { agent.destroy(); await hub.stop().catch(() => {}); }
+});

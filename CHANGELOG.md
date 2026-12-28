@@ -162,6 +162,18 @@ All notable changes to this project are documented here. The format follows
   resends a too-large snapshot without its lists.
 
 ### Fixed
+- Every `413` closes its connection (the controls, `/link` and the link API
+  read a too-large body to its end before), and `/link` answers a too-large
+  form with `413` instead of treating it as empty.
+- `ALLOWED_HOSTS` entries written with a port (`hub.example.com:8443`) or
+  brackets match; a `MAX_FAILS` that is not a whole number from 1 falls back to
+  3 with a warning instead of switching the lockout off.
+- Revoking a node ends its open long poll (`401 unknown_node`) and drops its
+  replay marks from `replay.json`.
+- A symlinked directory in the page's files that leads back into one above it
+  no longer stops the hub at start (`www_missing`).
+- At shutdown, kept-alive connections of the long polls just answered close
+  once the answer is sent.
 - A mount listed twice in an explicit `DISKS` list (`/srv,/srv`) is reported
   once, as `DISKS=auto` already did.
 - A refused save of the alert rules or channels is told in the page's own
@@ -476,6 +488,14 @@ All notable changes to this project are documented here. The format follows
   the dictionary.
 
 ### Security
+- DNS rebinding from a browser on the hub's own host: a request under an
+  outside name passes the name check only because a proxy on this host (a
+  tunnel) may have sent it, and then the address in its `X-Forwarded-For` is
+  never whitelisted: its logins are counted and banned, container controls
+  and revoking refused. A tunnel under a public name keeps working; a local
+  proxy serving the LAN under such a name needs the name in `ALLOWED_HOSTS`.
+- A wrong current password on the account form counts like a login guess
+  for a burst too: guesses still being checked count against `MAX_FAILS`.
 - A retried link poll after approval gets the same answer for 10 minutes
   (the agent's reply may have been lost) instead of `410`, which left a
   linked server the agent never knew about.

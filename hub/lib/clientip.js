@@ -73,8 +73,11 @@ function createClientResolver({ trustedProxies = "127.0.0.1,::1", proxyHeader = 
   };
 }
 
+// a normalized address of this host
+const isLoopback = (ip) => typeof ip === "string" && (ip.startsWith("127.") || ip === "::1");
+
 function isWhitelisted(client, entries) {
   return !!client && !client.proxyOnly && matchesAny(client.ip, entries);
 }
 
-module.exports = { normalizeIp, parseCidrList, matchesAny, createClientResolver, isWhitelisted };
+module.exports = { normalizeIp, isLoopback, parseCidrList, matchesAny, createClientResolver, isWhitelisted };

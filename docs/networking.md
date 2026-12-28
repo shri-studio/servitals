@@ -94,7 +94,13 @@ HTTP inside the tailnet is already encrypted by WireGuard.
 
 Terminate TLS at the proxy and forward to the hub. Put the proxy's address
 in `TRUSTED_PROXIES` in `hub.env` (loopback is the default); forwarding
-headers from any other address are ignored. A hub with a certificate from a
+headers from any other address are ignored. A proxy on the hub's own host
+that serves a name the hub does not know (not an IP address, `localhost`, a
+local name, `PUBLIC_URL`'s or one in `ALLOWED_HOSTS`) still works, but the
+addresses it forwards are never the LAN: logins from them are counted and
+banned, and container controls are refused (a page in a browser on the hub's
+host could otherwise claim a LAN address). Name it in `ALLOWED_HOSTS` when the
+LAN reaches the hub through it. A hub with a certificate from a
 private CA: give agents that CA in `HUB_CA_FILE=/etc/servitals/hub-ca.pem`.
 
 ### Outbound HTTP proxy
@@ -150,7 +156,8 @@ was opened straight under a name the hub does not know (it refuses those
 against DNS rebinding). IP addresses, `localhost`, local names (`nas`,
 `nas.local`, `.lan`, `.home`, `.fritz.box`, …), PUBLIC_URL's name and any
 proxy on the hub's own host always work; add other names to `ALLOWED_HOSTS`
-in `hub.env` (comma separated) and restart the hub.
+in `hub.env` (comma separated; a port or brackets are ignored) and restart
+the hub.
 
 
 `servitals-agent join` and `servitals-agent status` report one of these:
