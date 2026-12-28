@@ -190,10 +190,11 @@ All notable changes to this project are documented here. The format follows
 - Page: a kiosk screen picked up a change to the hub's settings (look, panels,
   clocks, weather, kiosk time) only when someone reloaded it. It now reads
   `config.json` again every 5 minutes and applies a change in place; a check
-  that cannot reach the hub keeps what the screen shows.
+  that cannot reach the hub, or gets an error answer, keeps what the screen
+  shows, and a setting a conf.d file stopped managing is free again in
+  settings.
 - Page: settings that took long to load could open after the person had
-  closed them or moved to another server. A load still under way then opens
-  nothing.
+  closed them again. A load still under way then opens nothing.
 - Page: a bar or meter whose `data-w` / `data-h` changed after it was drawn
   kept its old size; the size observer now follows those attributes too.
 - Page: in the e-ink style every alert badge was the same black, and the

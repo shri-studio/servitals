@@ -223,19 +223,21 @@ let DEFAULTS = {};
 let cfg = {};
 
 let configSeen = "";   // config.json as last read
-// again: a later check, which keeps what the page has when config.json is unchanged or out of
-// reach; true when there is something new to apply
+// again: a later check, a function that says whether a change may still be applied; it keeps
+// what the page has when config.json is unchanged or out of reach. True when something new was read.
 async function loadConfig(again) {
   let fromHub;
   try {
-    fromHub = await (await fetch("config.json?t=" + Date.now())).json();
+    const r = await fetch("config.json?t=" + Date.now());
+    if (!r.ok) throw new Error(r.status);   // an error page, even one in JSON, is not the hub's settings
+    fromHub = await r.json();
   } catch (e) {
     if (again) return false;
     fromHub = {};
   }
   if (!fromHub || typeof fromHub !== "object" || Array.isArray(fromHub)) fromHub = {};
   const text = JSON.stringify(fromHub);
-  if (again && text === configSeen) return false;
+  if (again && (text === configSeen || !again())) return false;
   configSeen = text;
   DEFAULTS = fromHub;
   const builtin = {
@@ -270,9 +272,10 @@ function applyConfig(wx = true) {
 /* kiosk screens have no one to reload them (spec 10.3): every 5 minutes they read config.json
    again and apply what changed; never while settings are open on the screen */
 async function recheckConfig() {
-  if (!document.documentElement.hasAttribute("data-kiosk") || $("#overlay").classList.contains("open")) return;
+  const idle = () => document.documentElement.hasAttribute("data-kiosk") && !$("#overlay").classList.contains("open");
+  if (!idle()) return;
   const places = JSON.stringify(cfg.weather);
-  if (!(await loadConfig(true))) return;
+  if (!(await loadConfig(idle))) return;   // asked again once read: settings may have opened meanwhile
   applyConfig(JSON.stringify(cfg.weather) !== places);
   startKiosk();
   scheduleLoop();
@@ -310,6 +313,12 @@ function managedSelector(p) {
 }
 function markManaged() {
   const note = tr("set.managed");
+  // what files no longer manage (config.json read again on a kiosk screen) is free again
+  for (const box of $$("#overlay .managed")) {
+    box.classList.remove("managed");
+    for (const c of [box, box.querySelector("span")]) if (c) delete c.dataset.managed;
+    for (const el of $$("input, select, button", box)) if (el.title === note) { el.disabled = false; el.title = ""; }
+  }
   for (const p of managedPaths()) {
     // files set the shared panel set; a server's own set stays its own
     if (panelFor !== "all" && /^panel(s|Size)\./.test(p)) continue;
@@ -1265,7 +1274,7 @@ let whoUser = "";
 let panelFor = "all";   // "all" or a node id
 // an import not saved is undone when settings close
 let beforeImport = null;
-// a load still under way when settings close or the page moves on opens nothing
+// a load still under way when settings are closed (esc, [s]) opens nothing
 let settingsSeq = 0;
 function closeSettings() {
   settingsSeq++;
@@ -1349,7 +1358,7 @@ function onKey(e) {
   tickClocks();
   await loadNodes();
   route();
-  window.addEventListener("hashchange", () => { settingsSeq++; route(); refreshNow(true); });
+  window.addEventListener("hashchange", () => { route(); refreshNow(true); });
   startKiosk();
   $("#tabs").onclick = e => {
     const b = e.target.closest("button[data-go]");

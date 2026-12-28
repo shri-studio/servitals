@@ -558,7 +558,7 @@ test("conf.d review: a file with a few panels keeps the built-in panel list and 
     HTML.slice(HTML.indexOf(`function ${n}(`), HTML.indexOf("\n}\n", HTML.indexOf(`function ${n}(`)) + 2)).join("\n");
   const fromHub = { panels: { weather: false }, panelSize: { docker: "full" }, _managed: ["panelSize.docker", "panels.weather"] };
   const run = new Function("fetch", "lsGet", `let DEFAULTS = {}, cfg = {}; ${helpers}\n${src}\nreturn loadConfig().then(() => ({ DEFAULTS, cfg }));`);
-  const { cfg } = await run(async () => ({ json: async () => structuredClone(fromHub) }), () => null);
+  const { cfg } = await run(async () => ({ ok: true, json: async () => structuredClone(fromHub) }), () => null);
   assert.deepStrictEqual(cfg.panelOrder, ["mem", "cpu", "temp", "hist", "storage", "network", "docker", "procs", "system", "hw", "clocks", "weather"]);
   assert.strictEqual(cfg.panels.weather, false);
   assert.strictEqual(cfg.panels.mem, 1, "built-in panels stay");
@@ -580,7 +580,7 @@ test("conf.d review: the page never sends a managed field, never drags a managed
   assert.match(fn("drawPanelCfg"), /if \(orderManaged\) return;/);
   const disabled = [];
   const markManaged = pageFn("markManaged", { panelFor: "abcdefghijkm", managedPaths: () => ["panels.mem", "title"],
-    managedSelector: (p) => p, $$: (sel) => { disabled.push(sel); return []; } });
+    managedSelector: (p) => p, $$: (sel) => { if (sel !== "#overlay .managed") disabled.push(sel); return []; } });
   markManaged();
   assert.deepStrictEqual(disabled, ["title"], "a server's own panel set is not what files set");
 });
@@ -1683,15 +1683,22 @@ test("a kiosk screen re-reads config.json every 5 minutes and applies a change w
   const run = new Function("fetch", "lsGet",
     `let DEFAULTS = {}, cfg = {}, configSeen = ""; ${src}\nreturn { loadConfig, get: () => ({ DEFAULTS, cfg }) };`);
   let answer = { title: "one" };
-  const page = run(async () => { if (answer instanceof Error) throw answer; return { json: async () => structuredClone(answer) }; }, () => null);
+  const page = run(async () => {
+    if (answer instanceof Error) throw answer;
+    return { ok: !answer.error, json: async () => structuredClone(answer) };
+  }, () => null);
+  const yes = () => true;
   assert.strictEqual(await page.loadConfig(), true);
   assert.strictEqual(page.get().cfg.title, "one");
-  assert.strictEqual(await page.loadConfig(true), false, "unchanged: nothing to apply");
+  assert.strictEqual(await page.loadConfig(yes), false, "unchanged: nothing to apply");
   answer = new Error("offline");
-  assert.strictEqual(await page.loadConfig(true), false, "a failed check keeps what the screen shows");
-  assert.strictEqual(page.get().cfg.title, "one");
+  assert.strictEqual(await page.loadConfig(yes), false, "a failed check keeps what the screen shows");
+  answer = { error: "bad gateway" };
+  assert.strictEqual(await page.loadConfig(yes), false, "an error answer in JSON too");
   answer = { title: "two" };
-  assert.strictEqual(await page.loadConfig(true), true);
+  assert.strictEqual(await page.loadConfig(() => false), false, "settings opened while it was read: kept for the next check");
+  assert.strictEqual(page.get().cfg.title, "one");
+  assert.strictEqual(await page.loadConfig(yes), true);
   assert.strictEqual(page.get().cfg.title, "two");
 
   const calls = [];
@@ -1699,7 +1706,7 @@ test("a kiosk screen re-reads config.json every 5 minutes and applies a change w
     cfg: { weather: [] },
     document: { documentElement: { hasAttribute: (a) => a === "data-kiosk" && kiosk } },
     $: () => ({ classList: { contains: () => open } }),
-    loadConfig: async (again) => { calls.push("load " + again); return changed; },
+    loadConfig: async (again) => { calls.push("load " + again()); return changed; },
     applyConfig: (wx) => calls.push("apply " + wx), startKiosk: () => calls.push("kiosk"), scheduleLoop: () => calls.push("loop"),
     renderFleetIfShown: () => calls.push("fleet"), renderAlertCount: () => calls.push("count"),
   })();
@@ -1715,20 +1722,18 @@ test("a kiosk screen re-reads config.json every 5 minutes and applies a change w
   assert.match(pageSrc("stopTimers"), /cfgTimer/);
 });
 
-test("a slow settings load never opens the panel after it was closed, or after the page moved on", async () => {
+test("a slow settings load never opens the panel after it was closed", async () => {
   const src = ["openSettings", "closeSettings"].map(pageSrc).join("\n");
   const shown = [];
   let done;
   const run = new Function("lazyScript", "showSettings", "toast", "applyLayout", "$",
-    `let settingsSeq = 0, beforeImport = null, cfg = {}; ${src}\nreturn { openSettings, closeSettings, moveOn: () => settingsSeq++ };`);
+    `let settingsSeq = 0, beforeImport = null, cfg = {}; ${src}\nreturn { openSettings, closeSettings };`);
   const page = run(() => new Promise((ok) => { done = ok; }), () => shown.push("shown"), () => {}, () => {},
     () => ({ classList: { remove() {} } }));
   let p = page.openSettings(); page.closeSettings(); done(); await p;
   assert.deepStrictEqual(shown, [], "closed while loading");
   p = page.openSettings(); done(); await p;
   assert.deepStrictEqual(shown, ["shown"]);
-  assert.match(HTML, /window\.addEventListener\("hashchange", \(\) => \{ settingsSeq\+\+; route\(\); refreshNow\(true\); \}\);/,
-    "moving to another server or the fleet cancels a pending open");
 });
 
 test("sizes follow data-w / data-h when an element is added and when the attribute changes later", () => {
@@ -1779,4 +1784,15 @@ test("each part of this browser's look becomes everyone's default on its own", (
     "a file that sets only the style leaves mode and density free");
   assert.match(HTML, /const LOOK_NOW = \{ style: currentStyle, mode: currentMode, density: currentDensity \};/);
   assert.match(pageSrc("saveSettings"), /for \(const \[k, now\] of Object\.entries\(LOOK_NOW\)\) \{\n    if \(\$\("#cfg-def-" \+ k\)\.checked\) cfg\[k\] = now\(\);/);
+});
+
+test("a setting a conf.d file stopped managing is free again in settings", () => {
+  const note = tr("set.managed");
+  const input = { title: note, disabled: true };
+  const span = { dataset: { managed: "x" } };
+  const box = { dataset: { managed: "x" }, classList: { remove(c) { box.removed = c; } }, querySelector: () => span };
+  pageFn("markManaged", { panelFor: "all", managedPaths: () => [], managedSelector: () => null,
+    $$: (sel, root) => (sel === "#overlay .managed" ? [box] : root === box ? [input] : []) })();
+  assert.deepStrictEqual([box.removed, box.dataset.managed, span.dataset.managed, input.disabled, input.title],
+    ["managed", undefined, undefined, false, ""]);
 });
