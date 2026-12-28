@@ -832,3 +832,14 @@ test("ubuntu_json: the older update-notifier wording 'can be installed immediate
     [NOTIFIER]: "3 updates can be installed immediately.\n1 of these updates is a security update.\n" });
   assert.deepStrictEqual(json(runGroup(host, "ubuntu_json")), { updates: 3, security: 1, rebootRequired: false, rebootPkgs: [] });
 });
+
+test("disks_json and io_json: without /sys/dev/block (a container without the host's sysfs) the device comes from /proc/diskstats by number", () => {
+  const host = fakeHost({ ...BASE, "proc/diskstats": DISKSTATS });
+  assert.deepStrictEqual(json(runGroup(host, "disks_json", { DISKS: "/,/srv" })).map((x) => x.device), ["sda2", "sdb1"]);
+  assert.deepStrictEqual(json(runGroup(host, "io_json", { DISKS: "/,/srv" })).map((x) => x.device), ["sda2", "sdb1"]);
+});
+
+test("io_json: a disks group that failed (not a list) gives a null io, not an empty one", () => {
+  const host = fakeHost({ ...BASE, "proc/diskstats": DISKSTATS });
+  for (const bad of ["", "null", "[{\"mount\""]) assert.strictEqual(runGroup(host, `io_json / '${bad}'`).stdout.trim(), "null", JSON.stringify(bad));
+});

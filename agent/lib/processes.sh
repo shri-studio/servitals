@@ -23,7 +23,7 @@ processes_json() {
   # pose as another pid. The paths go through xargs: past ~75,000 processes one grep
   # could not take them all. LC_ALL=C: mawk would print "50,0" in a comma locale.
   printf '%s\0' "$HOST"/proc/[0-9]*/stat | xargs -0 grep -sH '' | LC_ALL=C awk -v now="$now" -v boot="$boot" \
-      -v hz="${CLK_TCK:-100}" -v maxgap=$(( 2 * ${INTERVAL:-60} + 60 )) -v page="${PAGE_SIZE:-4096}" -v prev="$STATE/procs" -v out="$STATE/procs.new" '
+      -v hz="${CLK_TCK:-100}" -v maxgap=$(( 2 * ${INTERVAL:-60} + 300 )) -v page="${PAGE_SIZE:-4096}" -v prev="$STATE/procs" -v out="$STATE/procs.new" '
     BEGIN {
       # the last tick: its uptime and boot id, then "pid start ticks" per process. Another
       # boot, or a gap longer than the agent ever waits (it was stopped), is not compared.

@@ -249,12 +249,14 @@ Rules that apply to every field:
   device number, so LVM and dm show as `dm-N`). A btrfs mount has no device
   number of its own: its device is the one its mount names (`/dev/mapper/…`
   as `dm-N`) when `/sys/fs/btrfs` lists it, so a btrfs on several devices
-  shows that one. It is absent for network shares and zfs, and when
-  `/sys/dev/block` cannot be read. A name holds a `/` where sysfs writes `!`
+  shows that one. Without `/sys/dev/block` (a container without the host's
+  sysfs) the name comes from `/proc/diskstats` by device number. It is
+  absent for network shares and zfs. A name holds a `/` where sysfs writes `!`
   (`cciss/c0d0p1`, as `/proc/diskstats` has it). `io` holds the counters of
   the devices the reported disks name, each once, in bytes (`/proc/diskstats`
   sectors × 512); a disk left out (its `statvfs` timed out) takes its device
-  along. The hub derives the rates.
+  along, and `io` is null when the disks could not be read. The hub derives
+  the rates.
 - `processes` holds the five busiest processes by cpu and the five largest by
   memory (`rss` in bytes); a list is shorter when fewer processes used cpu
   since the last tick or hold memory (kernel threads hold none). `name` is
@@ -262,7 +264,7 @@ Rules that apply to every field:
   since the agent's last tick (as `top` shows it, so above 100 for a busy
   multi-threaded process), or null when there is nothing to compare: the
   first tick, the first after a reboot, or after a gap longer than twice the
-  interval plus a minute (the agent was stopped).
+  interval plus five minutes (the agent was stopped).
 - `ubuntu` counts updates as update-notifier last wrote them (the agent never
   runs apt): `updates` and `security` (standard and ESM security updates) are
   absent when that file is missing, or written in a language or wording the

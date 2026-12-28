@@ -72,7 +72,7 @@ disks_json() {  # [list]: the DISKS entries (collect.sh resolves auto once per t
   if [ "$list" = auto ]; then list=$(auto_disks); fi
   # the entries, then one mountinfo pass for all
   local -a words=()
-  local -A info_of=()
+  local -A info_of=() stat_dev=()
   disk_entries "$list"; printf -v k '%s\n' "${DISK_ENTRIES[@]}"   # printf -v: no subshell
   while IFS=$'\t' read -r k v; do info_of[$k]=$v; done < <(mount_infos "$k")
   for m in "${DISK_ENTRIES[@]}"; do
@@ -92,7 +92,15 @@ disks_json() {  # [list]: the DISKS entries (collect.sh resolves auto once per t
     case $majmin in
       "") ;;
       0:*) [ "$fstype" = btrfs ] && btrfs_device "$src" && dev=$BTRFS_DEV ;;
-      *) link=$(readlink "$HOST/sys/dev/block/$majmin" 2>/dev/null); dev=${link##*/}; dev=${dev//!//} ;;
+      *) link=$(readlink "$HOST/sys/dev/block/$majmin" 2>/dev/null); dev=${link##*/}; dev=${dev//!//}
+         # no sysfs (a container without the host's): /proc/diskstats names it by number, read once
+         if [ -z "$dev" ]; then
+           if [ -z "${stat_dev[.]-}" ]; then
+             stat_dev[.]=1
+             { while read -r k v link _; do stat_dev[$k:$v]=$link; done < "$HOST/proc/diskstats"; } 2>/dev/null
+           fi
+           dev=${stat_dev[$majmin]-}
+         fi ;;
     esac
 
     # statvfs: %S block size, %b total, %f free, %a avail. A dead network share
@@ -139,8 +147,11 @@ io_json() {  # [list] [disks]: bytes read and written by the devices the reporte
   local disks
   if [ $# -ge 2 ]; then disks=$2; else disks=$(disks_json "${1-$DISKS}"); fi
   # diskstats: major minor name, then $6 sectors read and $10 sectors written, of 512 bytes
+  # a disks group that failed (not a list) leaves io unknown too: null
   jq -R -s -c --arg disks "$disks" '
-    (reduce ($disks | try fromjson catch null | arrays | .[] | objects | .device | strings) as $d ({}; .[$d] = true)) as $want
+    ($disks | try fromjson catch null) as $d
+    | if ($d | type) != "array" then null else
+    (reduce ($d[] | objects | .device | strings) as $n ({}; .[$n] = true)) as $want
     | [split("\n")[] | [splits(" +") | select(length > 0)] | select(length >= 10 and $want[.[2]])
-      | {device: .[2], readBytes: (.[5] | tonumber * 512), writeBytes: (.[9] | tonumber * 512)}]' "$HOST/proc/diskstats" 2>/dev/null
+      | {device: .[2], readBytes: (.[5] | tonumber * 512), writeBytes: (.[9] | tonumber * 512)}] end' "$HOST/proc/diskstats" 2>/dev/null
 }

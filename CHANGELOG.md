@@ -180,10 +180,11 @@ All notable changes to this project are documented here. The format follows
 - Disks: a btrfs root (Fedora's default) shows its read and write rates; the
   agent finds its device through `/sys/fs/btrfs` (in LUKS too). The io list
   holds only the devices of the disks reported, so a disk left out after a
-  `statvfs` timeout no longer leaves its device behind.
+  `statvfs` timeout no longer leaves its device behind; without the host's
+  `/sys` a disk's device is named from `/proc/diskstats`.
 - Processes: a host with more processes than one command line holds (past
   about 75,000) lists them instead of two empty lists; a cpu share is no longer
-  taken across a reboot or a gap of more than twice the interval plus a minute.
+  taken across a reboot or a gap of more than twice the interval plus five minutes.
 - Updates: update-notifier's older wording "N updates can be installed
   immediately" (Ubuntu 20.10 and 21.04) is counted.
 - Alerts: a rule waiting out its time (for example 15 minutes of high CPU)
