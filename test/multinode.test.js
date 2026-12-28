@@ -188,6 +188,26 @@ test("conf.d: file settings win in config.json and are listed as managed; file t
   } finally { await hub.stop(); fs.rmSync(confd, { recursive: true, force: true }); }
 });
 
+test("conf.d: fleet.pinned and fleet.hidden take a node id or a name that matches exactly one node", async () => {
+  const confd = fs.mkdtempSync(path.join(os.tmpdir(), "sv-confd-"));
+  fs.writeFileSync(path.join(confd, "10-fleet.json"), JSON.stringify({
+    settings: { fleet: { pinned: ["nas", "web", "gone"], hidden: ["pi"] } },
+  }));
+  const hub = await startHub({ CONFD_DIR: confd });
+  try {
+    const nas = addNode(hub, "nas"), pi = addNode(hub, "pi");
+    addNode(hub, "web");
+    const web2 = addNode(hub, "web");
+    const cookie = cookieFrom(await login(hub.port));
+    const f = (await getJSON(hub, cookie, "/config.json")).body.fleet;
+    assert.deepStrictEqual(f.pinned, [nas.id, "web", "gone"], "a name of two nodes, or of none, stays as written");
+    assert.deepStrictEqual(f.hidden, [pi.id]);
+    fs.writeFileSync(path.join(confd, "10-fleet.json"), JSON.stringify({ settings: { fleet: { pinned: [web2.id] } } }));
+    await sleep(2100);
+    assert.deepStrictEqual((await getJSON(hub, cookie, "/config.json")).body.fleet.pinned, [web2.id], "an id as it is");
+  } finally { await hub.stop(); fs.rmSync(confd, { recursive: true, force: true }); }
+});
+
 test("conf.d review: entries by id and by name merge; saving settings never copies file values into config.json", async () => {
   const confd = fs.mkdtempSync(path.join(os.tmpdir(), "sv-confd-"));
   const hub = await startHub({ CONFD_DIR: confd });

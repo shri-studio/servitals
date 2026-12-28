@@ -47,4 +47,5 @@ Match servers by node id (servitals-ctl node list) when names may change:
 an entry found by a server's name also pins that name. Entries for the same
 server by id and by name are merged. "panels" and "panelSize" set the shared
 panel set; a server with its own set in the page keeps it. fleet.pinned and
-fleet.hidden take node ids.
+fleet.hidden take node ids, or names: a name that is exactly one server's
+stands for that server (one shared by two servers matches neither).

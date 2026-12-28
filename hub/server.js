@@ -189,6 +189,21 @@ function withFile(n) {
   return { ...n, ...f, managed: [...managed].sort() };
 }
 
+// conf.d's fleet.pinned and fleet.hidden may name a server: a name that is exactly one
+// server's becomes its id, as the page keeps them; an id, or any other word, stays
+function fleetIds(f) {
+  const all = nodes.list().map(withFile);
+  const ids = new Set(all.map((n) => n.id));
+  const idOf = (w) => {
+    if (ids.has(w)) return w;
+    const named = all.filter((n) => n.name === w);
+    return named.length === 1 ? named[0].id : w;
+  };
+  const out = {};
+  for (const k of ["pinned", "hidden"]) if (Array.isArray(f[k])) out[k] = f[k].map(idOf);
+  return out;
+}
+
 /* ---------- nodes: the hub's own host is the local node ---------- */
 const nodes = createNodeStore(path.join(DATA, "nodes.json"));
 const LOCAL_HUB_URL = process.env.LOCAL_HUB_URL || `http://127.0.0.1:${PORT}`;
@@ -821,6 +836,7 @@ async function handle(req, res) {
     const out = cleanLists(isObj(saved) ? saved : {});
     const c = confd.get();
     for (const [k, v] of Object.entries(c.settings)) out[k] = isObj(v) && isObj(out[k]) ? { ...out[k], ...v } : v;
+    if (isObj(c.settings.fleet)) out.fleet = { ...out.fleet, ...fleetIds(c.settings.fleet) };
     out._managed = c.managed;
     res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
     return res.end(JSON.stringify(out, null, 2) + "\n");
