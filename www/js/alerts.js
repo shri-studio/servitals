@@ -41,14 +41,15 @@ const alertWhat = a => esc(a.name || ruleLabel(a.rule)) + (a.sub ? ` <span class
 function alertsHtml(d, names) {
   const firing = (Array.isArray(d.firing) ? d.firing : []).slice()
     .sort((a, b) => (ALERT_SEV.indexOf(a.severity) - ALERT_SEV.indexOf(b.severity)) || (b.firedAt || 0) - (a.firedAt || 0));
-  const now = Date.now();
+  // how long each has fired, by the hub's clock (its now; a browser's clock may be off)
+  const now = Number.isFinite(d.now) ? d.now : Date.now();
   let h = `<section><label>${esc(tr("alerts.firing"))}</label>`;
   // why an alert is not told: muted, or held back while its server is offline
   const why = a => (["muted", "offline"].includes(a.quiet) ? a.quiet : a.muted ? "muted" : "");
   h += firing.length ? firing.map(a => `<div class="arow${why(a) ? " amuted" : ""}">${sevTag(a.severity)}`
     + `<span class="awhat">${alertWhat(a)} <b>${esc(alertValue(a.rule, a.value))}</b></span>`
     + `<span class="anode">${esc(a.nodeName || a.node)}</span>`
-    + `<span class="asince">${esc(tr("alerts.for", { time: fmtDur((now - (a.since || now)) / 1000) }))}</span>`
+    + `<span class="asince">${esc(tr("alerts.for", { time: fmtDur(Math.max(0, now - (a.since || now)) / 1000) }))}</span>`
     + `<span class="aacts">${why(a) ? `<i>${esc(tr("alert.quiet." + why(a)))}</i>` : ""}`
     + `<button data-mute="rule" data-id="${esc(a.rule)}">${esc(tr("alerts.muteRule"))}</button>`
     + `<button data-mute="node" data-id="${esc(a.node)}">${esc(tr("alerts.muteNode"))}</button></span></div>`).join("")

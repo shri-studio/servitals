@@ -833,6 +833,19 @@ test("alerts view: an alert held back by its offline server says so; a mute row 
   assert.match(require("./helpers/page").CSS, /\.arow\.amrow \{ grid-template-columns: minmax\(0, 1fr\) max-content 200px; \}/);
 });
 
+test("alerts view: 'for <time>' counts from the hub's clock (its now), never below 0, whatever the browser's clock says", () => {
+  const { STRINGS } = require("../hub/lib/i18n");
+  const durs = [];
+  const env = { esc: escA, STRINGS, fmtShare: String, fmtTemp: String, fmtDur: (s) => { durs.push(s); return "d"; }, fmtTime: () => "12:00", Date };
+  Object.assign(env, appLib(env));
+  const { alertsHtml } = new Function(...Object.keys(env), "tr", `${fs.readFileSync(path.join(__dirname, "..", "www", "js", "alerts.js"), "utf8")};
+    return { alertsHtml };`)(...Object.values(env), tr);
+  const hubNow = Date.now() - 86400000;   // the browser runs a day ahead
+  alertsHtml({ now: hubNow, firing: [{ rule: "cpu", severity: "warning", node: "n", since: hubNow - 300000 },
+    { rule: "memory", severity: "warning", node: "n", since: hubNow + 60000 }], recent: [], mutes: {} }, {});
+  assert.deepStrictEqual(durs, [300, 0]);
+});
+
 test("keys typed into the alerts dialog's choice stay there; behind an open dialog only [a] and esc act", () => {
   assert.match(JS, /if \(\["INPUT", "TEXTAREA", "SELECT"\]\.includes\(e\.target\.tagName\)\) return;/);
   assert.match(JS, /if \(\$\("#alerts-overlay"\)\.classList\.contains\("open"\)\) \{\n\s+if \(e\.key === "a" \|\| e\.key === "Escape"\) closeAlerts\(\);\n\s+return;\n\s+\}/);

@@ -162,6 +162,9 @@ All notable changes to this project are documented here. The format follows
   resends a too-large snapshot without its lists.
 
 ### Fixed
+- The alerts view counts how long an alert has fired from the hub's clock:
+  `GET /__ctl/alerts` returns the hub's `now` (ms), so a browser whose clock
+  is off no longer shows a wrong or negative "for <time>".
 - A host with several batteries (a ThinkPad's BAT0 and BAT1) shows each one
   by name under the combined charge in the hardware panel.
 - Two tabs editing the alert rules or channels no longer lose one tab's

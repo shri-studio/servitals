@@ -321,6 +321,7 @@ test("alerts: a push that meets a rule shows as firing; it can be muted; the log
     assert.strictEqual((await signed(hub, c, { body: snap({ ubuntu: { rebootRequired: true } }) })).status, 200);
     const a = await get();
     assert.deepStrictEqual(a.firing.map((f) => [f.rule, f.severity, f.node, f.muted]), [["reboot_required", "info", c.id, false]]);
+    assert.ok(Math.abs(a.now - Date.now()) < 5000, "the hub's clock, for 'for <time>'");
     assert.deepStrictEqual(a.recent.map((e) => [e.kind, e.rule]), [["firing", "reboot_required"]]);
     assert.match(await hub.waitLog(/event=alert\.firing.*rule=reboot_required/), /event=alert\.firing.*rule=reboot_required/);
     const until = Date.now() + 3600000;

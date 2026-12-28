@@ -308,7 +308,7 @@ UI and hosted service agree on them.
 | `POST /__ctl/refresh?node=<id\|all>` | wake the node(s) |
 | `GET /__ctl/history?node=<id>&series=<name>&range=<1h\|24h\|7d\|30d\|90d>` | history points; `404 {"error":"containers keep 24 h"}` for a `ctr.*` series over 7d, 30d or 90d. A disk's series is `disk.<mount>.used`; a mount the hub cut to 128 characters is followed by `~` and 8 hex digits of its source and device, so two such mounts never share one |
 | `GET /data.json` | latest snapshot of the local node, kept for old scripts |
-| `GET /__ctl/alerts` | firing alerts, the last 50 events, running mutes, each rule's name and metric |
+| `GET /__ctl/alerts` | firing alerts, the last 50 events, running mutes, each rule's name and metric, and the hub's `now` (ms) |
 | `POST /__ctl/alerts/mute` | `{rule\|node, for\|until}`: mute for a time (the hub's clock), or until 0 to unmute |
 | `GET`/`POST /__ctl/alerts/rules` | the alert rules a person set (changes, rules of their own, overrides) |
 | `GET`/`POST /__ctl/alerts/channels` | alert channels (secrets masked as `********`), quiet hours, the digest's time |

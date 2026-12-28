@@ -855,7 +855,7 @@ async function handle(req, res) {
 
     // alerts (spec 8): what is firing, and the last events
     if (req.method === "GET" && pathname === "/__ctl/alerts") {
-      return json(200, { firing: alerts.firing(), recent: alerts.recent(50), mutes: alerts.mutes(), rules: alerts.ruleInfo() });
+      return json(200, { now: Date.now(), firing: alerts.firing(), recent: alerts.recent(50), mutes: alerts.mutes(), rules: alerts.ruleInfo() });
     }
     // mute a rule or a node for a time (ms, counted from the hub's clock, at most a year), or
     // until a time (ms since 1970; at most a year ahead); now or earlier (0) unmutes
