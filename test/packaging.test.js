@@ -83,6 +83,12 @@ test("review: purge also removes the state copies a restore leaves next to the s
   assert.match(purge, /\/var\/lib\/servitals\.restore-\*/);
 });
 
+test("review: restore and purge agree on which agent reports to this host (one HUB_URL pattern, kept in step by hand)", () => {
+  const pattern = (f) => (/grep -Eq '(\^HUB_URL=[^']+)'/.exec(read(f)) || [])[1];
+  assert.ok(pattern("debian/servitals.postrm"));
+  assert.strictEqual(pattern("bin/servitals-ctl"), pattern("debian/servitals.postrm"));
+});
+
 test("review: root follows no link the hub's user can plant in /var/lib/servitals when it installs or upgrades", () => {
   const postinst = read("debian/servitals.postinst");
   for (const l of postinst.split("\n").filter((x) => /\bchown\b/.test(x) && /var\/lib\/servitals/.test(x))) {

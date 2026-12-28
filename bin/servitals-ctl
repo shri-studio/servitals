@@ -54,12 +54,12 @@ confd_dir() {
 # file is created here, exclusively (noclobber opens with O_EXCL: a link there is
 # refused), and its mode and owner are set through the open file, never its name
 atomic_write() {  # file command [args]
-  local dst=$1 tmp fd c=$-
+  local dst=$1 tmp fd
   shift
   tmp=$(mktemp -u "$dst.XXXXXX") || return 1
   set -C
   { exec {fd}>"$tmp"; } 2>/dev/null || fd=""
-  [[ $c == *C* ]] || set +C
+  set +C
   [ -n "$fd" ] || { echo "servitals-ctl: could not create $tmp" >&2; return 1; }
   if ! "$@" >&"$fd"; then exec {fd}>&-; rm -f "$tmp"; return 1; fi
   if [ -n "${AW_MODE:-}" ]; then chmod "$AW_MODE" "/proc/self/fd/$fd"
@@ -105,7 +105,7 @@ cmd_unban() {
 whitelist_with() {  # address: the whitelist with it added, on a line of its own
   if [ -f "$WL" ]; then
     cat "$WL"
-    if [ -s "$WL" ] && [ -n "$(tail -c 1 "$WL")" ]; then echo; fi   # a last line without its newline
+    if [ -n "$(tail -c 1 "$WL")" ]; then echo; fi   # a last line without its newline
   fi
   printf '%s\n' "$1"
 }
@@ -571,7 +571,8 @@ cmd_restore() {
   # the restored tree waits next to the state directory (same filesystem), owned like it
   NEW_DIR=$(mktemp -d "$DATA_DIR.restore-XXXX")
   cp -R --preserve=mode,timestamps "$RESTORE_DIR/x/state/." "$NEW_DIR/"
-  find "$NEW_DIR" -mindepth 1 -exec chown --reference="$DATA_DIR" {} + 2>/dev/null || true
+  # -h: a directory given to the hub first is the hub's to fill with links before find is done
+  find "$NEW_DIR" -mindepth 1 -exec chown -h --reference="$DATA_DIR" {} + 2>/dev/null || true
   rm -rf "$NEW_DIR/backups"   # the backups directory is never replaced
 
   if [ "$stopped" = 1 ]; then
@@ -651,7 +652,7 @@ restore_local_agent() {  # kept-state-dir
   if ! grep -Eq '^HUB_URL=https?://(127\.0\.0\.1|localhost|\[::1\])(:[0-9]+)?/?$' "$creds"; then
     cur=$(env_get "$creds" NODE_ID)
     [[ $cur =~ ^[a-z2-7]{12}$ ]] && [ -f "$1/nodes.json" ] && [ ! -L "$1/nodes.json" ] &&
-      jq -e --arg id "$cur" '.[$id].local == true' "$1/nodes.json" >/dev/null 2>&1 || return 0
+      jq -e --arg id "$cur" '.[$id] | .local == true and (.revoked | not)' "$1/nodes.json" >/dev/null 2>&1 || return 0
   fi
   if ! env_has "$creds" "NODE_ID=$id" || ! env_has "$creds" "NODE_SECRET=$secret"; then
     env_set "$creds" NODE_ID "$id" NODE_SECRET "$secret"

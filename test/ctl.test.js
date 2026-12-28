@@ -9,8 +9,8 @@ const { execFileSync } = require("node:child_process");
 const { verifyPassword } = require("../hub/lib/password");
 
 const CTL = path.join(__dirname, "..", "bin", "servitals-ctl");
-function ctl(dataDir, args, input) {
-  return execFileSync("bash", [CTL, ...args], { env: { ...process.env, DATA_DIR: dataDir }, input }).toString();
+function ctl(dataDir, args, input, env = {}) {
+  return execFileSync("bash", [CTL, ...args], { env: { ...process.env, DATA_DIR: dataDir, ...env }, input, stdio: "pipe" }).toString();
 }
 function tmpData() {
   const d = tmp("sv-ctl-");
@@ -106,8 +106,7 @@ test("review: a file is rewritten through a name made for it alone: a link plant
   fs.symlinkSync(target, tmpName);
   // the temp name is known in advance (a stub mktemp): the hub's user could plant a link there
   fs.writeFileSync(path.join(stubs, "mktemp"), `#!/bin/sh\necho "${tmpName}"\n`, { mode: 0o755 });
-  assert.throws(() => execFileSync("bash", [CTL, "unban", "203.0.113.9"],
-    { env: { ...process.env, DATA_DIR: d, PATH: `${stubs}:${process.env.PATH}` }, stdio: "pipe" }));
+  assert.throws(() => ctl(d, ["unban", "203.0.113.9"], undefined, { PATH: `${stubs}:${process.env.PATH}` }));
   assert.ok(!fs.existsSync(target), "nothing written through the link");
   assert.ok(JSON.parse(fs.readFileSync(path.join(d, "bans.json"), "utf8"))["203.0.113.9"], "the file stays as it was");
 });
