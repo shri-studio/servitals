@@ -10,13 +10,17 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 
-// every file, symlinks followed (they are served through their targets too)
-function filesUnder(dir) {
+// every file, symlinks followed (they are served through their targets too); a linked
+// directory that leads back into one it is under is skipped, not walked until ELOOP
+function filesUnder(dir, above = new Set()) {
+  const here = fs.realpathSync(dir);
+  if (above.has(here)) return [];
+  const inside = new Set(above).add(here);
   return fs.readdirSync(dir).sort().flatMap((name) => {
     const p = path.join(dir, name);
     let st;
     try { st = fs.statSync(p); } catch { return []; }   // a dangling link
-    return st.isDirectory() ? filesUnder(p) : st.isFile() ? [p] : [];
+    return st.isDirectory() ? filesUnder(p, inside) : st.isFile() ? [p] : [];
   });
 }
 

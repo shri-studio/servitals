@@ -66,3 +66,15 @@ test("the rewritten page answers 304 to the etag it sent", async () => {
     assert.strictEqual(again.status, 304);
   } finally { await hub.stop(); }
 });
+
+test("a symlinked directory that loops back is read once, not forever", () => {
+  const { buildId } = require("../hub/lib/build");
+  const dir = tmp("sv-www-");
+  fs.writeFileSync(path.join(dir, "index.html"), "<head></head>");
+  fs.mkdirSync(path.join(dir, "js"));
+  fs.writeFileSync(path.join(dir, "js", "a.js"), "1");
+  const before = buildId(dir);
+  fs.symlinkSync("..", path.join(dir, "js", "up"));
+  fs.symlinkSync("..", path.join(dir, "js", "up2"));   // two ways back: 2^40 paths before ELOOP stops them
+  assert.strictEqual(buildId(dir), before, "the loop adds nothing");
+});
