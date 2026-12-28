@@ -27,6 +27,11 @@ test("a proxy on this host chooses its names; another trusted proxy's forwarded 
   assert.ok(!hostAllowed(req("evil.example"), gateway), "docker-proxy passes the page's own Host");
   assert.ok(!hostAllowed(req("192.168.1.5", "evil.example"), gateway), "the forwarded name wins");
   assert.ok(hostAllowed(req("hub:20002", "nas.lan"), gateway));
+  const local = { peer: "127.0.0.1", peerTrusted: true };
+  assert.strictEqual(hostCheck(req("evil.example", "localhost"), local), "localProxy", "from this host Host counts too");
+  assert.strictEqual(hostCheck(req("127.0.0.1:20002", "evil.example"), local), "localProxy");
+  assert.strictEqual(hostCheck(req("127.0.0.1:20002", "nas.lan"), local), "ours");
+  assert.strictEqual(hostCheck(req("nas.lan"), local), "ours");
 });
 
 test("the hub refuses a login under an outside name and takes PUBLIC_URL's", async () => {
@@ -57,6 +62,10 @@ test("a request under an outside name from this host is never whitelisted by its
     assert.strictEqual(refused.status, 403);
     assert.match(refused.body, /LAN-only/);
     assert.strictEqual((await whoami("evil.example", "192.168.1.5")).lan, false);
+    // the page may write X-Forwarded-Host too, but not Host: from this host both must be ours
+    const forged = await request(hub.port, { path: "/__ctl/whoami",
+      headers: { cookie, host: "evil.example", "x-forwarded-host": "localhost", "x-forwarded-for": "192.168.1.5" } });
+    assert.strictEqual(JSON.parse(forged.body).lan, false, "a forged X-Forwarded-Host");
     for (const host of [`127.0.0.1:${hub.port}`, "nas.example.com", "nas.lan"]) {
       assert.strictEqual((await whoami(host, "192.168.1.5")).lan, true, host);
       assert.doesNotMatch((await ctl(host, "192.168.1.5")).body, /LAN-only/, host);

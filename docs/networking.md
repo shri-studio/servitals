@@ -100,7 +100,9 @@ local name, `PUBLIC_URL`'s or one in `ALLOWED_HOSTS`) still works, but the
 addresses it forwards are never the LAN: logins from them are counted and
 banned, and container controls are refused (a page in a browser on the hub's
 host could otherwise claim a LAN address). Name it in `ALLOWED_HOSTS` when the
-LAN reaches the hub through it. A hub with a certificate from a
+LAN reaches the hub through it. From such a proxy both the `Host` it passes on
+(nginx's default, `127.0.0.1:20002`, is fine) and any `X-Forwarded-Host` must
+be names of the hub. A hub with a certificate from a
 private CA: give agents that CA in `HUB_CA_FILE=/etc/servitals/hub-ca.pem`.
 
 ### Outbound HTTP proxy

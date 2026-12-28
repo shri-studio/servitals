@@ -53,11 +53,18 @@ const parseHostNames = (s) => String(s || "").split(/[\s,]+/).map(hostName).filt
 
 const loopbackProxy = (client) => client.peerTrusted && isLoopback(client.peer);
 
-// is the name the request was sent to one of ours? names: ALLOWED_HOSTS plus PUBLIC_URL's
-// (server.js joins them once); client: resolveClient's
-function ourName(req, client, names = []) {
-  const name = hostName((client.peerTrusted && lastHeaderValue(req.headers["x-forwarded-host"])) || req.headers.host);
+function isOurs(raw, names) {
+  const name = hostName(raw);
   return !!name && !!(net.isIP(name) || name === "localhost" || LOCAL_NAME.test(name) || names.includes(name));
+}
+// is the name the request was sent to one of ours? names: ALLOWED_HOSTS plus PUBLIC_URL's
+// (server.js joins them once); client: resolveClient's. A trusted proxy's forwarded name
+// wins; from this host the Host header must be ours too, because a page in a browser here
+// can write X-Forwarded-Host but never Host
+function ourName(req, client, names = []) {
+  const fwd = client.peerTrusted && lastHeaderValue(req.headers["x-forwarded-host"]);
+  if (!fwd) return isOurs(req.headers.host, names);
+  return isOurs(fwd, names) && (!loopbackProxy(client) || isOurs(req.headers.host, names));
 }
 // "ours": sent to one of our names; "localProxy": not, but a proxy on this host sent it
 // (a tunnel, or a rebinding page in a browser on this host, which writes its own
