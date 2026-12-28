@@ -90,3 +90,19 @@ test("errors name the rule, not its place in the file; true-or-false rules only 
   bad([{ id: "cpu", overrides: [{ node: A, threshold: 90 }, { node: A, off: true }] }], /cpu: override 2: .* listed twice/);
   assert.deepStrictEqual(ok([{ id: "reboot_required", overrides: [{ node: A, off: true }] }])[0].overrides, [{ node: A, off: true }]);
 });
+
+test("a threshold or clear value its metric can never reach is refused on save, coded for the page; a file already kept is still read", () => {
+  const coded = (rules, opts = { nodeIds: [A, B] }) => {
+    try { checkRules({ rules }, opts); } catch (e) { return [e.code, e.at, e.field]; }
+    return "taken";
+  };
+  assert.deepStrictEqual(coded([{ id: "disk_full", threshold: 150, clear: 140 }]), ["pct", "disk_full", "threshold"]);
+  assert.deepStrictEqual(coded([{ id: "memory", threshold: -1 }]), ["pct", "memory", "threshold"]);
+  assert.deepStrictEqual(coded([{ id: "cpu", threshold: 90, clear: 101 }]).slice(0, 1), ["clear"], "above the threshold: the clear check says so first");
+  assert.deepStrictEqual(coded([{ id: "c_x", name: "x", metric: "cpu", op: "<=", threshold: 50, clear: 101, severity: "info" }]), ["pct", "x", "clear"]);
+  assert.deepStrictEqual(coded([{ id: "temperature", threshold: 400 }]), ["temp", "temperature", "threshold"]);
+  assert.deepStrictEqual(coded([{ id: "failed_units", threshold: -2 }]), ["count", "failed_units", "threshold"]);
+  assert.deepStrictEqual(coded([{ id: "cpu", overrides: [{ node: A, threshold: 120 }] }]), ["pct", "cpu", "threshold"]);
+  assert.strictEqual(coded([{ id: "disk_full", threshold: 100, clear: 0 }, { id: "temperature", threshold: -50 }, { id: "security_updates", threshold: 0 }]), "taken", "the ends are in range");
+  assert.strictEqual(coded([{ id: "disk_full", threshold: 150, clear: 140 }], { nodeIds: null }), "taken", "a kept file (nodeIds null) is read as it is");
+});

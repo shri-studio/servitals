@@ -9,7 +9,8 @@
  *   override: { node | tag, threshold } or { node | tag, off: true }
  * "for" is in minutes here and in milliseconds in the engine; the same file keeps its shape.
  *   checkRules(input, { nodeIds }) → the clean file, or throws a Refused that says what is wrong;
- *     nodeIds null: any server id is taken (a file kept before its server was revoked)
+ *     nodeIds null: a file already kept: any server id is taken (one kept before its server was
+ *     revoked), and a threshold out of its metric's range too (one kept before ranges were checked)
  *   buildRules(saved) → the engine's rules: the defaults with the changes, then the person's own
  *   defaultsForPage() → the default rules in the file's units, for the editor
  */
@@ -27,6 +28,10 @@ const OPS = [">=", "<=", "=="];
 const YESNO = ["reboot_required", "container.down"];   // true or false: an override only turns them off
 const CUSTOM_ID = /^c_[a-z0-9]{1,16}$/;
 const MAX_RULES = 100, MAX_OVERRIDES = 50, WEEK_MIN = 7 * 24 * 60;
+// what a threshold (and a clear value) can be, so a rule can fire: [lowest, highest, the code
+// the page has words for]. Shares in percent, a temperature in °C, counts
+const RANGE = { "disk.used": [0, 100, "pct"], mem: [0, 100, "pct"], cpu: [0, 100, "pct"], temp: [-50, 150, "temp"],
+  failed_units: [0, 1e6, "count"], security_updates: [0, 1e6, "count"] };
 
 // a refused save: the English words, and for the common mistakes a code the page has words
 // for, with the rule or channel as the page names it (at) and the channel's field
@@ -41,6 +46,10 @@ const num = (v) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <=
 
 function checkRules(input, { nodeIds = [] } = {}) {
   const known = (id) => NODE_ID.test(id) && (nodeIds === null || nodeIds.includes(id));
+  const inRange = (metric, v, at, field, what = field) => {
+    const r = RANGE[metric];
+    if (nodeIds !== null && r && (v < r[0] || v > r[1])) throw new Refused(`${at}: ${what}: ${r[0]} to ${r[1]} for ${metric}`, r[2], at, field);
+  };
   if (!isObj(input) || !Array.isArray(input.rules)) throw new Refused("rules: a list");
   if (input.rules.length > MAX_RULES) throw new Refused(`rules: at most ${MAX_RULES}`);
   const seen = new Set(), out = [];
@@ -59,6 +68,7 @@ function checkRules(input, { nodeIds = [] } = {}) {
       if (!Object.prototype.hasOwnProperty.call(METRICS, r.metric)) throw new Refused(`${at}: metric: one of ${Object.keys(METRICS).join(", ")}`);
       if (!OPS.includes(r.op)) throw new Refused(`${at}: op: one of ${OPS.join(" ")}`);
       if (!num(r.threshold)) throw new Refused(`${at}: threshold: a number`, "threshold", at);
+      inRange(r.metric, r.threshold, at, "threshold");
       Object.assign(c, { name: r.name.trim(), metric: r.metric, op: r.op, threshold: r.threshold });
       const s = r.scope === undefined ? {} : r.scope;
       if (!isObj(s) || (s.node !== undefined && s.tag !== undefined)) throw new Refused(`${at}: scope: all servers, a server or a tag`);
@@ -73,6 +83,7 @@ function checkRules(input, { nodeIds = [] } = {}) {
     } else if (r.threshold !== undefined) {
       if (r.id === "offline") throw new Refused(`${at}: offline has no threshold`);
       if (!num(r.threshold)) throw new Refused(`${at}: threshold: a number`, "threshold", at);
+      inRange(def.metric, r.threshold, at, "threshold");
       c.threshold = r.threshold;
     }
     if (r.for !== undefined || !def) {
@@ -107,6 +118,7 @@ function checkRules(input, { nodeIds = [] } = {}) {
         if (r.id === "offline") throw new Refused(`${oat}: offline can only be turned off`);
         if (YESNO.includes(metric)) throw new Refused(`${oat}: a true-or-false rule can only be turned off`);
         if (!num(o.threshold)) throw new Refused(`${oat}: a threshold, or off`, "threshold", at);
+        inRange(metric, o.threshold, at, "threshold", `override ${k + 1}: threshold`);
         return { ...who, threshold: o.threshold };
       });
       if (!c.overrides.length) delete c.overrides;
@@ -118,6 +130,7 @@ function checkRules(input, { nodeIds = [] } = {}) {
       if (op === "==" || (op === ">=" && clear > th) || (op === "<=" && clear < th)) {
         throw new Refused(`${at}: clear: ${op === "==" ? "none for ==" : op === ">=" ? "at most the threshold" : "at least the threshold"}`, "clear", at);
       }
+      inRange(def ? def.metric : c.metric, clear, at, "clear");
     }
     out.push(c);
   }
