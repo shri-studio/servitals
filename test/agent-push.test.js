@@ -9,12 +9,15 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawn, spawnSync, execFile } = require("node:child_process");
 const { startHub, request, login, cookieFrom, ctlPost } = require("./helpers/hub");
+// every temporary directory under one, removed when this file's tests end
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "sv-test-"));
+test.after(() => fs.rmSync(TMP, { recursive: true, force: true }));
 
 const AGENT = path.join(__dirname, "..", "agent", "collect.sh");
 const LIB = path.join(__dirname, "..", "agent", "lib");
 const SECRET = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "sv-push-"));
+const tmp = () => fs.mkdtempSync(path.join(TMP, "sv-push-"));
 
 function agentEnv(extra) {
   return { PATH: process.env.PATH, HOST_ROOT: "/", DISKS: "/", DOCKER_SOCK: "/nonexistent",

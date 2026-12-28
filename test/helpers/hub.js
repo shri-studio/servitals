@@ -32,7 +32,7 @@ function startUpstream() {
   });
 }
 
-function request(port, { method = "GET", path: p = "/", headers = {}, body } = {}) {
+function request(port, { method = "GET", path: p = "/", headers = {}, body, timeout } = {}) {
   return new Promise((resolve, reject) => {
     const req = http.request({ host: "127.0.0.1", port, method, path: p, headers }, (res) => {
       let data = "";
@@ -41,15 +41,17 @@ function request(port, { method = "GET", path: p = "/", headers = {}, body } = {
       res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, body: data }));
     });
     req.on("error", reject);
+    if (timeout) req.setTimeout(timeout, () => req.destroy(new Error("timeout")));
     if (body) req.write(body);
     req.end();
   });
 }
 
-async function waitForHealth(port, logs) {
-  for (let i = 0; i < 100; i++) {
+async function waitForHealth(port, logs, exited = () => false) {
+  for (let i = 0; i < 100 && !exited(); i++) {
     try {
-      const r = await request(port, { path: "/__auth/health" });
+      // bounded: a squatter on the port may accept and never answer
+      const r = await request(port, { path: "/__auth/health", timeout: 1000 });
       // the gateway's own answer: a fake upstream on this port would answer 200 too
       if (r.status === 200 && r.body === "ok") return;
     } catch (_) { /* not listening yet */ }
@@ -74,27 +76,41 @@ function baseEnv(port, dataDir, upstreamPort) {
 async function startHub(env = {}, { dataDir: keepDir, port: fixedPort } = {}) {
   // the upstream first: a port freePort() just released can go to the next listen(0)
   const upstream = await startUpstream();
-  const port = fixedPort || await freePort();
   const dataDir = keepDir || fs.mkdtempSync(path.join(os.tmpdir(), "sv-hub-"));
-  const child = spawn(process.execPath, [SERVER], {
-    env: { ...baseEnv(port, dataDir, upstream.address().port), ...env },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  let output = "";
-  child.stdout.on("data", (d) => { output += d; });
-  child.stderr.on("data", (d) => { output += d; });
-  const logs = () => output;
-  try {
-    await waitForHealth(port, logs);
-  } catch (e) {
-    child.kill("SIGKILL");
-    upstream.close();
-    throw e;
+  // another process can still take the port between freePort() and the hub's listen:
+  // the hub then exits with EADDRINUSE, and it gets another port
+  const launch = async () => {
+    const port = fixedPort || await freePort();
+    const child = spawn(process.execPath, [SERVER], {
+      env: { ...baseEnv(port, dataDir, upstream.address().port), ...env },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const run = { port, child, output: "", closed: false };
+    child.stdout.on("data", (d) => { run.output += d; });
+    child.stderr.on("data", (d) => { run.output += d; });
+    child.on("close", () => { run.closed = true; });   // after its output, unlike "exit"
+    return run;
+  };
+  let run;
+  for (let attempt = 1; ; attempt++) {
+    run = await launch();
+    try {
+      await waitForHealth(run.port, () => run.output, () => run.closed);
+      break;
+    } catch (e) {
+      run.child.kill("SIGKILL");
+      if (!fixedPort && attempt < 5 && /EADDRINUSE/.test(run.output)) continue;
+      upstream.close();
+      if (!keepDir) fs.rmSync(dataDir, { recursive: true, force: true });
+      throw e;
+    }
   }
+  const { port, child } = run;
+  const logs = () => run.output;
   // the log so far, once it matches re (the hub's stdout pipe can lag its HTTP answer)
   const waitLog = async (re, ms = 2000) => {
-    for (const end = Date.now() + ms; !re.test(output) && Date.now() < end;) await new Promise((r) => setTimeout(r, 20));
-    return output;
+    for (const end = Date.now() + ms; !re.test(run.output) && Date.now() < end;) await new Promise((r) => setTimeout(r, 20));
+    return run.output;
   };
   return {
     port,
