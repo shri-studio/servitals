@@ -103,10 +103,31 @@ test("many failures across addresses slow every counted guess down, never a whit
   for (let i = 0; i < 5; i++) assert.strictEqual((await wrong(g, "198.51.100." + i)).remaining, 2);
   let checked = false;
   const r = await g.guess("203.0.113.1", true, async () => { checked = true; return true; });
-  assert.deepStrictEqual(r, { slow: true });
+  assert.deepStrictEqual(r, { limited: true, slow: true });
   assert.strictEqual(checked, false, "the password is not even checked");
   assert.ok(warnings.some((w) => w.event === "auth.slowdown"));
   assert.deepStrictEqual(await g.guess("192.168.1.10", false, async () => true), { ok: true }, "LAN is exempt");
   t += 60e3;
   assert.deepStrictEqual(await g.guess("203.0.113.1", true, async () => true), { ok: true }, "over after a minute");
+});
+
+test("a bans file that does not parse keeps the bans read before, and is not overwritten", async () => {
+  const dir = tmp("sv-guard-");
+  fs.writeFileSync(path.join(dir, "bans.json"), JSON.stringify({ "192.0.2.7": { at: 1, until: 0, fails: 3 } }));
+  const { g } = guardIn(dir);
+  assert.ok(g.banInfo("192.0.2.7"));
+  fs.writeFileSync(path.join(dir, "bans.json"), "{ half an edit");
+  assert.ok(g.banInfo("192.0.2.7"));
+  assert.strictEqual(fs.readFileSync(path.join(dir, "bans.json"), "utf8"), "{ half an edit");
+});
+
+test("servitals-ctl computes the same ban key as the hub", () => {
+  const { execFileSync } = require("node:child_process");
+  const { addressKey } = require("../hub/lib/clientip");
+  const ctl = path.join(__dirname, "..", "bin", "servitals-ctl");
+  const addrs = ["203.0.113.9", "::ffff:203.0.113.9", "::1", "2001:DB8:a:b::5", "2001:0db8:000a:00b0:1:2:3:4",
+    "1:2:3:4:5:6:7:8", "fe80::1", "64:ff9b::192.0.2.1", "2001:db8:a:b::/64", "::", "2001:db8::"];
+  const script = `source <(sed -n '/^ban_key() {/,/^}/p' "$0"); for a in "$@"; do ban_key "$a"; done`;
+  const got = execFileSync("bash", ["-c", script, ctl, ...addrs]).toString().trim().split("\n");
+  assert.deepStrictEqual(got, addrs.map((a) => addressKey(a.replace(/\/64$/, ""))));
 });

@@ -153,4 +153,4 @@ function createLinks({ now = Date.now } = {}) {
   return { start, poll, lookup, decide, tracked };
 }
 
-module.exports = { createLinks, normalizeCode, addressKey, TTL_MS, INTERVAL_S };
+module.exports = { createLinks, normalizeCode, TTL_MS, INTERVAL_S };

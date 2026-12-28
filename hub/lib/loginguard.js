@@ -23,40 +23,18 @@ const MAX_ENTRIES = 10000;
 const SLOW_FAILS = 30, SLOW_WINDOW_MS = 60e3;
 const WRONG_DELAY_MS = 800;           // a wrong guess waits (slow brute force)
 
-// a JSON object file held as a Map, parsed again only when it changed on disk;
-// toMap reads the parsed object (old keys become address keys)
-function jsonFile(file, toMap, onLoad) {
-  let sig = null, data = new Map();
-  const stat = () => { try { const s = fs.statSync(file); return `${s.ino}:${s.size}:${s.mtimeMs}`; } catch { return "-"; } };
-  const f = {
-    get() {
-      const s = stat();
-      if (s !== sig) {
-        sig = s;
-        let raw = {};
-        try { raw = JSON.parse(fs.readFileSync(file, "utf8")); } catch { /* missing or broken: empty */ }
-        data = toMap(raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {});
-        onLoad(f, data);
-      }
-      return data;
-    },
-    save() {
-      writeFileAtomic(file, JSON.stringify(Object.fromEntries(data)) + "\n");
-      sig = stat();
-    },
-  };
-  return f;
-}
-
-// entries by address key; two old exact IPv6 entries of one /64 become one (merge decides how)
+// entries by address key; two old exact IPv6 entries of one /64 become one (merge decides
+// how). changed: some key was not an address key yet
 function rekeyed(raw, merge) {
-  const out = new Map();
+  const map = new Map();
+  let changed = false;
   for (const [k, v] of Object.entries(raw)) {
-    if (!v || typeof v !== "object") continue;
-    const key = addressKey(k), had = out.get(key);
-    out.set(key, had ? merge(had, v) : v);
+    if (!v || typeof v !== "object") { changed = true; continue; }
+    const key = addressKey(k), had = map.get(key);
+    if (key !== k) changed = true;
+    map.set(key, had ? merge(had, v) : v);
   }
-  return out;
+  return { map, changed };
 }
 const mergeBans = (a, b) => ({
   at: Math.min(a.at || 0, b.at || 0),
@@ -70,28 +48,49 @@ function createLoginGuard({
   now = Date.now, maxEntries = MAX_ENTRIES, slowFails = SLOW_FAILS, slowWindowMs = SLOW_WINDOW_MS,
   wrongDelayMs = WRONG_DELAY_MS,
 }) {
+  // a JSON object file held as a Map of address key -> entry, parsed again only when it
+  // changed on disk (a file that does not parse keeps the last good copy). Over the cap,
+  // expired entries go, then the oldest, down to 90% (not one at every write). A file
+  // read with old keys or over the cap is written back.
+  function store(file, { merge, expired, age, name }) {
+    let sig = null, data = new Map();
+    const stat = () => { try { const s = fs.statSync(file); return `${s.ino}:${s.size}:${s.mtimeMs}`; } catch { return "-"; } };
+    function save() {
+      writeFileAtomic(file, JSON.stringify(Object.fromEntries(data)) + "\n");
+      sig = stat();
+    }
+    function trim() {
+      if (data.size <= maxEntries) return false;
+      const t = now(), keep = Math.floor(maxEntries * 0.9), before = data.size;
+      for (const [k, v] of data) if (expired(v, t)) data.delete(k);
+      if (data.size > keep) {
+        const oldest = [...data].sort((x, y) => age(x[1]) - age(y[1])).slice(0, data.size - keep);
+        for (const [k] of oldest) data.delete(k);
+      }
+      log.warn("auth.state_trimmed", { file: name, dropped: before - data.size, cap: maxEntries });
+      return true;
+    }
+    function get() {
+      const s = stat();
+      if (s === sig) return data;
+      sig = s;
+      let raw;
+      try { raw = s === "-" ? {} : JSON.parse(fs.readFileSync(file, "utf8")); } catch { return data; }
+      const r = rekeyed(raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {}, merge);
+      data = r.map;
+      if (trim() || r.changed) save();
+      return data;
+    }
+    return {
+      get,
+      set(key, v) { get().set(key, v); trim(); save(); },
+      delete(key) { if (get().delete(key)) save(); },
+    };
+  }
   const banExpired = (b, t) => !!b.until && t > b.until;
   const failExpired = (f, t) => !(t - (f.last || 0) < FAIL_WINDOW_MS);
-  const banAge = (b) => b.at || 0, failAge = (f) => f.last || 0;
-
-  // over the cap: drop expired entries, then the oldest, down to 90% (not one at every
-  // write); true when it dropped some
-  function trim(map, expired, age, what) {
-    if (map.size <= maxEntries) return false;
-    const t = now(), keep = Math.floor(maxEntries * 0.9), before = map.size;
-    for (const [k, v] of map) if (expired(v, t)) map.delete(k);
-    if (map.size > keep) {
-      const oldest = [...map].sort((x, y) => age(x[1]) - age(y[1])).slice(0, map.size - keep);
-      for (const [k] of oldest) map.delete(k);
-    }
-    log.warn("auth.state_trimmed", { file: what, dropped: before - map.size, cap: maxEntries });
-    return true;
-  }
-  // a file over the cap (an old one, or a hand edit) is trimmed as it is read
-  const bansF = jsonFile(bansFile, (raw) => rekeyed(raw, mergeBans),
-    (f, m) => { if (trim(m, banExpired, banAge, "bans")) f.save(); });
-  const failsF = jsonFile(failsFile, (raw) => rekeyed(raw, mergeFails),
-    (f, m) => { if (trim(m, failExpired, failAge, "fails")) f.save(); });
+  const bansF = store(bansFile, { merge: mergeBans, expired: banExpired, age: (b) => b.at || 0, name: "bans" });
+  const failsF = store(failsFile, { merge: mergeFails, expired: failExpired, age: (f) => f.last || 0, name: "fails" });
   const checking = new Map();   // key -> guesses still being checked: a burst counts them up front
   const recent = [];            // times of the last slowFails counted failures
   let slowLogged = false;
@@ -99,9 +98,9 @@ function createLoginGuard({
   // ip is null when the address did not parse: no identity, never banned or counted
   function banInfo(ip) {
     if (!ip) return null;
-    const bans = bansF.get(), key = addressKey(ip), b = bans.get(key);
+    const key = addressKey(ip), b = bansF.get().get(key);
     if (!b) return null;
-    if (banExpired(b, now())) { bans.delete(key); bansF.save(); return null; }
+    if (banExpired(b, now())) { bansF.delete(key); return null; }
     return b;
   }
 
@@ -120,35 +119,26 @@ function createLoginGuard({
       slowLogged = true;
       log.warn("auth.slowdown", { fails: slowFails, window_s: slowWindowMs / 1000 });
     }
-    const n = failsOf(key) + 1, fails = failsF.get();
+    const n = failsOf(key) + 1;
     if (n >= maxFails) {
-      const bans = bansF.get();
-      bans.set(key, { at: t, until: banMs > 0 ? t + banMs : 0, fails: n });
-      trim(bans, banExpired, banAge, "bans");
-      bansF.save();
-      if (fails.delete(key)) failsF.save();
-      return { banned: true, remaining: 0 };
+      const ban = { at: t, until: banMs > 0 ? t + banMs : 0, fails: n };
+      bansF.set(key, ban);
+      failsF.delete(key);
+      return { ban };
     }
-    for (const [k, v] of fails) if (failExpired(v, t)) fails.delete(k);
-    fails.set(key, { n, last: t });
-    trim(fails, failExpired, failAge, "fails");
-    failsF.save();
-    return { banned: false, remaining: maxFails - n };
-  }
-
-  function clearFails(key) {
-    if (failsF.get().delete(key)) failsF.save();
+    failsF.set(key, { n, last: t });   // expired ones stay until the cap: failsOf ignores them
+    return { remaining: maxFails - n };
   }
 
   // one password guess (login, or the current password on /__ctl/account). A counted one
   // (not whitelisted, with an address) is refused once its address key has no tries left,
   // guesses still being checked included, so a burst gets no more than maxFails, and while
-  // the hub is slowed down; a wrong one waits, then counts toward a ban.
-  // { slow } | { limited } | { busy } | { ok: true } | { ok: false, remaining } | { ok: false, ban: "now" | "earlier", info }
+  // the hub is slowed down (slow); a wrong one waits, then counts toward a ban.
+  // { limited, slow? } | { busy } | { ok: true } | { ok: false, remaining } | { ok: false, ban: "now" | "earlier", info }
   async function guess(ip, counted, check) {
     const key = counted ? addressKey(ip) : null;
     if (counted) {
-      if (slowedDown()) return { slow: true };
+      if (slowedDown()) return { limited: true, slow: true };
       slowLogged = false;
       if (maxFails - failsOf(key) - (checking.get(key) || 0) <= 0) return { limited: true };
       checking.set(key, (checking.get(key) || 0) + 1);
@@ -158,12 +148,12 @@ function createLoginGuard({
       if (ok === null) return { busy: true };
       // another guess of the same burst may have banned this address meanwhile
       const bannedNow = counted && banInfo(ip);
-      if (ok && !bannedNow) { if (counted) clearFails(key); return { ok: true }; }
+      if (ok && !bannedNow) { if (counted) failsF.delete(key); return { ok: true }; }
       await new Promise((r) => setTimeout(r, wrongDelayMs));
       if (!counted) return { ok: false };
       if (bannedNow) return { ok: false, ban: "earlier", info: bannedNow };
       const r = recordFail(key);
-      return r.banned ? { ok: false, ban: "now", info: banInfo(ip) || {} } : { ok: false, remaining: r.remaining };
+      return r.ban ? { ok: false, ban: "now", info: r.ban } : { ok: false, remaining: r.remaining };
     } finally {
       if (counted) {
         const n = checking.get(key) - 1;

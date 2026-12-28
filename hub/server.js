@@ -759,7 +759,7 @@ async function handle(req, res) {
     // no address at all (the socket's did not parse) cannot be counted or banned: no check
     if (!wl && !ip) return sendHtml(400, loginPage({ cls: "err", html: trHtml("hub.loginWrong") }, kiosk, next));
     const g = await guard.guess(ip, !wl, () => checkPass(user, params.get("password") || ""));
-    if (g.limited || g.slow) return busy(429);
+    if (g.limited) return busy(429);
     if (g.busy) return busy(503);
     if (g.ok) {
       log.audit("auth.login_ok", { ip, user });
@@ -1027,7 +1027,7 @@ async function handle(req, res) {
       if (password !== "" && password.length < 8) return json(400, { error: "password: at least 8 characters" });
       // counted like a login guess; an address that did not parse cannot be (it holds a session)
       const g = await guard.guess(ip, !wl && !!ip, () => checkPass(current.user, body && typeof body.current === "string" ? body.current : ""));
-      if (g.limited || g.slow) return json(429, { error: "too many wrong passwords at once: try again shortly" });
+      if (g.limited) return json(429, { error: "too many wrong passwords at once: try again shortly" });
       if (g.busy) return json(503, { error: "busy: try again" });
       if (!g.ok) {
         log.audit("auth.account_denied", { ip });
