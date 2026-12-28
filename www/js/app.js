@@ -1343,7 +1343,8 @@ function openSettings() {
 
 /* ------------------------------------------------------------------ keys */
 function onKey(e) {
-  // in a field keys are typing; only Escape still closes what is open
+  // in a field keys are typing; only Escape still closes what is open (not one ending an input method's composition)
+  if (e.isComposing) return;
   if (["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName) && e.key !== "Escape") return;
   if ($("#confirm-overlay").classList.contains("open")) {
     if (e.key === "Escape") closeConfirm(false);

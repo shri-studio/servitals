@@ -1938,6 +1938,9 @@ test("review 2: Escape closes settings or alerts from a field too; other keys in
   open.clear(); open.add("#alerts-overlay"); calls.length = 0;
   key("Escape", "SELECT");
   assert.deepStrictEqual(calls, ["alerts"]);
+  calls.length = 0;
+  onKey({ key: "Escape", isComposing: true, target: { tagName: "INPUT" }, preventDefault() {} });
+  assert.deepStrictEqual(calls, [], "Escape that ends an input method's composition is the input method's");
 });
 
 test("review 2: the toast is read out; each dialog's close is a button", () => {
