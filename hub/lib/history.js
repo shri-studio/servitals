@@ -28,6 +28,7 @@ const HEADER = 32;
 const SWEEP_MIN = 90 * 1440;
 const NODE_RE = /^[a-z2-7]{12}$/;
 const MAX_SERIES = 600;   // per node: a churning or hostile node cannot fill the disk (threat model)
+const round3 = (x) => (x === null ? null : Math.round(x * 1000) / 1000);
 const finite = (v) => typeof v === "number" && Number.isFinite(v);
 
 // a disk's name in its series: its mount, unless the snapshot cut it (MOUNT_CUT characters
@@ -300,7 +301,7 @@ function createHistory(dir, { now = Date.now, log = null, maxSeries = MAX_SERIES
           const q = decodePoint(span, (i - lo) * f * 4, f);
           if (!Number.isNaN(q[0])) p = q;
         }
-        points.push([(i * step * MIN) / 1000, ...p.map((x) => (x === null ? null : Math.round(x * 1000) / 1000))]);
+        points.push([(i * step * MIN) / 1000, round3(p[0]), round3(p[1]), round3(p[2])]);
       }
       return { step: step * 60, points };
     },
