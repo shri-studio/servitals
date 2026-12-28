@@ -148,8 +148,9 @@ test("review: when the network interface goes away (renamed, unplugged), the nex
     fs.rmSync(path.join(root, "sys/class/net/eth0"), { recursive: true });
     put("sys/class/net/eth1/statistics/rx_bytes", "2\n");
     put("proc/1/net/route", route("eth1"));
-    fs.writeFileSync(path.join(dir, "wake"), "");
+    child.kill("SIGUSR1");   // what the wait loop sends when the hub asks for a sample
     await iface("eth1");
+    assert.strictEqual(child.exitCode, null, "a wake does not end the agent");
   } finally {
     child.kill();
     fs.rmSync(dir, { recursive: true, force: true });

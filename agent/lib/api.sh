@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # shellcheck shell=bash
 # shellcheck disable=SC2154
-# (globals such as STATE, INTERVAL and TRIGGER are set by collect.sh)
+# (globals such as STATE and INTERVAL are set by collect.sh)
 # api: the agent side of docs/protocol.md. Signed POST /api/v1/agent/push,
 # the GET /api/v1/agent/wait long poll, and reply-signature checks.
 
@@ -114,7 +114,7 @@ push_held() {  # 0 while an earlier error says to wait
   [[ $until =~ ^[0-9]+$ ]] && [ "$(date +%s)" -lt "$until" ]
 }
 
-wait_loop() {  # background: touch $TRIGGER whenever the hub asks for a sample
+wait_loop() {  # background: wake the agent ($$, USR1) whenever the hub asks for a sample
   local empty="$STATE/wait.empty" out="$STATE/wait.out" hold="${WAIT_SECONDS:-55}" backoff=5
   : > "$empty"
   [[ $hold =~ ^[0-9]+$ ]] || hold=55
@@ -123,7 +123,7 @@ wait_loop() {  # background: touch $TRIGGER whenever the hub asks for a sample
   while true; do
     if api_call GET /api/v1/agent/wait "$empty" "$out" -H "X-Servitals-Wait: $hold" --max-time $((hold + 15)); then
       backoff=5
-      if [ "$API_STATUS" = 200 ] && grep -q '"sample":true' "$out"; then touch "$TRIGGER"; fi
+      if [ "$API_STATUS" = 200 ] && grep -q '"sample":true' "$out"; then kill -USR1 "$$"; fi
     else
       agent_log warn agent.wait_failed status="$API_STATUS" error="$(api_error "$out")" retry_in="$backoff"
       # a revoked or unknown node, or a protocol this hub does not speak: stop

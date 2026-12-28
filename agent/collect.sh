@@ -22,14 +22,13 @@ NCPU=$(grep -c '^processor' "$HOST/proc/cpuinfo" 2>/dev/null || echo 1)
 # clock ticks per second and the page size, for the processes group
 CLK_TCK=$(getconf CLK_TCK 2>/dev/null || echo 100)
 PAGE_SIZE=$(getconf PAGESIZE 2>/dev/null || echo 4096)
-# cpu delta counters, wake trigger, last push; systemd's StateDirectory= sets STATE_DIRECTORY
+# cpu delta counters, last push; systemd's StateDirectory= sets STATE_DIRECTORY
 STATE="${STATE_DIR:-${STATE_DIRECTORY:-/var/lib/servitals-agent}}"
 mkdir -p "$STATE"
 CREDENTIALS_FILE="${CREDENTIALS_FILE:-/etc/servitals/agent-credentials.env}"
 AGENT_VERSION=$(cat "$HERE/VERSION" "$HERE/../VERSION" 2>/dev/null | head -n 1)
 AGENT_NAME="bash/${AGENT_VERSION:-unknown}"
 SNAP="${OUT_FILE:-$STATE/snapshot.json}"
-TRIGGER="$STATE/wake"       # the wait loop touches it when the hub asks for a sample
 # the hub host's own agent must never go through a proxy
 export NO_PROXY="${NO_PROXY:+$NO_PROXY,}localhost,127.0.0.1,::1"
 export no_proxy="$NO_PROXY"
@@ -118,10 +117,14 @@ if [ "${ONCE:-0}" = 1 ]; then
   exit $?
 fi
 
+# the wait loop sends USR1 when the hub asks for a sample: the sleep ends, a tick runs.
+# One that comes during a tick is kept in WOKE, so the next tick follows at once
+WOKE=0 SLEEP_PID="" WAIT_PID=""
+trap 'WOKE=1; [ -z "$SLEEP_PID" ] || kill "$SLEEP_PID" 2>/dev/null' USR1
+trap 'kill ${WAIT_PID:+"$WAIT_PID"} ${SLEEP_PID:+"$SLEEP_PID"} 2>/dev/null; exit 0' TERM INT
 if [ -z "${OUT_FILE:-}" ]; then
   wait_loop &
   WAIT_PID=$!
-  trap 'kill "$WAIT_PID" 2>/dev/null; exit 0' TERM INT
 fi
 # a push nobody answered (000) or a hub that is starting or behind a proxy (5xx): try
 # again in 5, 10, 20 s… up to INTERVAL, not a whole interval later (an agent that starts
@@ -134,11 +137,11 @@ while true; do
     [ "$retry" -gt "$INTERVAL" ] && retry=$INTERVAL
   else retry=0
   fi
-  # sleep INTERVAL (or the retry), but sample at once when the wait loop touches the trigger
-  i=0
-  while [ "$i" -lt "$(( retry > 0 ? retry : INTERVAL ))" ]; do
-    if [ -e "$TRIGGER" ]; then rm -f "$TRIGGER"; break; fi
-    sleep 1
-    i=$((i + 1))
-  done
+  # sleep INTERVAL (or the retry): one sleep, which a wake ends. WOKE is read after the
+  # sleep started, so a wake just before it is not lost (its trap ends this sleep)
+  sleep "$(( retry > 0 ? retry : INTERVAL ))" &
+  SLEEP_PID=$!
+  [ "$WOKE" = 1 ] || wait "$SLEEP_PID"
+  kill "$SLEEP_PID" 2>/dev/null
+  SLEEP_PID="" WOKE=0
 done
