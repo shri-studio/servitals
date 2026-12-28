@@ -51,8 +51,11 @@ All notable changes to this project are documented here. The format follows
   failed send is tried again after 2, 10 and 30 s, then logged as
   `alert.notify_failed`; what waits to be sent survives a restart
   (`notify-state.json`, at most 100 per channel). The alerts view's
-  "channels" tab adds, edits, tests and removes them and shows each one's
-  last send or error; secrets stay masked. Channels live in the state
+  "channels" tab adds, edits, tests and removes them, sets each one's level
+  and whether it gets the digest, quiet hours and the digest's time, and
+  shows each one's last send or error. Secrets stay masked, a URL's
+  `user:password@` too, which is sent as Basic auth and never in the request
+  line; a name in a message cannot ping (Discord) or link (Slack). Channels live in the state
   directory's `alerts/channels.json` (mode 0600); `GET` and
   `POST /__ctl/alerts/channels`, `POST /__ctl/alerts/channels/test`.
 - Email over SMTP with STARTTLS or TLS (the server's certificate checked, a
@@ -250,7 +253,8 @@ All notable changes to this project are documented here. The format follows
   checked too; only a trusted proxy on the hub's own host (loopback, such as
   a tunnel) may pass another name, and a request that relies on that is never
   whitelisted: its logins are counted and banned, and container controls and
-  revoking are refused.
+  revoking are refused. A proxy on the hub's host that serves the LAN under
+  such a name needs the name in `ALLOWED_HOSTS`.
 - Login guesses sent at the same time no longer get past the ban, on the
   login form and the account form's current password: checks still running
   count against `MAX_FAILS`, a guess over that answers `429`, and a right
@@ -296,7 +300,8 @@ All notable changes to this project are documented here. The format follows
   and a captured request sent again while the original is still in flight is
   refused, so captured requests cannot be replayed.
 - Logout answers `Clear-Site-Data: "cache"`, so the browser drops the hub's
-  files from its HTTP cache (over HTTPS or on localhost).
+  files from its HTTP cache (over HTTPS or on localhost); the page's logout
+  script still removes the service worker's offline copy.
 - Web Push keys are always 32 bytes; one key pair in 256 lost a leading zero
   byte, which the hub refused at its next start, turning push off. Such a
   file still loads.
