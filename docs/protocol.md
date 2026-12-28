@@ -319,7 +319,7 @@ UI and hosted service agree on them.
 | `GET /__ctl/alerts` | firing alerts, the last 50 events, running mutes, each rule's name and metric, and the hub's `now` (ms) |
 | `POST /__ctl/alerts/mute` | `{rule\|node, for\|until}`: mute for a time (the hub's clock), or until 0 to unmute |
 | `GET`/`POST /__ctl/alerts/rules` | the alert rules a person set (changes, rules of their own, overrides) |
-| `GET`/`POST /__ctl/alerts/channels` | alert channels (secrets masked as `********`), quiet hours, the digest's time |
+| `GET`/`POST /__ctl/alerts/channels` | alert channels (secrets, and a server URL's password, masked as `********`), quiet hours, the digest's time; a POST keeps a `$SERVITALS_NOTIFY_*` name only where the same channel had it |
 | `POST /__ctl/alerts/channels/test` | `{id}`: send one test message, answered at once |
 | `GET /__ctl/push` | Web Push: the public VAPID key and the subscribed devices (never an endpoint) |
 | `POST /__ctl/push/subscribe`, `/unsubscribe` | a browser's push subscription; unsubscribe takes an endpoint or a device id |
@@ -333,7 +333,7 @@ never sends its edits again over the other save. A POST without `rev` (an older 
 script) is saved as before. A saved POST answers `{"ok":true,"rev":"<the new one>"}`.
 A POST the hub refuses answers `400 {"error"}` in the hub's words; for the common
 mistakes it also gives `code` (`name`, `threshold`, `for`, `clear`, `server`, `twice`,
-`needed`, `retype`, `long`, `quiet`, `digest`), `at` (the rule or channel, as `error`
+`needed`, `retype`, `envref`, `long`, `quiet`, `digest`), `at` (the rule or channel, as `error`
 names it) and `field` (a channel's setting), which the page shows in its own words.
 
 ## 8. Test vectors

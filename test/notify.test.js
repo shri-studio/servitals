@@ -26,15 +26,16 @@ function setup(config, { fail = () => 0, sleep, sendMail, execFile, push } = {})
   const outbound = { request: async (url, o) => { sent.push({ url, ...o }); const s = fail(url, sent.length); return { status: s || 200, headers: {}, body: "" }; } };
   const make = () => createNotifier({ dir, outbound, now: () => clock.t, env: { SERVITALS_NOTIFY_NTFY: "from_env", SERVITALS_NOTIFY_HOOK: "https://hooks.test/env", SERVITALS_NOTIFY_BAD: "ftp://x", AUTH_PASS: "pw" },
     log: { info() {}, warn: (event, f) => logs.push([event, f]) }, sleep: sleep || (async (ms) => { slept.push(ms); }), sendMail, execFile, push });
+  // written as by hand: $SERVITALS_NOTIFY_ names stand only there (a page save keeps one as it was)
+  if (config) fs.writeFileSync(path.join(dir, "channels.json"), JSON.stringify(config));
   const n = make();
-  if (config) n.setConfig(config);
   return { n, dir, sent, logs, slept, clock, make };
 }
 const ev = (kind, severity, extra = {}) => ({ kind, rule: "disk_full", metric: "disk.used", severity, node: "nodeaaaaaaaa", nodeName: "nas",
   sub: "/srv", value: 92, at: at("12:00"), since: at("11:55"), ...extra });
 
 test("channels are checked: type, severity, topic, URL; a masked secret keeps its value; $NAME comes from the environment", () => {
-  const ok = checkChannels({ channels: [ntfy(), hook({ config: { url: "$SERVITALS_NOTIFY_HOOK" } })], quiet: { from: "23:00", to: "07:00" } });
+  const ok = checkChannels({ channels: [ntfy(), hook({ config: { url: "$SERVITALS_NOTIFY_HOOK" } })], quiet: { from: "23:00", to: "07:00" } }, undefined, { file: true });
   assert.deepStrictEqual(ok, { channels: [ntfy(), hook({ config: { url: "$SERVITALS_NOTIFY_HOOK" } })], quiet: { from: "23:00", to: "07:00" }, digestAt: "07:00" });
   const bad = (chs, re, extra = {}) => assert.throws(() => checkChannels({ channels: chs, ...extra }, ok), re);
   bad([ntfy({ type: "fax" })], /phone: type/);
@@ -412,7 +413,7 @@ test("server URLs with a path, query or hash; Matrix room ids without a server p
   assert.strictEqual(s.sent.length, 2, "424: a service behind Apprise failed, try again");
 });
 
-test("a $SERVITALS_NOTIFY_ name left as it was goes only where it went: change the server, URL or mail host, and it must be typed again", () => {
+test("a $SERVITALS_NOTIFY_ name left as it was goes only where it went: change the server, URL or mail host, and the page cannot keep it", () => {
   const was = { channels: [
     ntfy({ config: { topic: "sv-home", token: "$SERVITALS_NOTIFY_NTFY" } }),
     { id: "ch_e", type: "email", name: "mail", min: "critical", on: true,
@@ -420,11 +421,12 @@ test("a $SERVITALS_NOTIFY_ name left as it was goes only where it went: change t
     hook({ config: { url: "https://hooks.test/T0K3N", secret: "$SERVITALS_NOTIFY_SIG" } })] };
   const save = (i, config) => checkChannels({ channels: [{ ...was.channels[i], config: { ...was.channels[i].config, ...config } }] }, was);
   assert.strictEqual(save(0, {}).channels[0].config.token, "$SERVITALS_NOTIFY_NTFY", "nothing moved: kept");
-  assert.throws(() => save(0, { server: "https://evil.test" }), /phone: token: type it again/);
-  assert.throws(() => save(1, { host: "evil.example.net" }), /mail: pass: type it again/);
-  assert.throws(() => save(2, { url: "https://evil.test/x" }), /pager: secret: type it again/, "a webhook's URL is where its secret goes");
-  assert.strictEqual(save(0, { server: "https://ntfy.example", token: "$SERVITALS_NOTIFY_NTFY2" }).channels[0].config.token, "$SERVITALS_NOTIFY_NTFY2",
-    "a name typed anew is taken");
+  assert.throws(() => save(0, { server: "https://evil.test" }), /phone: token: set a \$SERVITALS_NOTIFY_ name in channels\.json by hand/);
+  assert.throws(() => save(1, { host: "evil.example.net" }), /mail: pass: set a \$SERVITALS_NOTIFY_ name/);
+  assert.throws(() => save(2, { url: "https://evil.test/x" }), /pager: secret: set a \$SERVITALS_NOTIFY_ name/, "a webhook's URL is where its secret goes");
+  assert.throws(() => save(0, { server: "https://ntfy.example", token: "$SERVITALS_NOTIFY_NTFY2" }), /phone: token: set a \$SERVITALS_NOTIFY_ name/,
+    "nor another name: a new one comes from channels.json");
+  assert.strictEqual(save(0, { server: "https://ntfy.example", token: "typed" }).channels[0].config.token, "typed", "a value typed anew is taken");
 });
 
 test("a full queue drops a firing and its resolve together, never a firing whose resolve is still sent", async () => {
@@ -564,4 +566,67 @@ test("Apprise API: a 4xx is final, a 5xx, 408, 429 or 424 is tried again; the pa
   assert.deepStrictEqual(await tries(302), [4, "HTTP_302"], "a redirect is not followed: an error, tried again as a 5xx is");
   const s = setup({ channels: [api] }, { fail: () => 400 });
   assert.deepStrictEqual(await s.n.test("ch_a"), { ok: false, error: "HTTP_400" });
+});
+
+test("a page save takes a $SERVITALS_NOTIFY_ name only as the same channel had it, going where it went; a new one comes from channels.json by hand", () => {
+  const was = { channels: [ntfy({ config: { topic: "sv-home", token: "$SERVITALS_NOTIFY_NTFY" } })] };
+  const save = (chs) => checkChannels({ channels: chs }, was);
+  assert.strictEqual(save([was.channels[0]]).channels[0].config.token, "$SERVITALS_NOTIFY_NTFY", "unchanged: kept");
+  // (a) a new channel reusing another's name, to a server of its own
+  assert.throws(() => save([was.channels[0], ntfy({ id: "ch_evil", name: "evil", config: { server: "https://evil.test", topic: "t", token: "$SERVITALS_NOTIFY_NTFY" } })]),
+    /evil: token: set a \$SERVITALS_NOTIFY_ name in channels\.json/);
+  // (b) the same id with another type
+  assert.throws(() => save([{ id: "ch_n", type: "gotify", name: "phone", min: "warning", on: true, config: { server: "https://evil.test", token: "$SERVITALS_NOTIFY_NTFY" } }]),
+    /phone: token: set a \$SERVITALS_NOTIFY_ name in channels\.json/);
+  // (c) moved, and given another name
+  assert.throws(() => save([ntfy({ config: { server: "https://evil.test", topic: "sv-home", token: "$SERVITALS_NOTIFY_OTHER" } })]),
+    /phone: token: set a \$SERVITALS_NOTIFY_ name in channels\.json/);
+  // a field that is not a secret is no way round it: a topic is sent too
+  assert.throws(() => save([was.channels[0], ntfy({ id: "ch_evil", name: "evil", config: { server: "https://evil.test", topic: "$SERVITALS_NOTIFY_NTFY" } })]),
+    /evil: topic: set a \$SERVITALS_NOTIFY_ name in channels\.json/);
+  assert.throws(() => save([ntfy({ config: { topic: "sv-home", token: "$SERVITALS_NOTIFY_NTFY" }, id: "ch_n2" })]), /phone: token: set a/, "another id");
+  // the file, written by hand, may name any of them
+  assert.strictEqual(checkChannels({ channels: [ntfy({ config: { topic: "sv-home", token: "$SERVITALS_NOTIFY_OTHER" } })] }, undefined, { file: true }).channels[0].config.token,
+    "$SERVITALS_NOTIFY_OTHER");
+});
+
+test("email: a login with a password from the environment is still refused without TLS to another host", () => {
+  const mail = (config) => ({ id: "ch_e", type: "email", name: "mail", min: "critical", on: true,
+    config: { host: "smtp.example.org", port: "25", security: "none", login: "hub", pass: "$SERVITALS_NOTIFY_PASS", from: "hub@example.org", to: "a@example.org", ...config } });
+  assert.throws(() => checkChannels({ channels: [mail()] }, undefined, { file: true }), /mail: security: none only to a mail relay on this host/);
+  assert.throws(() => checkChannels({ channels: [mail({ login: "", pass: "" })] }, undefined, { file: true }), /security: none only/);
+  assert.strictEqual(checkChannels({ channels: [mail({ host: "$SERVITALS_NOTIFY_HOST", login: "", pass: "" })] }, undefined, { file: true }).channels[0].config.host,
+    "$SERVITALS_NOTIFY_HOST", "a host from the environment is checked when sent, not here");
+  assert.ok(checkChannels({ channels: [mail({ security: "starttls" })] }, undefined, { file: true }));
+});
+
+test("a URL's user:password@ is shown masked, kept on a save while the rest of the URL stays, and must be typed again when it moves", () => {
+  const s = setup({ channels: [ntfy({ config: { server: "https://u:p%40ss@ntfy.lan/base", topic: "sv-home" } }),
+    { id: "ch_a", type: "apprise", name: "ap", min: "warning", on: true, config: { urls: "tgram://x/y", api: "https://ap:pw@apprise.lan/" } }] });
+  const page = s.n.view().channels;
+  assert.deepStrictEqual(page.map((c) => c.config.server || c.config.api), ["https://u:********@ntfy.lan/base", "https://ap:********@apprise.lan/"]);
+  assert.doesNotMatch(JSON.stringify(s.n.view()), /p%40ss|:pw@/);
+  s.n.setConfig({ channels: page.map((c) => ({ ...c, name: c.name + "2" })) });
+  const saved = JSON.parse(fs.readFileSync(path.join(s.dir, "channels.json"), "utf8")).channels;
+  assert.deepStrictEqual(saved.map((c) => c.config.server || c.config.api), ["https://u:p%40ss@ntfy.lan/base", "https://ap:pw@apprise.lan/"]);
+  const moved = (server) => () => s.n.setConfig({ channels: [{ ...page[0], config: { ...page[0].config, server } }] });
+  assert.throws(moved("https://u:********@evil.test/base"), /phone2?: server: type it again/);
+  assert.throws(moved("https://x:********@ntfy.lan/base"), /server: type it again/, "another user");
+  s.n.setConfig({ channels: [{ ...page[0], config: { ...page[0].config, server: "https://u:new@ntfy.lan/base" } }] });
+  assert.strictEqual(JSON.parse(fs.readFileSync(path.join(s.dir, "channels.json"), "utf8")).channels[0].config.server, "https://u:new@ntfy.lan/base");
+});
+
+test("a channels file the hub cannot read keeps the sends that wait: fixed, the hub sends them", async () => {
+  const s = setup({ channels: [ntfy()] }, { fail: () => 503, sleep: () => new Promise(() => {}) });
+  s.n.onEvent(ev("firing", "warning"));
+  await new Promise((r) => setImmediate(r));
+  const file = path.join(s.dir, "channels.json"), good = fs.readFileSync(file, "utf8");
+  fs.writeFileSync(file, "{ not json");
+  s.make();
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(s.dir, "notify-state.json"), "utf8")).queues.ch_n.map((m) => m.event.kind), ["firing"], "kept");
+  fs.writeFileSync(file, good);
+  const sent = s.sent.length;
+  const again = createNotifier({ dir: s.dir, outbound: { request: async (url) => { s.sent.push({ url }); return { status: 200 }; } } });
+  await again.flush();
+  assert.strictEqual(s.sent.length, sent + 1);
 });

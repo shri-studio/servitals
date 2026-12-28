@@ -499,6 +499,8 @@ test("alert channels: saved from the page with secrets masked; an alert reaches 
       assert.deepStrictEqual(await coded({ channels: [{ ...ch, config: {} }] }), ["needed", "hook", "url"]);
       assert.deepStrictEqual(await coded({ channels: [{ ...ch, id: "ch_new", config: { url: "********" } }] }), ["retype", "hook", "url"],
         "a masked secret the channel never had");
+      assert.deepStrictEqual(await coded({ channels: [{ ...ch, id: "ch_new", config: { url: "$SERVITALS_NOTIFY_HOOK" } }] }), ["envref", "hook", "url"],
+        "a $SERVITALS_NOTIFY_ name the channel never had");
       assert.deepStrictEqual(await coded({ channels: [{ ...ch, config: { url: "x".repeat(3000) } }] }), ["long", "hook", "url"]);
       assert.deepStrictEqual(await coded({ channels: [{ ...ch, name: " " }] }), ["name", "channel 1", undefined]);
       assert.deepStrictEqual(await coded({ channels: [ch], quiet: { from: "22:00", to: "22:00" } }), ["quiet", undefined, undefined]);

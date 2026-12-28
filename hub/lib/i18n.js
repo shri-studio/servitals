@@ -267,6 +267,7 @@ const STRINGS = {
   "save.err.twice": "an override names the same server or tag twice",
   "save.err.needed": "{field}: needed",
   "save.err.retype": "{field}: type it again",
+  "save.err.envref": "{field}: type the value (a $SERVITALS_NOTIFY_ name is set in channels.json by hand)",
   "save.err.long": "{field}: at most 2048 characters",
   "save.err.quiet": "quiet hours: from and to, not the same time",
   "save.err.digest": "daily digest: a time as HH:MM",

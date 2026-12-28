@@ -340,9 +340,10 @@ function parseMute(b, { ruleIds, hasNode, now }) {
   const okNode = typeof b.node === "string" && !!hasNode(b.node);
   const okFor = b.for === undefined || (typeof b.for === "number" && b.for > 0 && b.for <= YEAR);
   const until = b.for !== undefined ? now + b.for : Number(b.until);
-  if ((!okRule && !okNode) || (b.rule !== undefined && !okRule) || (b.node !== undefined && !okNode)
+  // one of the two: a rule and a node together would mute the rule and say nothing of the node
+  if ((!okRule && !okNode) || (b.rule !== undefined && !okRule) || (b.node !== undefined && !okNode) || (b.rule !== undefined && b.node !== undefined)
       || !okFor || (b.for !== undefined && b.until !== undefined) || !Number.isFinite(until) || until > now + YEAR) {
-    return { error: "mute needs a known rule or node, and for (ms, at most a year) or until (ms, at most a year ahead)" };
+    return { error: "mute needs a known rule or node (not both), and for (ms, at most a year) or until (ms, at most a year ahead)" };
   }
   return { mute: okRule ? { rule: b.rule, until } : { node: b.node, until } };
 }

@@ -299,6 +299,7 @@ const SAVE_ERRORS = [
   [/^(.+): override \d+: (?:server|tag) \S+ is listed twice$/, "twice"],
   [/^(.+): ([a-z]+): needed$/, "needed"],
   [/^(.+): ([a-z]+): type it again/, "retype"],
+  [/^(.+): ([a-z]+): set a \$SERVITALS_NOTIFY_ name in channels\.json by hand/, "envref"],
   [/^(.+): ([a-z]+): text up to 2048 characters$/, "long"],
   [/^quiet hours: /, "quiet"],
   [/^digest: a time as HH:MM$/, "digest"],

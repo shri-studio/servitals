@@ -174,6 +174,13 @@ All notable changes to this project are documented here. The format follows
   no longer stops the hub at start (`www_missing`).
 - At shutdown, kept-alive connections of the long polls just answered close
   once the answer is sent.
+- A channels file the hub cannot read at start keeps the alerts waiting to
+  be sent in `notify-state.json`; they were dropped for good. Fixed by hand
+  (or saved from the page), the hub sends them.
+- A mute request naming both a rule and a server is refused (`400`); it
+  muted the rule and ignored the server.
+- An email channel with a login and a password from `$SERVITALS_NOTIFY_*` is
+  refused with `security: none` to another host, as a typed password is.
 - A mount listed twice in an explicit `DISKS` list (`/srv,/srv`) is reported
   once, as `DISKS=auto` already did.
 - A refused save of the alert rules or channels is told in the page's own
@@ -496,6 +503,14 @@ All notable changes to this project are documented here. The format follows
   proxy serving the LAN under such a name needs the name in `ALLOWED_HOSTS`.
 - A wrong current password on the account form counts like a login guess
   for a burst too: guesses still being checked count against `MAX_FAILS`.
+- A save from the page takes a `$SERVITALS_NOTIFY_*` name only where the
+  same channel (id and type) already had it, sending where it sent; a new
+  one is set in `channels.json` by hand. A page session could point a new
+  channel, a channel of another type or a moved one at its own server with
+  another channel's token from the environment.
+- A server URL's `user:password@` (ntfy, Gotify, Telegram, Pushover, Matrix,
+  Apprise API) is shown to the page with the password masked, and kept on a
+  save while the rest of the URL stays the same; it was shown in clear.
 - A retried link poll after approval gets the same answer for 10 minutes
   (the agent's reply may have been lost) instead of `410`, which left a
   linked server the agent never knew about.

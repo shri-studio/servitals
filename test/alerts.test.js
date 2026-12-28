@@ -434,7 +434,7 @@ test("a mute request is checked in the engine: a known rule or node, for or unti
   assert.deepStrictEqual(parseMute({ node: N.id, until: now + 5 }, ctx), { mute: { node: N.id, until: now + 5 } });
   assert.deepStrictEqual(parseMute({ rule: "c_gone", until: 0 }, ctx), { mute: { rule: "c_gone", until: 0 } }, "an unmute of a rule removed since");
   for (const bad of [null, "x", {}, { until: now + 5 }, { rule: "c_gone", for: 1000 }, { rule: "c_gone", until: now + 5 },
-    { rule: "BAD ID", until: 0 }, { node: "nope", for: 1000 }, { rule: "cpu", node: "nope", for: 1000 },
+    { rule: "BAD ID", until: 0 }, { node: "nope", for: 1000 }, { rule: "cpu", node: "nope", for: 1000 }, { rule: "cpu", node: N.id, for: 1000 },
     { rule: "cpu", for: 0 }, { rule: "cpu", for: "60000" }, { rule: "cpu", for: YEAR + 1 }, { rule: "cpu", for: 1000, until: now + 5 },
     { rule: "cpu", until: now + YEAR + 1 }, { rule: "cpu", until: "soon" }, { rule: "cpu" }]) {
     assert.match(parseMute(bad, ctx).error || "", /known rule or node/, JSON.stringify(bad));

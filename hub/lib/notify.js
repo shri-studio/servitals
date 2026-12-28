@@ -11,8 +11,12 @@
  *     per channel the messages still to send.
  * Times are the hub's local time. A config value "$SERVITALS_NOTIFY_<NAME>" is read from
  * the environment when sent (tokens out of the file); no other name, so a page session
- * cannot send the hub's own settings (AUTH_PASS…) anywhere. What it reads is checked as
- * a typed value would be. Each channel sends one message at a time, in order (at most
+ * cannot send the hub's own settings (AUTH_PASS…) anywhere. Such a name is put in
+ * channels.json by hand: a save from the page keeps one only in the field of the same
+ * channel (id and type) that had it, while where it sends stays the same, so a page
+ * session cannot send another channel's token to a server of its own. What it reads is
+ * checked as a typed value would be. A server URL's user:password@ is shown to the page
+ * with the password masked, and kept while the rest of the URL stays. Each channel sends one message at a time, in order (at most
  * 100 waiting); a send that fails is tried again after 2, 10 and 30 s (a 4xx other than
  * 408 and 429 is not), then logged alert.notify_failed; a channel's last error is kept
  * for the page. Never logged: tokens, and URLs (a webhook URL is a secret).
@@ -23,7 +27,8 @@
  *     setConfig(input), rev(), view(), flush() }
  *   rev(): the saved config's revision (fileRev), new at each save; the
  *     page sends it back with a save so the hub can refuse one made from a stale copy
- *   checkChannels(input, old) → the clean config, or throws an Error naming the channel
+ *   checkChannels(input, old, { file }) → the clean config, or throws an Error naming the
+ *     channel; file: read from channels.json, where any $SERVITALS_NOTIFY_ name may stand
  */
 const crypto = require("crypto");
 const fs = require("fs");
@@ -45,6 +50,11 @@ const MAX_HELD = 500, MAX_DIGEST = 500;
 
 const keyOf = (e) => `${e.rule}|${e.node}|${e.sub || ""}`;   // one alert: its rule, node and disk or container
 const httpUrl = (s) => { try { return /^https?:$/.test(new URL(s).protocol); } catch (_) { return false; } };
+// a URL with its password as ******** (the rest as the URL parser writes it), else as it is
+function hidePass(v) {
+  try { const u = new URL(v); if (!u.password) return v; u.password = SECRET; return u.href; } catch (_) { return v; }
+}
+const passHidden = (v) => { try { return new URL(v).password === SECRET; } catch (_) { return false; } };
 
 // a service's address plus a path: the path joins the URL's own path, its query stays, a hash goes
 function at(u, p) {
@@ -155,9 +165,10 @@ const ADAPTERS = {
               login: { optional: true }, pass: { optional: true, secret: true }, from: { re: smtp.ADDRESS },
               to: { re: /^[^,]+(,[^,]+){0,9}$/, list: smtp.ADDRESS } },   // at most ten, each as the SMTP client takes it
     // settings that cannot work are refused on save, not at 3 am
-    check(c) {
+    // ref(k): the field is a $SERVITALS_NOTIFY_ name, its value known only when sent
+    check(c, ref) {
       if (c.login && !c.pass) return "pass: needed with a login";
-      if (c.security === "none" && (!/^(localhost|127\.0\.0\.1|\[?::1\]?)$/.test(c.host) || c.login))
+      if (c.security === "none" && ((!ref("host") && !/^(localhost|127\.0\.0\.1|\[?::1\]?)$/.test(c.host)) || c.login))
         return "security: none only to a mail relay on this host, without a login";
       return "";
     },
@@ -226,7 +237,7 @@ function fieldError(f, v) {
   return "";
 }
 
-function checkChannels(input, old = { channels: [] }) {
+function checkChannels(input, old = { channels: [] }, { file = false } = {}) {
   if (!isObj(input) || !Array.isArray(input.channels)) throw new Error("channels: a list");
   if (input.channels.length > 20) throw new Error("channels: at most 20");
   const ids = new Set();
@@ -246,30 +257,36 @@ function checkChannels(input, old = { channels: [] }) {
     const cfg = isObj(ch.config) ? ch.config : {};
     const was = (old.channels || []).find((x) => x.id === ch.id && x.type === ch.type);
     const config = {};
-    // where the channel sends changed (a masked address is the saved one)
-    const sent = (k) => (cfg[k] === SECRET && was ? was.config[k] : cfg[k]);
-    const moved = !!was && Object.entries(ad.fields).some(([k, f]) => (f.url || f.dest) && (sent(k) || "") !== (was.config[k] || ""));
+    // a field as the page sent it, a masked secret or a URL with its password masked
+    // read as the saved one
+    const given = (k, f) => {
+      const v = cfg[k], o = was ? was.config[k] : undefined;
+      return o !== undefined && ((f.secret && v === SECRET) || (f.url && typeof v === "string" && v === hidePass(o))) ? o : v;
+    };
+    // where the channel sends changed
+    const moved = !!was && Object.entries(ad.fields).some(([k, f]) => (f.url || f.dest) && (given(k, f) || "") !== (was.config[k] || ""));
     for (const [k, f] of Object.entries(ad.fields)) {
-      let v = cfg[k];
-      // a saved secret, or a $SERVITALS_NOTIFY_ name left as it was, goes only where it
-      // went: the address changed, and it must be typed again
-      const kept = f.secret && (v === SECRET || (was && ENVREF.test(v) && v === was.config[k]));
-      if (kept && (moved || (v === SECRET && (!was || was.config[k] === undefined))))
-        throw new Error(`${at}: ${k}: type it again` + (v === SECRET ? "" : " (the value, or another $SERVITALS_NOTIFY_ name)"));
-      if (kept && v === SECRET) v = was.config[k];
+      const v = given(k, f);
+      // a saved secret goes only where it went: the address changed, and it must be typed
+      // again; so does a masked password in a URL whose rest changed
+      if ((f.secret && cfg[k] === SECRET && (moved || v === SECRET)) || (f.url && passHidden(v) && v !== (was && was.config[k])))
+        throw new Error(`${at}: ${k}: type it again`);
       if (v === undefined || v === "") {
         if (!f.optional) throw new Error(`${at}: ${k}: needed`);
         continue;
       }
       if (typeof v !== "string" || v.length > 2048 || /[\u0000-\u001f\u007f]/.test(v)) throw new Error(`${at}: ${k}: text up to 2048 characters`);
       if (v.startsWith("$") && !ENVREF.test(v)) throw new Error(`${at}: ${k}: only $SERVITALS_NOTIFY_ names are read from the environment`);
+      // from the page, a name only as this channel had it, sending where it sent
+      if (!file && ENVREF.test(v) && (moved || !was || v !== was.config[k]))
+        throw new Error(`${at}: ${k}: set a $SERVITALS_NOTIFY_ name in channels.json by hand, or type the value`);
       if (!ENVREF.test(v)) {
         const bad = fieldError(f, v);
         if (bad) throw new Error(`${at}: ${k}: ${bad}`);
       }
       config[k] = v;
     }
-    const wrong = ad.check && !Object.values(config).some((v) => ENVREF.test(v)) ? ad.check(config) : "";
+    const wrong = ad.check ? ad.check(config, (k) => ENVREF.test(config[k] || "")) : "";
     if (wrong) throw new Error(`${at}: ${wrong}`);
     return { id: ch.id, type: ch.type, name: ch.name.trim(), min: ch.min, on: ch.on, ...(ch.digest === false ? { digest: false } : {}), config };
   });
@@ -318,7 +335,7 @@ function createNotifier({ dir, outbound, now = Date.now, log = { info() {}, warn
   let cfg = { channels: [], quiet: null, digestAt: "07:00" };
   // a file it cannot read: no channels, the page is told, and the next save keeps it aside
   let ignored = "";
-  try { cfg = checkChannels(JSON.parse(fs.readFileSync(cfgFile, "utf8"))); }
+  try { cfg = checkChannels(JSON.parse(fs.readFileSync(cfgFile, "utf8")), undefined, { file: true }); }
   catch (e) { if (e.code !== "ENOENT") { ignored = e.message; log.warn("alerts.channels_ignored", { error: e.message }); } }
   // the files hold tokens: only the hub reads them, also when an older build or a hand made them
   let revision = fileRev(cfgFile);
@@ -412,6 +429,7 @@ function createNotifier({ dir, outbound, now = Date.now, log = { info() {}, warn
   // waits and the one being sent are saved (st.queues), so a restart sends them still.
   const queues = {};   // id → { items, sending, running }
   function keepQueues() {
+    if (ignored) return;   // the channels are not known: what waits for them stays in the file
     const out = {};
     for (const [id, q] of Object.entries(queues)) {
       const all = q.sending ? [q.sending, ...q.items] : q.items;
@@ -449,13 +467,16 @@ function createNotifier({ dir, outbound, now = Date.now, log = { info() {}, warn
     keepQueues();
   }
   // what a restart left to send: on its way again (a channel gone meanwhile: it goes)
-  for (const [id, items] of Object.entries(st.queues || {})) {
-    const ok = Array.isArray(items) ? items.filter((m) => isObj(m) && typeof m.title === "string" && typeof m.text === "string").slice(-MAX_QUEUE) : [];
-    if (!ok.length || !cfg.channels.some((c) => c.id === id)) continue;
-    queueOf(id).items = ok;
-    drain(id);
+  function restore() {
+    for (const [id, items] of Object.entries(st.queues || {})) {
+      const ok = Array.isArray(items) ? items.filter((m) => isObj(m) && typeof m.title === "string" && typeof m.text === "string").slice(-MAX_QUEUE) : [];
+      if (!ok.length || !cfg.channels.some((c) => c.id === id) || queues[id]) continue;
+      queueOf(id).items = ok;
+      drain(id);
+    }
+    keepQueues();
   }
-  keepQueues();
+  restore();
   // what held events come to: per alert, its last event; none for one that fired and
   // ended inside the window (the alert log only). A kept event of an alert that fired
   // inside says so (inside), so a trimmed hold still knows it.
@@ -539,17 +560,20 @@ function createNotifier({ dir, outbound, now = Date.now, log = { info() {}, warn
     },
     setConfig(input) {
       const clean = checkChannels(input, cfg);
+      const wasIgnored = !!ignored;
       if (ignored) { try { fs.renameSync(cfgFile, `${cfgFile}.ignored-${now()}`); } catch (_) { /* gone meanwhile */ } ignored = ""; }
       writeFileAtomic(cfgFile, JSON.stringify(clean, null, 2) + "\n", 0o600);
       cfg = clean;
+      if (wasIgnored) restore();   // what waited while the file could not be read, for the channels saved now
       revision = fileRev(cfgFile);
       for (const id of Object.keys(status)) if (!cfg.channels.some((c) => c.id === id)) delete status[id];
     },
     rev: () => revision,
-    // for the page: secrets shown as ******** (sent back unchanged, they keep their value)
+    // for the page: secrets shown as ********, and a URL's password (sent back unchanged,
+    // they keep their value)
     view() {
-      const mask = (ch) => ({ ...ch, config: Object.fromEntries(Object.entries(ch.config).map(([k, v]) =>
-        [k, ADAPTERS[ch.type].fields[k].secret && !ENVREF.test(v) ? SECRET : v])) });
+      const hide = (f, v) => (ENVREF.test(v) ? v : f.secret ? SECRET : f.url ? hidePass(v) : v);
+      const mask = (ch) => ({ ...ch, config: Object.fromEntries(Object.entries(ch.config).map(([k, v]) => [k, hide(ADAPTERS[ch.type].fields[k], v)])) });
       return { channels: cfg.channels.map(mask), quiet: cfg.quiet, digestAt: cfg.digestAt, rev: revision, status: { ...status }, ...(ignored ? { ignored } : {}),
                types: Object.fromEntries(Object.entries(ADAPTERS).map(([t, a]) => [t, Object.entries(a.fields).map(([k, f]) => ({ key: k, secret: !!f.secret, optional: !!f.optional, ...(f.choices ? { choices: f.choices } : {}) }))])) };
     },
