@@ -136,6 +136,18 @@ test("the view turns each disk device's byte counters into read and write rates"
   assert.deepStrictEqual(validate(base({ disks: [{ mount: "/", device: "x".repeat(200) }] })).value.disks[0].device.length, 128);
 });
 
+test("a mount longer than 128 characters is cut to 119 and a hash of the whole mount: two that start alike stay apart", () => {
+  const crypto = require("node:crypto");
+  const a = "/srv/" + "x".repeat(150) + "/a", b = "/srv/" + "x".repeat(150) + "/b";
+  const ok = "/srv/" + "y".repeat(123);   // 128: kept as it is
+  const disks = validate(base({ disks: [{ mount: a }, { mount: b }, { mount: ok }, { mount: "/" }] })).value.disks.map((d) => d.mount);
+  const cut = (m) => m.slice(0, 119) + "~" + crypto.createHash("sha256").update(m).digest("hex").slice(0, 8);
+  assert.deepStrictEqual(disks, [cut(a), cut(b), ok, "/"]);
+  assert.notStrictEqual(disks[0], disks[1]);
+  assert.strictEqual(disks[0].length, 128);
+  assert.strictEqual(validate(base({ disks: [{ mount: "/m\u0001" + "z".repeat(140) }] })).value.disks[0].mount.slice(0, 3), "/m ", "control characters still become spaces");
+});
+
 test("a counter that went backwards (reboot, new interface) gives no rate", () => {
   const a = validate(base({ net: { iface: "eno1", rxBytes: 5000, txBytes: 0 } })).value;
   const b = validate(base({ ts: a.ts + 1000, net: { iface: "eno1", rxBytes: 10, txBytes: 0 } })).value;

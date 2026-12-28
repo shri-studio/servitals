@@ -31,16 +31,6 @@ const MAX_SERIES = 600;   // per node: a churning or hostile node cannot fill th
 const round3 = (x) => (x === null ? null : Math.round(x * 1000) / 1000);
 const finite = (v) => typeof v === "number" && Number.isFinite(v);
 
-// a disk's name in its series: its mount, unless the snapshot cut it (MOUNT_CUT characters
-// kept), where two mounts may read the same; then a short hash of the disk's source and
-// device follows it ("/srv/very/long~1a2b3c4d"). Shorter mounts keep the names they had.
-const MOUNT_CUT = 128;
-function mountName(d) {
-  if (typeof d.mount !== "string" || d.mount.length < MOUNT_CUT) return d.mount;
-  const h = crypto.createHash("sha256").update(JSON.stringify([d.mount, d.source, d.device])).digest("hex").slice(0, 8);
-  return d.mount + "~" + h;
-}
-
 function seriesOf(v) {
   const out = {};
   const put = (k, x) => { if (finite(x)) out[k] = x; };
@@ -52,7 +42,7 @@ function seriesOf(v) {
   put("temp", v.temp && v.temp.package);
   for (const r of ["cpu", "mem", "io"]) put("psi." + r, v.pressure && v.pressure[r] && v.pressure[r].some);
   if (v.net) { put("net.rx", v.net.rateRx); put("net.tx", v.net.rateTx); }
-  for (const d of v.disks || []) if (d.mounted !== false) put(`disk.${mountName(d)}.used`, d.pct);
+  for (const d of v.disks || []) if (d.mounted !== false) put(`disk.${d.mount}.used`, d.pct);
   for (const d of v.io || []) { put(`io.${d.device}.read`, d.readRate); put(`io.${d.device}.write`, d.writeRate); }
   for (const d of v.docker || []) { put(`ctr.${d.name}.cpu`, d.cpu); put(`ctr.${d.name}.mem`, d.mem); }
   return out;

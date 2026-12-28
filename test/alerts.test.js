@@ -32,6 +32,18 @@ test("the default rules are the ones spec 8.2 lists", () => {
   ]);
 });
 
+test("two long mounts alike in their first 128 characters, as the snapshot gives them, fire one alert each", () => {
+  const { validate } = require("../hub/lib/snapshot");
+  const { c, a } = setup();
+  const long = "/srv/" + "x".repeat(150);
+  const snap = validate({ schema: 1, ts: c.t, interval: 600, host: { name: "nas", os: "linux" },
+    disks: [{ mount: long + "/a", pct: 99 }, { mount: long + "/b", pct: 99 }] }).value;
+  c.at(0); a.evaluate(N, view({ disks: snap.disks }));
+  c.at(10); a.evaluate(N, view({ disks: snap.disks }));
+  const subs = a.firing().filter((f) => f.rule === "disk_critical").map((f) => f.sub);
+  assert.strictEqual(new Set(subs).size, 2);
+});
+
 test("a rule fires only after its condition held for its time, once, and resolves past its clear value", () => {
   const { c, a, events } = setup();
   const disk = (pct) => view({ disks: [{ mount: "/srv", pct }] });

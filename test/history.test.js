@@ -218,20 +218,10 @@ test("a restart within a minute keeps that minute's samples from before it, merg
   assert.deepStrictEqual(pts(b.query("nodeaaaaaaaa", "cpu", "7d")).at(-1), [16.75, 1, 60], "the 10-minute point from the merged minute");
 });
 
-test("mounts cut to the same 128 characters keep a series each; shorter mounts keep their names", () => {
-  const cut = "/srv/" + "x".repeat(123);                           // what the snapshot keeps of two longer mounts
-  const s = seriesOf({ disks: [
-    { mount: cut, source: "/dev/sdb1", device: "sdb1", pct: 10 }, { mount: cut, source: "/dev/sdc1", device: "sdc1", pct: 20 },
-    { mount: "/", source: "/dev/sda1", pct: 30 },
-  ] });
-  const names = Object.keys(s);
-  assert.strictEqual(names.length, 3);
-  assert.strictEqual(s["disk./.used"], 30);
-  const long = names.filter((n) => n !== "disk./.used");
-  assert.notStrictEqual(long[0], long[1]);
-  for (const n of long) assert.match(n, /^disk\.\/srv\/x+~[0-9a-f]{8}\.used$/);
-  assert.deepStrictEqual(long.map((n) => s[n]).sort(), [10, 20]);
-  assert.deepStrictEqual(Object.keys(seriesOf({ disks: [{ mount: cut, source: "/dev/sdb1", device: "sdb1", pct: 1 }] })), [long[0]], "the same name every time");
+test("a disk's series is named by its mount as the snapshot gives it (a long one already cut with a hash of its own)", () => {
+  const cut = "/srv/" + "x".repeat(114) + "~1a2b3c4d";   // what the snapshot keeps of a long mount
+  assert.deepStrictEqual(seriesOf({ disks: [{ mount: cut, source: "/dev/sdb1", device: "sdb1", pct: 10 }, { mount: "/", pct: 30 }] }),
+    { [`disk.${cut}.used`]: 10, "disk./.used": 30 });
 });
 
 test("a query reads the points it answers with, not the whole file", () => {

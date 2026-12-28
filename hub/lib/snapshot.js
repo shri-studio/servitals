@@ -11,6 +11,7 @@
  *   view(cur, prev, trend) → what the page reads: the validated snapshot plus
  *     values only the hub derives (network rates, container CPU %, the trend).
  */
+const crypto = require("crypto");
 const MAX_INT = 2 ** 53;
 
 class Invalid extends Error { constructor(path) { super(path); this.path = path; } }
@@ -21,6 +22,13 @@ function str(v, max, path, { optional = true } = {}) {
   if (typeof v !== "string") throw new Invalid(path);
   // eslint-disable-next-line no-control-regex
   return v.replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, max);
+}
+// a mount names its disk everywhere (alerts, history): one longer than 128 characters keeps
+// its first 119 and a short hash of the whole ("/srv/very/long…~1a2b3c4d"), so two that
+// start alike stay apart; 128 or fewer are kept as they are
+function mount(v, path) {
+  const m = str(v, Infinity, path, { optional: false });
+  return m.length <= 128 ? m : m.slice(0, 119) + "~" + crypto.createHash("sha256").update(m).digest("hex").slice(0, 8);
 }
 function num(v, lo, hi, path, { optional = true, int = false } = {}) {
   if (v === undefined) { if (optional) return undefined; throw new Invalid(path); }
@@ -125,7 +133,7 @@ function build(s) {
       name: str(o.name, 32, `${q}.name`), ...charge(o, q),
     }), { optional: false }))),
     disks: opt(() => list(s.disks, 32, "$.disks", (x, q) => obj(x, q, (d) => clean({
-      mount: str(d.mount, 128, `${q}.mount`, { optional: false }), mounted: bool(d.mounted, `${q}.mounted`),
+      mount: mount(d.mount, `${q}.mount`), mounted: bool(d.mounted, `${q}.mounted`),
       source: str(d.source, 128, `${q}.source`), model: str(d.model, 128, `${q}.model`),
       fstype: str(d.fstype, 128, `${q}.fstype`), rotational: bool(d.rotational, `${q}.rotational`),
       size: counter(d.size, `${q}.size`), used: counter(d.used, `${q}.used`), avail: counter(d.avail, `${q}.avail`),

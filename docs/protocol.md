@@ -238,6 +238,9 @@ Rules that apply to every field:
 
 - Numbers must be finite. Byte and counter fields are integers `0 ≤ n ≤ 2^53`.
 - Strings are single-line after the hub strips control characters.
+- `disks[].mount` longer than 128 characters is kept as its first 119, `~`
+  and 8 hex digits of the SHA-256 of the whole mount, so two mounts alike in
+  their first 128 characters stay apart in alerts and history.
 - `vnstat` sub-objects keep the shape the current collector produces; their
   numbers follow the rules above and `days`/`hours` hold at most 31 and 24
   entries with `label`/`title` strings ≤ 32.
@@ -306,7 +309,7 @@ UI and hosted service agree on them.
 | `GET /__ctl/nodes` | node list with status and summary numbers |
 | `GET /__ctl/node/<id>` | latest validated snapshot of one node |
 | `POST /__ctl/refresh?node=<id\|all>` | wake the node(s) |
-| `GET /__ctl/history?node=<id>&series=<name>&range=<1h\|24h\|7d\|30d\|90d>` | history points; `404 {"error":"containers keep 24 h"}` for a `ctr.*` series over 7d, 30d or 90d. A disk's series is `disk.<mount>.used`; a mount the hub cut to 128 characters is followed by `~` and 8 hex digits of its source and device, so two such mounts never share one |
+| `GET /__ctl/history?node=<id>&series=<name>&range=<1h\|24h\|7d\|30d\|90d>` | history points; `404 {"error":"containers keep 24 h"}` for a `ctr.*` series over 7d, 30d or 90d. A disk's series is `disk.<mount>.used`, its mount as the hub keeps it (a long one cut with a hash of the whole mount, see section 6) |
 | `GET /data.json` | latest snapshot of the local node, kept for old scripts |
 | `GET /__ctl/alerts` | firing alerts, the last 50 events, running mutes, each rule's name and metric, and the hub's `now` (ms) |
 | `POST /__ctl/alerts/mute` | `{rule\|node, for\|until}`: mute for a time (the hub's clock), or until 0 to unmute |
