@@ -189,7 +189,7 @@ test("conf.d: file settings win in config.json and are listed as managed; file t
 });
 
 test("conf.d: fleet.pinned and fleet.hidden take a node id or a name that matches exactly one node", async () => {
-  const confd = fs.mkdtempSync(path.join(os.tmpdir(), "sv-confd-"));
+  const confd = tmp("sv-confd-");
   fs.writeFileSync(path.join(confd, "10-fleet.json"), JSON.stringify({
     settings: { fleet: { pinned: ["nas", "web", "gone"], hidden: ["pi"] } },
   }));
@@ -205,7 +205,7 @@ test("conf.d: fleet.pinned and fleet.hidden take a node id or a name that matche
     fs.writeFileSync(path.join(confd, "10-fleet.json"), JSON.stringify({ settings: { fleet: { pinned: [web2.id] } } }));
     await sleep(2100);
     assert.deepStrictEqual((await getJSON(hub, cookie, "/config.json")).body.fleet.pinned, [web2.id], "an id as it is");
-  } finally { await hub.stop(); fs.rmSync(confd, { recursive: true, force: true }); }
+  } finally { await hub.stop(); }
 });
 
 test("conf.d review: entries by id and by name merge; saving settings never copies file values into config.json", async () => {
