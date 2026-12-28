@@ -35,8 +35,9 @@ cpu_json() {
   # a state directory it may not write: the shares stay null, without an error each tick
   { echo "$total $idle" > "$STATE/cpu"; echo "$wait $steal" > "$STATE/cpu-wait"; } 2>/dev/null
 
-  # per-core usage from cpuN lines, delta vs previous tick
-  local cn rest ct ci ppt ppi cp
+  # per-core usage from cpuN lines, delta vs previous tick; null, like usage, while a
+  # core has nothing to compare (first tick, a reboot, a core brought online): 0 reads as idle
+  local cn rest ct ci ppt ppi cp known=1
   local per_vals=()
   while read -r cn rest; do
     case "$cn" in cpu[0-9]*) ;; *) continue ;; esac
@@ -48,14 +49,18 @@ cpu_json() {
       read -r ppt ppi < "$STATE/$cn"
       local cdt cdi
       cdt=$((ct - ppt)); cdi=$((ci - ppi))
-      [ "$cdt" -gt 0 ] && cp=$(( (100 * (cdt - cdi)) / cdt ))
+      if [ "$cdt" -gt 0 ]; then cp=$(( (100 * (cdt - cdi)) / cdt )); else known=0; fi
+    else
+      known=0
     fi
     { echo "$ct $ci" > "$STATE/$cn"; } 2>/dev/null
     [ "$cp" -lt 0 ] && cp=0; [ "$cp" -gt 100 ] && cp=100
     per_vals+=("$cp")
   done < "$HOST/proc/stat"
-  local per
-  per="[$(IFS=,; echo "${per_vals[*]-}")]"   # integers -> JSON array, no jq per core
+  local per=null
+  if [ "$pct" != null ] && [ "$known" = 1 ]; then
+    per="[$(IFS=,; echo "${per_vals[*]-}")]"   # integers -> JSON array, no jq per core
+  fi
 
   local load
   load=$(cut -d' ' -f1-3 "$HOST/proc/loadavg" 2>/dev/null || echo "0 0 0")

@@ -182,6 +182,8 @@ All notable changes to this project are documented here. The format follows
   muted the rule and ignored the server.
 - An email channel with a login and a password from `$SERVITALS_NOTIFY_*` is
   refused with `security: none` to another host, as a typed password is.
+- The agent's per-core CPU usage is null, like the total, on the first tick
+  and after a reboot, instead of a row of 0 % that read as idle cores.
 - The agent no longer fails every tick on a host with ~700 containers or
   hundreds of ZFS datasets: each group reached jq as one command-line
   argument, and Linux takes at most 128 KiB in one. They now go through

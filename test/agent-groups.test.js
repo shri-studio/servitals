@@ -94,7 +94,7 @@ test("cpu_json is null on the first tick and a delta afterwards", () => {
   const host = fakeHost(BASE);
   const state = tmp("sv-state-");
   assert.deepStrictEqual(json(runGroup(host, "cpu_json", { STATE: state })),
-    { usage: null, iowait: null, steal: null, cores: 2, per: [0, 0], load: [0.5, 0.4, 0.3] });
+    { usage: null, iowait: null, steal: null, cores: 2, per: null, load: [0.5, 0.4, 0.3] });
   fs.writeFileSync(path.join(host, "proc/stat"),
     "cpu  200 0 200 1600 0 0 0 0 0 0\ncpu0 100 0 100 800 0 0 0 0 0 0\ncpu1 100 0 100 800 0 0 0 0 0 0\n");
   const second = json(runGroup(host, "cpu_json", { STATE: state }));
@@ -699,11 +699,12 @@ test("cpu_json: the first tick has nothing to compare, so usage, iowait and stea
   const host = fakeHost(BASE);
   const state = tmp("sv-state-");
   const d = json(runGroup(host, "cpu_json", { STATE: state }));
-  assert.deepStrictEqual([d.usage, d.iowait, d.steal], [null, null, null]);
+  assert.deepStrictEqual([d.usage, d.iowait, d.steal, d.per], [null, null, null, null], "per-core too: 0 would read as idle");
   const { validate } = require("../hub/lib/snapshot");
   assert.deepStrictEqual(validate({ schema: 1, ts: 1, interval: 60, host: { name: "x" }, cpu: d }).dropped, []);
   // no time passed (or counters that went back after a reboot): nothing to measure either
-  assert.strictEqual(json(runGroup(host, "cpu_json", { STATE: state })).usage, null);
+  const again = json(runGroup(host, "cpu_json", { STATE: state }));
+  assert.deepStrictEqual([again.usage, again.per], [null, null]);
 });
 
 test("cpu_json: the share helper has a name of its own in the shared shell", () => {
