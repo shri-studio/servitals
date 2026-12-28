@@ -243,3 +243,10 @@ test("the daily backup copies hub.env without its owner (the backup unit may not
   assert.ok(line, "the backup copies hub.env");
   assert.doesNotMatch(line, /cp -p\b|cp -a\b|--preserve=[^ ]*ownership/);
 });
+
+test("install-local.sh tells an upgraded install without ALLOWED_HOSTS which names need it", () => {
+  const sh = fs.readFileSync(path.join(__dirname, "..", "packaging", "install-local.sh"), "utf8");
+  assert.match(sh, /grep -q '\^ALLOWED_HOSTS=' "\$ETC\/hub\.env"/, "checks the existing hub.env");
+  assert.match(sh, /ALLOWED_HOSTS/);
+  assert.match(sh, /\.ts\.net/, "names the common case");
+});

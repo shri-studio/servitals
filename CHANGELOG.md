@@ -186,6 +186,10 @@ All notable changes to this project are documented here. The format follows
   text box.
 
 ### Fixed
+- `install-local.sh` tells an upgraded install whose hub.env has no
+  `ALLOWED_HOSTS` line which names need one (a Tailscale `*.ts.net` name,
+  for example); IP addresses, local names, PUBLIC_URL and a tunnel on the
+  host work as before.
 - An alert rules or channels file edited by hand while the hub runs is no
   longer overwritten by the next save from the page: the hub reads it again
   and the page is told it changed since it was loaded.

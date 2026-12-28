@@ -152,6 +152,12 @@ fi
 systemctl restart servitals-agent.service
 
 echo "servitals is running: http://$(hostname):$port/"
+# logins and saves must use one of the hub's names (since 1.0): say so once to an upgraded install
+if ! grep -q '^ALLOWED_HOSTS=' "$ETC/hub.env"; then
+  echo "note: logins and saves now need one of the hub's names: IP addresses, local names (nas, nas.lan),"
+  echo "      PUBLIC_URL's and a tunnel or proxy on this host work as before; for any other name you"
+  echo "      open the dashboard under (e.g. a Tailscale *.ts.net name), add ALLOWED_HOSTS= to $ETC/hub.env"
+fi
 echo "log in as: $(sed -n 's/^AUTH_USER=//p' "$ETC/hub.env" | tail -n 1)"
 echo "container list in the dashboard: sudo servitals-agent docker enable   (root-equivalent, see README)"
 echo "container controls:              sudo servitals-ctl docker enable"
