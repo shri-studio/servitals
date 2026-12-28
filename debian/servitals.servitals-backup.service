@@ -10,6 +10,8 @@ Type=oneshot
 # not root's is refused (servitals-ctl backup prepare follows no link the hub's user puts there)
 ExecStartPre=+/usr/bin/servitals-ctl backup prepare
 ExecStart=/usr/bin/servitals-ctl backup --auto
+# a backup that hangs (the hub's user can swap a FIFO in while it opens a file) ends
+TimeoutStartSec=1h
 UMask=0077
 ProtectSystem=strict
 ReadWritePaths=-/var/lib/servitals/backups

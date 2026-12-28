@@ -449,8 +449,9 @@ backups_dir() {
 # that open file only when it is where its name says, inside the state directory:
 # a link in any part of the path, planted before or during the copy, is never read
 copy_state_tree() {  # dest
-  local real p fd
+  local real owner p fd
   real=$(realpath -e -- "$DATA_DIR") || die "no hub state in $DATA_DIR"
+  owner=$(stat -c %u "$real")
   while IFS= read -r -d '' p; do
     p=${p#./}
     if [[ $p == *[[:cntrl:]]* ]]; then
@@ -462,8 +463,11 @@ copy_state_tree() {  # dest
     [ -f "$DATA_DIR/$p" ] || continue
     # in braces: a 2> on exec itself would stay for the rest of the script
     { exec {fd}< "$DATA_DIR/$p"; } 2>/dev/null || { [ ! -e "$DATA_DIR/$p" ] || die "could not copy $p"; continue; }
-    # /proc/self/fd/N is the open file itself, whatever its name points at by now
-    if [ "$(readlink "/proc/self/fd/$fd")" = "$real/$p" ] && [ -f "/proc/self/fd/$fd" ]; then
+    # /proc/self/fd/N is the open file itself, whatever its name points at by now (a
+    # file the hub renamed over meanwhile reads "(deleted)": it was still in here). A
+    # hard link someone else's file has elsewhere, where protected_hardlinks is off, is not
+    if [[ $(readlink "/proc/self/fd/$fd") == "$real/$p"?(" (deleted)") ]] && [ -f "/proc/self/fd/$fd" ] &&
+       { [ "$(stat -L -c %h "/proc/self/fd/$fd")" = 1 ] || [ "$(stat -L -c %u "/proc/self/fd/$fd")" = "$owner" ]; }; then
       cp --preserve=mode,timestamps -- "/proc/self/fd/$fd" "$1/$p" || die "could not copy $p"
     else
       echo "servitals-ctl: skipped $p: it is not a file inside $DATA_DIR" >&2
@@ -540,11 +544,14 @@ cmd_backup() {
 # every member of a backup must be a plain file or directory, with a plain name
 # and no set-id or sticky bits: restore runs as root
 check_members() {  # archive.tar.gz
-  local line kind mode name
-  # names one per line, as tar quotes them (a newline is \n, a backslash \\): a name with
-  # a space is checked whole, and one with control characters, which a backup never holds, refused
+  local line kind mode name rest
+  # names one per line, as tar quotes them (a newline is \n, a backslash \\, a byte of
+  # UTF-8 in the C locale \303): a name with a space is checked whole, and one with
+  # control characters, which a backup never holds, refused
   while IFS= read -r name; do
-    [[ ${name//\\\\/} != *\\* ]] || die "refused: $name: its name holds control characters"
+    rest=${name//\\\\/}
+    rest=${rest//\\[23][0-7][0-7]/}
+    [[ $rest != *\\* ]] || die "refused: $name: its name holds control characters"
     case "/$name/" in */../*|//*) die "refused: $name leaves the backup" ;; esac
   done < <(tar --quoting-style=escape -tzf "$1" 2>/dev/null || true)   # the listing below says it is broken
   while IFS= read -r line; do

@@ -779,6 +779,7 @@ test("review: a backup reads nothing outside the state directory, whatever the h
   fs.writeFileSync(path.join(h.state, "a\nlnk", "etc", "shadow"), "decoy\n");
   fs.mkdirSync(path.join(h.state, "sub dir"));
   fs.writeFileSync(path.join(h.state, "sub dir", "a b.json"), "{\"spaces\":1}\n");
+  fs.writeFileSync(path.join(h.state, "sub dir", "café.json"), "{}\n");
   const out = path.join(tmp(), "hub.tar.gz");
   const r = run("servitals-ctl", ["backup", out], h.env);
   assert.strictEqual(r.status, 0, r.stderr);
@@ -790,9 +791,11 @@ test("review: a backup reads nothing outside the state directory, whatever the h
   assert.ok(!names.some((n) => n.includes("lnk")), names.join("|"));
   // and the rest goes back as it was
   fs.rmSync(path.join(h.state, "sub dir"), { recursive: true });
-  const back = run("servitals-ctl", ["restore", out], h.env);
+  // the C locale (the daily unit's) lists the UTF-8 name as \303\251: not a control character
+  const back = run("servitals-ctl", ["restore", out], { ...h.env, LC_ALL: "C" });
   assert.strictEqual(back.status, 0, back.stderr);
   assert.strictEqual(fs.readFileSync(path.join(h.state, "sub dir", "a b.json"), "utf8"), "{\"spaces\":1}\n");
+  assert.ok(fs.existsSync(path.join(h.state, "sub dir", "café.json")));
   assert.strictEqual(fs.readFileSync(path.join(h.state, "nodes.json"), "utf8"), '{"a":1}\n');
   assert.strictEqual(fs.readFileSync(path.join(canary, "etc", "shadow"), "utf8"), "CANARY-OUTSIDE\n");
 });
