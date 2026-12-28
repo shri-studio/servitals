@@ -336,12 +336,13 @@ function createNotifier({ dir, outbound, now = Date.now, log = { info() {}, warn
   const cfgFile = path.join(dir, "channels.json"), stFile = path.join(dir, "notify-state.json");
   let cfg, ignored, revision;
   // channels.json as it is now: at start, and when it was edited by hand since. A file it
-  // cannot read: no channels, the page is told, and the next save keeps it aside
-  function load() {
+  // cannot read: the channels running stay (none at start; an edit half written or with a
+  // typo stops nothing), the page is told, and the next save keeps the file aside
+  function load(running = { channels: [], quiet: null, digestAt: "07:00" }) {
     cfg = { channels: [], quiet: null, digestAt: "07:00" };
     ignored = "";
     try { cfg = checkChannels(JSON.parse(fs.readFileSync(cfgFile, "utf8")), undefined, { file: true }); }
-    catch (e) { if (e.code !== "ENOENT") { ignored = e.message; log.warn("alerts.channels_ignored", { error: e.message }); } }
+    catch (e) { if (e.code !== "ENOENT") { cfg = running; ignored = e.message; log.warn("alerts.channels_ignored", { error: e.message }); } }
     revision = fileRev(cfgFile);
   }
   load();
@@ -568,8 +569,9 @@ function createNotifier({ dir, outbound, now = Date.now, log = { info() {}, warn
     },
     // the first browser that subscribes gets a Web Push channel (warning and up), if none
     ensureWebPush(name) {
+      // a file it cannot read is the person's to fix: a subscribe never sets it aside
       this.reload();
-      if (cfg.channels.some((c) => c.type === "webpush")) return false;
+      if (ignored || cfg.channels.some((c) => c.type === "webpush")) return false;
       this.setConfig({ ...cfg, channels: [...cfg.channels, { id: "ch_webpush", type: "webpush", name, min: "warning", on: true, config: {} }] });
       return true;
     },
@@ -584,7 +586,7 @@ function createNotifier({ dir, outbound, now = Date.now, log = { info() {}, warn
     reload() {
       if (fileRev(cfgFile) === revision) return false;
       try { fs.chmodSync(cfgFile, 0o600); } catch (_) { /* removed by hand */ }
-      applied(ignored, load);
+      applied(ignored, () => load(cfg));
       return true;
     },
     rev: () => revision,

@@ -500,6 +500,13 @@ test("alerts: a rules or channels file changed by hand while the hub runs is rea
         file === "rules.json" ? byHand : { channels: ["$SERVITALS_NOTIFY_HOOK"] }, file + ": the page gets the hand edit after a reload");
       assert.strictEqual((await save(p, { ...later(now), rev: now.rev })).status, 200, file + ": after a reload the save works");
       assert.match(fs.readFileSync(f, "utf8"), file === "rules.json" ? /"cpu"/ : /\$SERVITALS_NOTIFY_HOOK/, file + ": and keeps what was edited by hand");
+      // a hand edit it cannot read (half written, a typo): the page is told, what runs stays
+      const running = await get(p);
+      fs.writeFileSync(f, "{");
+      const told = await get(p);
+      assert.ok(told.ignored, file + ": the page is told");
+      assert.deepStrictEqual(file === "rules.json" ? told.saved : told.channels, file === "rules.json" ? running.saved : running.channels,
+        file + ": the rules or channels that ran keep running");
       // a load of the page reads a hand edit at once too
       const before = (await get(p)).rev;
       fs.writeFileSync(f, edit);

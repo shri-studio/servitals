@@ -82,9 +82,11 @@ test("a channels file changed by hand while the hub runs is read again when aske
   assert.strictEqual(s.n.reload(), false);
   fs.writeFileSync(f, '{"channels":[{"id":"ch_x","type":"fax"}]}');
   assert.strictEqual(s.n.reload(), true);
-  assert.match(s.n.view().ignored, /type/, "a file it cannot read: no channels, the page is told");
-  assert.deepStrictEqual(s.n.view().channels, []);
+  assert.match(s.n.view().ignored, /type/, "a file it cannot read: the page is told");
+  assert.deepStrictEqual(s.n.view().channels.map((c) => c.id), ["ch_n"], "and the channels it had keep sending (an edit half written, a typo)");
   assert.strictEqual(s.logs.at(-1)[0], "alerts.channels_ignored");
+  assert.strictEqual(s.n.ensureWebPush("phone notifications"), false, "a browser that subscribes meanwhile never sets the hand edit aside");
+  assert.strictEqual(fs.readFileSync(f, "utf8"), '{"channels":[{"id":"ch_x","type":"fax"}]}');
 });
 
 test("an alert goes to each channel whose minimum it meets: ntfy as JSON with a bearer token, a webhook signed", async () => {

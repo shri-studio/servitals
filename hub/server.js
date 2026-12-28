@@ -288,12 +288,14 @@ const isStale = (body, rev) => isObj(body) && "rev" in body && body.rev !== rev;
 // (checkRules and checkChannels throw a Refused that carries them)
 const saveRefused = (e) => ({ error: e.message, ...(e.code && { code: e.code, at: e.at, field: e.field }) });
 let rulesIgnored = "";   // why rules.json was not read: told to the page; the next save keeps the file aside
-// rules.json as it is now: at start, and when it was edited by hand since
-function loadRules() {
+// rules.json as it is now: at start, and when it was edited by hand since. One it cannot
+// read leaves the rules running (the defaults at start; an edit half written or with a typo
+// stops nothing)
+function loadRules(running = { rules: [] }) {
   savedRules = { rules: [] };
   rulesIgnored = "";
   try { savedRules = alertRules.checkRules(JSON.parse(fs.readFileSync(RULES_F, "utf8")), { nodeIds: null }); }
-  catch (e) { if (e.code !== "ENOENT") { rulesIgnored = e.message || String(e); log.warn("alerts.rules_ignored", { error: rulesIgnored }); } }
+  catch (e) { if (e.code !== "ENOENT") { savedRules = running; rulesIgnored = e.message || String(e); log.warn("alerts.rules_ignored", { error: rulesIgnored }); } }
   rulesRev = alertRules.fileRev(RULES_F);
 }
 loadRules();
@@ -309,7 +311,7 @@ const alerts = createAlerts(path.join(DATA, "alerts"), {
 // a save from the page does not overwrite the edit
 function reloadRules() {
   if (alertRules.fileRev(RULES_F) === rulesRev) return false;
-  loadRules();
+  loadRules(savedRules);
   alerts.setRules(alertRules.buildRules(savedRules));
   return true;
 }
