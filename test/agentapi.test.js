@@ -500,6 +500,13 @@ test("alerts: a rules or channels file changed by hand while the hub runs is rea
         file === "rules.json" ? byHand : { channels: ["$SERVITALS_NOTIFY_HOOK"] }, file + ": the page gets the hand edit after a reload");
       assert.strictEqual((await save(p, { ...later(now), rev: now.rev })).status, 200, file + ": after a reload the save works");
       assert.match(fs.readFileSync(f, "utf8"), file === "rules.json" ? /"cpu"/ : /\$SERVITALS_NOTIFY_HOOK/, file + ": and keeps what was edited by hand");
+      // a load of the page reads a hand edit at once too
+      const before = (await get(p)).rev;
+      fs.writeFileSync(f, edit);
+      const loaded = await get(p);
+      assert.notStrictEqual(loaded.rev, before, file + ": a load reads a hand edit");
+      assert.deepStrictEqual(file === "rules.json" ? loaded.saved : { channels: loaded.channels.map((c) => c.config.url) },
+        file === "rules.json" ? byHand : { channels: ["$SERVITALS_NOTIFY_HOOK"] });
     }
   }, { CTL_LAN_ONLY: "0" });
 });

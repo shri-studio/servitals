@@ -484,9 +484,10 @@ function createNotifier({ dir, outbound, now = Date.now, log = { info() {}, warn
     keepQueues();
   }
   restore();
-  // a new config in place: what waited while the file could not be read goes to its channels,
-  // and a channel gone takes its status with it
-  function applied(wasIgnored) {
+  // put a new config in place (set): what waited while the file could not be read goes to
+  // its channels, and a channel gone takes its status with it
+  function applied(wasIgnored, set) {
+    set();
     if (wasIgnored && !ignored) restore();
     for (const id of Object.keys(status)) if (!cfg.channels.some((c) => c.id === id)) delete status[id];
   }
@@ -576,20 +577,14 @@ function createNotifier({ dir, outbound, now = Date.now, log = { info() {}, warn
       const clean = checkChannels(input, cfg);
       if (ignored) { try { fs.renameSync(cfgFile, `${cfgFile}.ignored-${now()}`); } catch (_) { /* gone meanwhile */ } }
       writeFileAtomic(cfgFile, JSON.stringify(clean, null, 2) + "\n", 0o600);
-      const was = ignored;
-      cfg = clean;
-      ignored = "";
-      revision = fileRev(cfgFile);
-      applied(was);
+      applied(ignored, () => { cfg = clean; ignored = ""; revision = fileRev(cfgFile); });
     },
     // channels.json edited by hand since it was read: read again as at start (true), so a
     // save from the page does not overwrite the edit
     reload() {
       if (fileRev(cfgFile) === revision) return false;
-      const was = ignored;
-      load();
       try { fs.chmodSync(cfgFile, 0o600); } catch (_) { /* removed by hand */ }
-      applied(was);
+      applied(ignored, load);
       return true;
     },
     rev: () => revision,

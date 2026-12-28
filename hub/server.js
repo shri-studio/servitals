@@ -313,6 +313,12 @@ function reloadRules() {
   alerts.setRules(alertRules.buildRules(savedRules));
   return true;
 }
+// a page save in place: kept, its revision, applied at once
+function applyRules(clean) {
+  savedRules = clean;
+  rulesRev = alertRules.fileRev(RULES_F);
+  alerts.setRules(alertRules.buildRules(clean));
+}
 const nodeName = (id) => { const n = nodes.get(id); return (n && n.name) || id; };
 setInterval(() => {
   try {
@@ -922,6 +928,7 @@ async function handle(req, res) {
 
     // the alert rules (spec 8.1): what is saved, the defaults and the metrics, for the editor
     if (req.method === "GET" && pathname === "/__ctl/alerts/rules") {
+      reloadRules();   // a hand edit shows at once
       return json(200, { saved: savedRules, rev: rulesRev, defaults: alertRules.defaultsForPage(), metrics: alertRules.METRICS, ...(rulesIgnored ? { ignored: rulesIgnored } : {}) });
     }
     // save them whole: checked, kept, applied at once. A server named before it was revoked
@@ -942,15 +949,13 @@ async function handle(req, res) {
       const byId = (set) => new Map(set.rules.map((r) => [r.id, JSON.stringify(r)]));
       const was = byId(savedRules), is = byId(clean);
       const changed = [...new Set([...was.keys(), ...is.keys()])].filter((k) => was.get(k) !== is.get(k)).sort();
-      savedRules = clean;
-      rulesRev = alertRules.fileRev(RULES_F);
-      alerts.setRules(alertRules.buildRules(clean));
+      applyRules(clean);
       log.audit("alert.rules_saved", { ip, rules: clean.rules.length, changed });
       return json(200, { ok: true, rev: rulesRev });
     }
 
     // the alert channels (spec 8.4): secrets come back masked; a save keeps a masked one
-    if (req.method === "GET" && pathname === "/__ctl/alerts/channels") return json(200, notifier.view());
+    if (req.method === "GET" && pathname === "/__ctl/alerts/channels") { notifier.reload(); return json(200, notifier.view()); }
     if (req.method === "POST" && pathname === "/__ctl/alerts/channels") {
       const { code, error, body } = await readJson(req, 64 * 1024);
       if (code) return json(code, { error });
