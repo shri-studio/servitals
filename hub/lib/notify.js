@@ -55,6 +55,8 @@ function hidePass(v) {
   try { const u = new URL(v); if (!u.password) return v; u.password = SECRET; return u.href; } catch (_) { return v; }
 }
 const passHidden = (v) => { try { return new URL(v).password === SECRET; } catch (_) { return false; } };
+// a saved value as the page sees it: a secret as ********, a URL's password masked
+const shown = (f, v) => (f.secret && !ENVREF.test(v) ? SECRET : f.url ? hidePass(v) : v);
 
 // a service's address plus a path: the path joins the URL's own path, its query stays, a hash goes
 function at(u, p) {
@@ -257,11 +259,10 @@ function checkChannels(input, old = { channels: [] }, { file = false } = {}) {
     const cfg = isObj(ch.config) ? ch.config : {};
     const was = (old.channels || []).find((x) => x.id === ch.id && x.type === ch.type);
     const config = {};
-    // a field as the page sent it, a masked secret or a URL with its password masked
-    // read as the saved one
+    // a field as the page sent it: sent back as it was shown, it is the saved one
     const given = (k, f) => {
-      const v = cfg[k], o = was ? was.config[k] : undefined;
-      return o !== undefined && ((f.secret && v === SECRET) || (f.url && typeof v === "string" && v === hidePass(o))) ? o : v;
+      const o = was ? was.config[k] : undefined;
+      return o !== undefined && cfg[k] === shown(f, o) ? o : cfg[k];
     };
     // where the channel sends changed
     const moved = !!was && Object.entries(ad.fields).some(([k, f]) => (f.url || f.dest) && (given(k, f) || "") !== (was.config[k] || ""));
@@ -560,11 +561,10 @@ function createNotifier({ dir, outbound, now = Date.now, log = { info() {}, warn
     },
     setConfig(input) {
       const clean = checkChannels(input, cfg);
-      const wasIgnored = !!ignored;
-      if (ignored) { try { fs.renameSync(cfgFile, `${cfgFile}.ignored-${now()}`); } catch (_) { /* gone meanwhile */ } ignored = ""; }
+      if (ignored) { try { fs.renameSync(cfgFile, `${cfgFile}.ignored-${now()}`); } catch (_) { /* gone meanwhile */ } }
       writeFileAtomic(cfgFile, JSON.stringify(clean, null, 2) + "\n", 0o600);
       cfg = clean;
-      if (wasIgnored) restore();   // what waited while the file could not be read, for the channels saved now
+      if (ignored) { ignored = ""; restore(); }   // what waited while the file could not be read, for the channels saved now
       revision = fileRev(cfgFile);
       for (const id of Object.keys(status)) if (!cfg.channels.some((c) => c.id === id)) delete status[id];
     },
@@ -572,8 +572,7 @@ function createNotifier({ dir, outbound, now = Date.now, log = { info() {}, warn
     // for the page: secrets shown as ********, and a URL's password (sent back unchanged,
     // they keep their value)
     view() {
-      const hide = (f, v) => (ENVREF.test(v) ? v : f.secret ? SECRET : f.url ? hidePass(v) : v);
-      const mask = (ch) => ({ ...ch, config: Object.fromEntries(Object.entries(ch.config).map(([k, v]) => [k, hide(ADAPTERS[ch.type].fields[k], v)])) });
+      const mask = (ch) => ({ ...ch, config: Object.fromEntries(Object.entries(ch.config).map(([k, v]) => [k, shown(ADAPTERS[ch.type].fields[k], v)])) });
       return { channels: cfg.channels.map(mask), quiet: cfg.quiet, digestAt: cfg.digestAt, rev: revision, status: { ...status }, ...(ignored ? { ignored } : {}),
                types: Object.fromEntries(Object.entries(ADAPTERS).map(([t, a]) => [t, Object.entries(a.fields).map(([k, f]) => ({ key: k, secret: !!f.secret, optional: !!f.optional, ...(f.choices ? { choices: f.choices } : {}) }))])) };
     },
