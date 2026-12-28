@@ -6,7 +6,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 // the page's markup, stylesheet, boot script and scripts, in load order
-const { PAGE: HTML, BOOT, JS } = require("./helpers/page");
+const { PAGE: HTML, BOOT, JS, CSS } = require("./helpers/page");
 
 const { tr } = require("../hub/lib/i18n");
 
@@ -847,7 +847,7 @@ test("alerts view: 'for <time>' counts from the hub's clock (its now), never bel
 });
 
 test("keys typed into the alerts dialog's choice stay there; behind an open dialog only [a] and esc act", () => {
-  assert.match(JS, /if \(\["INPUT", "TEXTAREA", "SELECT"\]\.includes\(e\.target\.tagName\)\) return;/);
+  assert.match(JS, /if \(\["INPUT", "TEXTAREA", "SELECT"\]\.includes\(e\.target\.tagName\) && e\.key !== "Escape"\) return;/);
   assert.match(JS, /if \(\$\("#alerts-overlay"\)\.classList\.contains\("open"\)\) \{\n\s+if \(e\.key === "a" \|\| e\.key === "Escape"\) closeAlerts\(\);\n\s+return;\n\s+\}/);
 });
 
@@ -1287,7 +1287,7 @@ test("review: Enter on a focused cancel or close leaves the confirm dialog to th
     document: { body: "BODY" } });
   const key = (target) => onKey({ key: "Enter", target, preventDefault() {} });
   key({ tagName: "BUTTON", id: "confirm-no" });
-  key({ tagName: "SPAN", id: "confirm-x" });
+  key({ tagName: "BUTTON", id: "confirm-x" });
   assert.deepStrictEqual(closed, [], "cancel or close is never a confirm");
   key("BODY");
   key({ tagName: "BUTTON", id: "confirm-yes" });
@@ -1462,8 +1462,7 @@ test("channels: a late load never draws over a newer one", async () => {
 });
 
 test("review: settings reset and import keep what conf.d files manage, and the panel order whole", () => {
-  const init = pageSrc("initSettings");
-  assert.match(init, /cfg = structuredClone\(DEFAULTS\);\n\s+applyManaged\(\); fixPanelOrder\(\);/);
+  assert.match(pageSrc("resetSettings"), /cfg = structuredClone\(DEFAULTS\);\n\s+applyManaged\(\); fixPanelOrder\(\);/);
   assert.match(pageSrc("importFile"), /cfg = deepMerge\(structuredClone\(DEFAULTS\), r\.cfg\);\n\s+applyManaged\(\); fixPanelOrder\(\);/);
 });
 
@@ -1826,7 +1825,132 @@ test("a setting a conf.d file stopped managing is free again in settings", () =>
   const span = { dataset: { managed: "x" } };
   const box = { dataset: { managed: "x" }, classList: { remove(c) { box.removed = c; } }, querySelector: () => span };
   pageFn("markManaged", { panelFor: "all", managedPaths: () => [], managedSelector: () => null,
-    $$: (sel, root) => (sel === "#overlay .managed" ? [box] : root === box ? [input] : []) })();
+    $$: (sel, root) => (sel === "#overlay .managed" ? [box] : root !== box ? [] : sel === "[data-managed]" ? [span] : [input]) })();
   assert.deepStrictEqual([box.removed, box.dataset.managed, span.dataset.managed, input.disabled, input.title],
     ["managed", undefined, undefined, false, ""]);
+});
+
+// second review of the page
+test("review 2: an open alerts view is asked again at most every 30 s by the refresh ticks; a refresh by hand asks at once", async () => {
+  const src = ["loadAlertsIfOpen", "refreshNow"].map(pageSrc).join("\n");
+  let now = 100000, loads = 0;
+  const run = new Function("Date", "$", "loadAlerts", "tick", "fetch", "setTimeout", "nodeQuery",
+    `let alertsAt = 0, refreshing = false, view = "node", lastData = { ts: 1 }; ${src}\nreturn { loadAlertsIfOpen, refreshNow };`);
+  const el = { classList: { contains: () => true, add() {}, remove() {} }, offsetWidth: 0 };
+  let page;
+  page = run({ now: () => now }, () => el, () => { loads++; }, async () => { page.loadAlertsIfOpen(); }, async () => ({}), (f) => f(), () => "");
+  await page.refreshNow(true);   // one tick, then 14 polls: 15 ticks
+  assert.strictEqual(loads, 1, "one load for a whole refresh");
+  now += 10000; await page.refreshNow(true);
+  assert.strictEqual(loads, 1, "10 s later: not yet");
+  now += 21000; await page.refreshNow(true);
+  assert.strictEqual(loads, 2, "31 s after the first");
+  now += 1000; await page.refreshNow();
+  assert.strictEqual(loads, 3, "a refresh asked for by hand");
+});
+
+test("review 2: the weather never shows other places' forecast, and an older slow answer never paints over a newer one", async () => {
+  const src = ["renderWeather"].map(pageSrc).join("\n");
+  const host = { innerHTML: "" };
+  const cfg = { weather: [{ name: "Alpha", latitude: 1, longitude: 1 }] };
+  const pending = [];
+  let mode = "ok";
+  const answer = (lat) => ({ json: async () => ({ current: { weather_code: 0, temperature_2m: lat, apparent_temperature: lat },
+    daily: { time: [], weather_code: [], temperature_2m_max: [lat], temperature_2m_min: [lat] } }) });
+  const fetch = (u) => {
+    const lat = +/latitude=([\d.]+)/.exec(u)[1];
+    if (mode === "fail") return Promise.reject(new Error("offline"));
+    if (mode === "slow") return new Promise((ok) => pending.push(() => ok(answer(lat))));
+    return Promise.resolve(answer(lat));
+  };
+  const run = new Function("$", "cfg", "fetch", "esc", "fmtTemp", "tr", "WMO", "forecastDay",
+    `let wxCache = { at: 0, html: "" }, wxSeq = 0; ${src}\nreturn renderWeather;`);
+  const renderWeather = run(() => host, cfg, fetch, String, String, tr, { 0: "sun" }, () => "");
+  await renderWeather(true);
+  assert.match(host.innerHTML, /Alpha/);
+  cfg.weather = [{ name: "Beta", latitude: 2, longitude: 2 }];
+  mode = "fail";
+  await renderWeather(true);
+  await renderWeather();
+  assert.doesNotMatch(host.innerHTML, /Alpha/, "the old places' cache is not theirs");
+  mode = "slow";
+  const older = renderWeather(true);
+  cfg.weather = [{ name: "Gamma", latitude: 3, longitude: 3 }];
+  const newer = renderWeather(true);
+  pending[1](); await newer;
+  pending[0](); await older;
+  assert.match(host.innerHTML, /Gamma/);
+  assert.doesNotMatch(host.innerHTML, /Beta/, "the older answer came last");
+});
+
+test("review 2: a kiosk screen waking checks config.json at once", () => {
+  const calls = [];
+  const onVisibility = pageFn("onVisibility", { document: { hidden: false }, stopTimers: () => calls.push("stop"),
+    startTimers: () => calls.push("timers"), tickClocks() {}, renderWeather() {}, refreshNow() {}, recheckConfig: () => calls.push("config") });
+  onVisibility();
+  assert.deepStrictEqual(calls, ["timers", "config"]);
+  assert.match(JS, /document\.addEventListener\("visibilitychange", onVisibility\);/);
+});
+
+test("review 2: each panel's show box names its panel and says whether it is shown; the section says how to hide one", () => {
+  const host = { innerHTML: "" };
+  pageFn("drawPanelCfg", { visWord: (on) => (on ? tr("set.panelShown") : tr("set.panelHidden")), $: () => host, $$: () => [], esc: escA, editedSet: () => ({ panels: { mem: false } }),
+    cfg: { panelOrder: ["mem", "cpu"] }, managedPaths: () => [], drawPanelFor() {}, markManaged() {} })();
+  assert.match(host.innerHTML, /<input type="checkbox" data-vis  aria-label="show memory on the dashboard"> <span data-vis-word>hidden<\/span>/);
+  assert.match(host.innerHTML, /<input type="checkbox" data-vis checked aria-label="show cpu on the dashboard"> <span data-vis-word>shown<\/span>/);
+  assert.match(pageSrc("drawPanelCfg"), /row\.querySelector\("\[data-vis-word\]"\)\.textContent = visWord\(e\.target\.checked\);/);
+  assert.match(JS, /const visWord = on => on \? tr\("set\.panelShown"\) : tr\("set\.panelHidden"\);/);
+  assert.ok(HTML.includes('data-i18n="set.panelsHide"'));
+  assert.match(CSS, /\.pcf label \{ color: var\(--fg\);/);
+});
+
+test("review 2: a panel a conf.d file manages says so after its name", () => {
+  const pn = { dataset: {} }, grip = { dataset: {} };
+  const vis = { closest: () => box };
+  const box = { dataset: {}, matches: (s) => s === ".pcf", classList: { add() {} },
+    querySelector: (s) => (s === ".pn" ? pn : s === "span" ? grip : null) };
+  pageFn("markManaged", { panelFor: "all", managedPaths: () => ["panels.mem"], managedSelector: () => "x",
+    $$: (sel) => (sel === "x" ? [vis] : []) })();
+  assert.deepStrictEqual([pn.dataset.managed, grip.dataset.managed, box.dataset.managed], [tr("set.managedShort"), undefined, undefined]);
+  assert.match(CSS, /\.modal \.pcf\.managed \.pn::after/);
+});
+
+test("review 2: settings reset forgets an import not saved, so closing keeps the reset", () => {
+  let state;
+  const run = new Function("lsDel", "structuredClone", "applyManaged", "fixPanelOrder", "applyConfig", "openSettings", "startLoop", "DEFAULTS",
+    `let cfg = { title: "imported" }, beforeImport = { title: "before" }; ${pageSrc("resetSettings")}\nreturn () => { resetSettings(); return { cfg, beforeImport }; };`);
+  state = run(() => {}, (x) => ({ ...x }), () => {}, () => {}, () => {}, () => {}, () => {}, { title: "default" })();
+  assert.deepStrictEqual(state, { cfg: { title: "default" }, beforeImport: null });
+  assert.match(pageSrc("initSettings"), /\$\("#cfg-reset"\)\.onclick = resetSettings;/);
+});
+
+test("review 2: Escape closes settings or alerts from a field too; other keys in a field are typing", () => {
+  const calls = [];
+  const open = new Set(["#overlay"]);
+  const $ = (s) => ({ classList: { contains: (c) => c === "open" && open.has(s), remove() {} } });
+  const onKey = pageFn("onKey", { $, closeSettings: () => calls.push("settings"), closeAlerts: () => calls.push("alerts"),
+    openSettings: () => calls.push("open"), toggleTheme: () => calls.push("theme"), closeConfirm: () => calls.push("confirm") });
+  const key = (k, tagName) => onKey({ key: k, target: { tagName }, preventDefault() {} });
+  key("s", "INPUT"); key("t", "SELECT");
+  assert.deepStrictEqual(calls, []);
+  key("Escape", "INPUT");
+  assert.deepStrictEqual(calls, ["settings", "alerts"]);
+  open.clear(); open.add("#alerts-overlay"); calls.length = 0;
+  key("Escape", "SELECT");
+  assert.deepStrictEqual(calls, ["alerts"]);
+});
+
+test("review 2: the toast is read out; each dialog's close is a button", () => {
+  assert.match(HTML, /<div id="toast" role="status" aria-live="polite"><\/div>/);
+  assert.doesNotMatch(HTML, /<span class="x"/);
+  for (const id of ["settings-close", "logs-close", "alerts-close", "confirm-x"]) {
+    assert.ok(HTML.includes(`<button type="button" class="x" id="${id}"`), id);
+  }
+});
+
+test("review 2: export lets the download start before it drops the file", () => {
+  const delays = [];
+  pageFn("exportSettings", { cfg: {}, Blob: class {}, URL: { createObjectURL: () => "blob:x", revokeObjectURL() {} },
+    document: { createElement: () => ({ click() {} }) }, setTimeout: (f, ms) => delays.push(ms), toast() {} })();
+  assert.ok(delays[0] >= 1000, String(delays));
 });

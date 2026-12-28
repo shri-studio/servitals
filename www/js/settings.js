@@ -19,7 +19,7 @@ function exportSettings() {
   const a = document.createElement("a");
   a.href = url; a.download = "servitals-settings.json";
   a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 0);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);   // some browsers start the download after click returns
   toast(tr("set.exportNote"));
 }
 
@@ -328,21 +328,24 @@ function drawPanelFor() {
   sel.value = panelFor;
   $("#cfg-p-reset").classList.toggle("hidden", !(panelFor !== "all" && cfg.nodePanels && cfg.nodePanels[panelFor]));
 }
+// the word beside a panel's show box
+const visWord = on => on ? tr("set.panelShown") : tr("set.panelHidden");
 function drawPanelCfg() {
   const host = $("#cfg-panels");
   const set = editedSet();
   const orderManaged = managedPaths().includes("panelOrder");
   drawPanelFor();
   host.innerHTML = cfg.panelOrder.map(p => {
+    const name = tr("panel." + p);
     const on = set.panels[p] !== false;
     const sz = (set.panelSize && set.panelSize[p]) || "normal";
     const opt = s => `<option value="${s}" ${sz === s ? "selected" : ""}>${esc(tr("size." + s))}</option>`;
     return `<div class="pcf ${on ? "" : "off"}" draggable="${orderManaged ? "false" : "true"}" data-p="${p}">
       <span class="grip">⠿</span>
-      <span class="pn">${esc(tr("panel." + p))}</span>
-      <button data-up aria-label="${esc(tr("set.panelUp", { panel: tr("panel." + p) }))}">&uarr;</button><button data-down aria-label="${esc(tr("set.panelDown", { panel: tr("panel." + p) }))}">&darr;</button>
-      <select data-sz aria-label="${esc(tr("set.panelSize", { panel: tr("panel." + p) }))}">${opt("normal")}${opt("wide")}${opt("full")}</select>
-      <label><input type="checkbox" data-vis ${on ? "checked" : ""}> <span>${esc(tr("set.panelShow"))}</span></label>
+      <span class="pn">${esc(name)}</span>
+      <button data-up aria-label="${esc(tr("set.panelUp", { panel: name }))}">&uarr;</button><button data-down aria-label="${esc(tr("set.panelDown", { panel: name }))}">&darr;</button>
+      <select data-sz aria-label="${esc(tr("set.panelSize", { panel: name }))}">${opt("normal")}${opt("wide")}${opt("full")}</select>
+      <label><input type="checkbox" data-vis ${on ? "checked" : ""} aria-label="${esc(tr("set.panelShowOn", { panel: name }))}"> <span data-vis-word>${esc(visWord(on))}</span></label>
     </div>`;
   }).join("");
   const reorder = (from, to) => {
@@ -368,6 +371,7 @@ function drawPanelCfg() {
     row.querySelector("[data-vis]").onchange = e => {
       ownSet().panels[row.dataset.p] = e.target.checked;
       row.classList.toggle("off", !e.target.checked);
+      row.querySelector("[data-vis-word]").textContent = visWord(e.target.checked);
       drawPanelFor();
     };
     row.querySelector("[data-sz]").onchange = e => {
@@ -458,6 +462,15 @@ async function saveSettings() {
   }
 }
 
+// back to the hub's defaults; an import not saved is dropped too, so closing keeps the reset
+function resetSettings() {
+  lsDel("cfg");
+  beforeImport = null;
+  cfg = structuredClone(DEFAULTS);
+  applyManaged(); fixPanelOrder();
+  applyConfig(); openSettings(); startLoop();
+}
+
 // wiring for the settings controls, once, when this file has loaded
 function initSettings() {
   $("#acct-save").onclick = saveAccount;
@@ -486,12 +499,7 @@ function initSettings() {
     drawClockCfg();
   };
   $("#cfg-save").onclick = saveSettings;
-  $("#cfg-reset").onclick = () => {
-    lsDel("cfg");
-    cfg = structuredClone(DEFAULTS);
-    applyManaged(); fixPanelOrder();
-    applyConfig(); openSettings(); startLoop();
-  };
+  $("#cfg-reset").onclick = resetSettings;
   $("#cfg-export").onclick = exportSettings;
   $("#cfg-f-card").onchange = capCards;
 

@@ -494,6 +494,25 @@ All notable changes to this project are documented here. The format follows
   with "·"; a process row's title gives its whole name; battery colours
   follow "discharging" in any case; the fleet card's reboot mark comes from
   the dictionary.
+- Settings → panels: each panel's box now reads "shown" or "hidden", and a
+  screen reader hears which panel it is ("show memory on the dashboard"). A
+  hint above the list says to untick a panel to hide it. A panel that a
+  conf.d file manages is now marked like the other managed settings.
+- A conf.d file that sets the history, processes, system or hardware panel,
+  or the iowait, updates or battery card number, is no longer skipped whole.
+- An open alerts view is fetched and redrawn at most every 30 s while the
+  page refreshes. It used to be redrawn on each of up to 15 polls, which took
+  the focus off its buttons. Refreshing by hand still reloads it at once.
+- The weather no longer shows the old places' forecast for 10 minutes after
+  the places change and a fetch fails. A slow older answer no longer paints
+  over a newer one.
+- A kiosk screen that wakes reads config.json again at once.
+- Escape closes settings or alerts while the focus is in a field.
+- Closing settings after an import and a reset keeps the reset.
+- Messages in the toast are read out by screen readers, and each dialog's
+  [esc] close can be reached with the keyboard.
+- Export waits a second before releasing the file, so browsers that start
+  the download late still get it.
 
 ### Security
 - DNS rebinding from a browser on the hub's own host: a request under an

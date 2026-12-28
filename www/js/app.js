@@ -316,7 +316,7 @@ function markManaged() {
   // what files no longer manage (config.json read again on a kiosk screen) is free again
   for (const box of $$("#overlay .managed")) {
     box.classList.remove("managed");
-    for (const c of [box, box.querySelector("span")]) if (c) delete c.dataset.managed;
+    for (const c of [box, ...$$("[data-managed]", box)]) delete c.dataset.managed;
     for (const el of $$("input, select, button", box)) if (el.title === note) { el.disabled = false; el.title = ""; }
   }
   for (const p of managedPaths()) {
@@ -331,7 +331,7 @@ function markManaged() {
       if (!box) continue;
       box.classList.add("managed");
       // shown after the caption by the stylesheet (content: attr(data-managed))
-      const caption = box.matches(".field") ? box.querySelector("span") : box;
+      const caption = box.matches(".field") ? box.querySelector("span") : box.matches(".pcf") ? box.querySelector(".pn") : box;
       if (caption) caption.dataset.managed = tr("set.managedShort");
     }
   }
@@ -1165,7 +1165,8 @@ const WMO = {
   71: "\u{1f328}️", 73: "\u{1f328}️", 75: "❄️", 80: "\u{1f326}️", 81: "\u{1f327}️", 82: "⛈️",
   95: "⛈️", 96: "⛈️", 99: "⛈️"
 };
-let wxCache = { at: 0, html: "" };
+// the last forecast drawn, for the places it was drawn for; wxSeq: only the newest ask paints
+let wxCache = { at: 0, html: "", places: "" }, wxSeq = 0;
 
 // a forecast day's short name; a date that does not parse is a dash
 function forecastDay(iso) {
@@ -1175,8 +1176,9 @@ function forecastDay(iso) {
 async function renderWeather(force) {
   const host = $("#weather");
   const locs = cfg.weather || [];
+  const seq = ++wxSeq, places = JSON.stringify(locs);
   if (!locs.length) { host.innerHTML = `<span class="muted">${esc(tr("wx.none"))}</span>`; return; }
-  if (!force && Date.now() - wxCache.at < 10 * 60 * 1000 && wxCache.html) { host.innerHTML = wxCache.html; return; }
+  if (!force && Date.now() - wxCache.at < 10 * 60 * 1000 && wxCache.html && wxCache.places === places) { host.innerHTML = wxCache.html; return; }
   try {
     const parts = await Promise.all(locs.map(async l => {
       const u = `https://api.open-meteo.com/v1/forecast?latitude=${l.latitude}&longitude=${l.longitude}`
@@ -1204,9 +1206,12 @@ async function renderWeather(force) {
         <div class="wfc">${fc}</div>
       </div>`;
     }));
-    wxCache = { at: Date.now(), html: parts.join("") };
+    if (seq !== wxSeq) return;
+    wxCache = { at: Date.now(), html: parts.join(""), places };
     host.innerHTML = wxCache.html;
   } catch (e) {
+    if (seq !== wxSeq) return;
+    wxCache.at = 0;   // asked again next time, never drawn from the cache
     host.innerHTML = `<span class="muted">${esc(tr("wx.unavailable"))}</span>`;
   }
 }
@@ -1240,6 +1245,7 @@ function stopTimers() {
 let refreshing = false;
 async function refreshNow(silent) {
   if (!silent) {
+    alertsAt = 0;                                 // asked for by hand: the alerts view too
     const dot = $("#statusdot");
     dot.classList.remove("flash"); void dot.offsetWidth; dot.classList.add("flash");
   }
@@ -1264,10 +1270,12 @@ async function refreshNow(silent) {
   refreshing = false;
 }
 
-document.addEventListener("visibilitychange", () => {
+// a screen waking (a kiosk's too) checks config.json at once, not 5 minutes later
+function onVisibility() {
   if (document.hidden) stopTimers();
-  else { startTimers(); tickClocks(); renderWeather(); refreshNow(true); }
-});
+  else { startTimers(); recheckConfig(); tickClocks(); renderWeather(); refreshNow(true); }
+}
+document.addEventListener("visibilitychange", onVisibility);
 
 /* ------------------------------------------------------------------ settings, loaded on first use (spec 10.5) */
 let whoUser = "";
@@ -1312,12 +1320,19 @@ function showHistory() {
 
 function openAlerts() {
   $("#alerts-overlay").classList.add("open");
+  alertsAt = Date.now();   // loaded here: the next tick need not ask again
   return lazyScript("js/alerts.js", "initAlerts").then(() => loadAlerts(),
     () => { $("#alerts-body").textContent = tr("alerts.openFailed"); toast(tr("alerts.openFailed"), true); });
 }
 function closeAlerts() { $("#alerts-overlay").classList.remove("open"); }
+/* the refresh ticks (up to 15 a refresh) ask an open alerts view again at most every 30 s:
+   a redraw each tick would cost a fetch each and take the focus off its buttons */
+let alertsAt = 0;
 function loadAlertsIfOpen() {
-  if ($("#alerts-overlay").classList.contains("open") && typeof loadAlerts === "function") loadAlerts();
+  if (!$("#alerts-overlay").classList.contains("open") || typeof loadAlerts !== "function") return;
+  if (Date.now() - alertsAt < 30000) return;
+  alertsAt = Date.now();
+  loadAlerts();
 }
 
 function openSettings() {
@@ -1328,7 +1343,8 @@ function openSettings() {
 
 /* ------------------------------------------------------------------ keys */
 function onKey(e) {
-  if (["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName)) return;
+  // in a field keys are typing; only Escape still closes what is open
+  if (["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName) && e.key !== "Escape") return;
   if ($("#confirm-overlay").classList.contains("open")) {
     if (e.key === "Escape") closeConfirm(false);
     // a focused cancel or close answers Enter itself: only the page or confirm confirms
