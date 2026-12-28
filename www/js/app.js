@@ -259,20 +259,21 @@ async function loadConfig(again) {
   fixPanelOrder();
   return true;
 }
-// what config.json decides on the page, on load and after a change
-function applyConfig() {
+// what config.json decides on the page, on load and after a change; wx: the weather asked again
+function applyConfig(wx = true) {
   applyAppearanceDefaults();
   applyBranding();
   renderClocks();
   applyLayout();
-  renderWeather(true);
+  renderWeather(wx);
 }
 /* kiosk screens have no one to reload them (spec 10.3): every 5 minutes they read config.json
    again and apply what changed; never while settings are open on the screen */
 async function recheckConfig() {
   if (!document.documentElement.hasAttribute("data-kiosk") || $("#overlay").classList.contains("open")) return;
+  const places = JSON.stringify(cfg.weather);
   if (!(await loadConfig(true))) return;
-  applyConfig();
+  applyConfig(JSON.stringify(cfg.weather) !== places);
   startKiosk();
   scheduleLoop();
   renderFleetIfShown();
@@ -571,10 +572,12 @@ async function loadNodes() {
 /* alert badges (spec 10.1): per node the firing alerts that were told, their worst
    severity as the colour; the header adds them up */
 const ALERT_SEV = ["critical", "warning", "info"];   // worst first
+// a badge's count and severity in words, for a screen reader and a title
+function badgeWords(n, sev) { return tr("alerts.badge", { n, severity: tr("alert.sev." + sev) }); }
 function alertBadge(a) {
   if (!a || !(a.count > 0)) return "";
   const sev = ALERT_SEV.includes(a.worst) ? a.worst : "info";
-  const words = esc(tr("alerts.badge", { n: a.count, severity: tr("alert.sev." + sev) }));
+  const words = esc(badgeWords(a.count, sev));
   return `<span class="abadge ${sev}" role="img" aria-label="${words}" title="${words}">${a.count}</span>`;
 }
 // servers hidden from the fleet are left out, as from its status line
@@ -587,7 +590,7 @@ function renderAlertCount() {
   el.className = "abadge " + (sev || "info") + (n ? "" : " hidden");
   el.textContent = n ? String(n) : "";
   // the count's words, for a screen reader and on the button the keyboard reaches
-  const words = n ? tr("alerts.badge", { n, severity: tr("alert.sev." + sev) }) : "";
+  const words = n ? badgeWords(n, sev) : "";
   if (n) { el.setAttribute("role", "img"); el.setAttribute("aria-label", words); }
   else { el.removeAttribute("role"); el.removeAttribute("aria-label"); }
   $("#btn-alerts").title = words;

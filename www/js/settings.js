@@ -64,7 +64,7 @@ function importSettings(text, nodes = []) {
     weather: w => entries(w, x => typeof x.name === "string" && Number.isFinite(x.latitude) && Number.isFinite(x.longitude)),
     clocks: c => entries(c, x => typeof x.label === "string" && typeof x.tz === "string"),
     fleet: f => Object.fromEntries(Object.entries(f).map(([k, v]) =>
-      [k, k === "pinned" || k === "hidden" ? words(v) && words(v).map(idOf) : k === "card" ? words(v) : k === "sort" && typeof v === "string" ? v
+      [k, k === "pinned" || k === "hidden" ? words(v)?.map(idOf) : k === "card" ? words(v) : k === "sort" && typeof v === "string" ? v
         : k === "group" && typeof v === "boolean" ? v : undefined]).filter(([, v]) => v !== undefined)),
     nodePanels: n => plain(Object.fromEntries(Object.entries(n).filter(([, v]) => kindOf(v) === "object" && kindOf(v.panels) === "object"))),
   };
@@ -177,7 +177,7 @@ function showSettings() {
     MODES.map(m => `<option value="${m}">${esc(tr("mode." + m))}</option>`).join(""));
   look("#cfg-density", "density", "density." + (DENSITIES.includes(cfg.density) ? cfg.density : "comfortable"), currentDensity(),
     DENSITIES.map(n => `<option value="${n}">${esc(tr("density." + n))}</option>`).join(""));
-  for (const k of ["style", "mode", "density"]) $("#cfg-def-" + k).checked = false;
+  for (const k of Object.keys(LOOK_NOW)) $("#cfg-def-" + k).checked = false;
   $("#cfg-kiosk").checked = !!cfg.kiosk;
   $("#cfg-kiosksec").value = cfg.kioskSec || 20;
   for (const [k, v] of Object.entries(units())) $("#cfg-u-" + k).value = v;
@@ -189,6 +189,8 @@ function showSettings() {
   $("#overlay").classList.add("open");
 }
 
+// the parts of a look, each with what this browser shows now; each can become everyone's default
+const LOOK_NOW = { style: currentStyle, mode: currentMode, density: currentDensity };
 // the "hub default" entry of a look's list (hubWord: the dictionary key of the hub's value),
 // and whether this browser has a look of its own (key: its name in this browser's storage)
 function lookChoice(key, hubWord) {
@@ -420,7 +422,7 @@ async function saveSettings() {
   cfg.title = $("#cfg-name").value.trim() || "servitals";
   cfg.refreshSec = clamp(+$("#cfg-refresh").value || 60, 5, 900);
   // this browser's look becomes everyone's default only when asked, each part on its own
-  for (const [k, now] of Object.entries({ style: currentStyle, mode: currentMode, density: currentDensity })) {
+  for (const [k, now] of Object.entries(LOOK_NOW)) {
     if ($("#cfg-def-" + k).checked) cfg[k] = now();
   }
   const was = !!cfg.kiosk, wasSec = cfg.kioskSec;
@@ -428,7 +430,7 @@ async function saveSettings() {
   // whoever turns kiosk on for everyone keeps the controls in this browser
   if (cfg.kiosk && !was && lsGet("kiosk") === null) lsSet("kiosk", "0");
   cfg.kioskSec = clamp(+$("#cfg-kiosksec").value || 20, 5, 600);
-  if (cfg.kiosk !== was || cfg.kioskSec !== wasSec) { applyAppearanceDefaults(); startKiosk(); }
+  const kioskChanged = cfg.kiosk !== was || cfg.kioskSec !== wasSec;
   cfg.units = Object.fromEntries(Object.keys(UNIT_CHOICES).map((k) => [k, $("#cfg-u-" + k).value]));
   const form = readServersForm(), drawn = $$("#cfg-servers .srv").length > 0, prev = cfg.fleet || {};
   cfg.fleet = {
@@ -439,10 +441,8 @@ async function saveSettings() {
   };
   // panels/order/size/favicon are already updated live by the settings widgets
 
-  applyBranding();
-  applyLayout();
-  renderClocks();
-  renderWeather(true);
+  applyConfig();
+  if (kioskChanged) startKiosk();
   startLoop();
   closeSettings();
 
@@ -490,7 +490,7 @@ function initSettings() {
     lsDel("cfg");
     cfg = structuredClone(DEFAULTS);
     applyManaged(); fixPanelOrder();
-    applyBranding(); openSettings(); renderClocks(); applyLayout(); renderWeather(true); startLoop();
+    applyConfig(); openSettings(); startLoop();
   };
   $("#cfg-export").onclick = exportSettings;
   $("#cfg-f-card").onchange = capCards;

@@ -216,7 +216,7 @@ test("turning kiosk on for everyone does not lock the admin's own browser", () =
 
 test("saving settings changes everyone's look only when asked to", () => {
   assert.ok(HTML.includes('id="cfg-def-style"'));
-  assert.match(pageSrc("showSettings"), /for \(const k of \["style", "mode", "density"\]\) \$\("#cfg-def-" \+ k\)\.checked = false;/);
+  assert.match(pageSrc("showSettings"), /for \(const k of Object\.keys\(LOOK_NOW\)\) \$\("#cfg-def-" \+ k\)\.checked = false;/);
 });
 
 test("native controls (checkboxes, dropdown lists) follow the page's light or dark mode", () => {
@@ -704,7 +704,7 @@ test("history: a series list that failed is asked again; a container past 24 h s
 // alerts (spec 8, 10.1): badges on the header, tabs and cards, and the alerts view
 const escA = (x) => String(x).replace(/[&<>"']/g, (m) => "&#" + m.charCodeAt(0) + ";");
 test("alert badge: a count coloured by the worst severity, words for a screen reader, nothing when none", () => {
-  const alertBadge = pageFn("alertBadge", { esc: escA, ALERT_SEV: appLib({}).ALERT_SEV });
+  const alertBadge = pageFn("alertBadge", { badgeWords: pageFn("badgeWords", {}), esc: escA, ALERT_SEV: appLib({}).ALERT_SEV });
   assert.strictEqual(alertBadge(null), "");
   assert.strictEqual(alertBadge({ count: 0, worst: "critical" }), "");
   assert.strictEqual(alertBadge({ count: 3, worst: "critical" }), '<span class="abadge critical" role="img" aria-label="alerts: 3, worst critical" title="alerts: 3, worst critical">3</span>');
@@ -713,7 +713,7 @@ test("alert badge: a count coloured by the worst severity, words for a screen re
 
 test("the header adds up every node's badge and takes the worst colour", () => {
   const el = fakeEl();
-  const run = (fleetNodes) => { pageFn("renderAlertCount", { $: (s) => (s === "#btn-alerts" ? fakeEl() : el), fleetNodes, hiddenIds: () => new Set(), ALERT_SEV: appLib({}).ALERT_SEV })(); return [el.className, el.textContent]; };
+  const run = (fleetNodes) => { pageFn("renderAlertCount", { badgeWords: pageFn("badgeWords", {}), $: (s) => (s === "#btn-alerts" ? fakeEl() : el), fleetNodes, hiddenIds: () => new Set(), ALERT_SEV: appLib({}).ALERT_SEV })(); return [el.className, el.textContent]; };
   assert.deepStrictEqual(run([{ alerts: { count: 2, worst: "info" } }, { alerts: { count: 1, worst: "warning" } }, { alerts: null }]),
     ["abadge warning", "3"]);
   assert.deepStrictEqual(run([{ alerts: null }, {}]), ["abadge info hidden", ""], "none: hidden");
@@ -1363,7 +1363,8 @@ test("review: a page file that loaded without its setup (the login page came bac
 });
 
 test("review: kiosk turned on or off, or its time changed, in settings takes effect at once", () => {
-  assert.match(pageSrc("saveSettings"), /if \(cfg\.kiosk !== was \|\| cfg\.kioskSec !== wasSec\) \{ applyAppearanceDefaults\(\); startKiosk\(\); \}/);
+  assert.match(pageSrc("saveSettings"), /const kioskChanged = cfg\.kiosk !== was \|\| cfg\.kioskSec !== wasSec;/);
+  assert.match(pageSrc("saveSettings"), /applyConfig\(\);\n  if \(kioskChanged\) startKiosk\(\);/, "the look (and so data-kiosk) first, then the rotation");
 });
 
 test("review: one server reads '1 node', not '1 nodes'", () => {
@@ -1546,7 +1547,7 @@ test("appearance: each look can go back to following the hub's default, which cl
 test("the header alert count leaves out servers hidden from the fleet", () => {
   const el = fakeEl();
   const ALERT_SEV = ["critical", "warning", "info"];
-  pageFn("renderAlertCount", { ALERT_SEV, $: (s) => (s === "#btn-alerts" ? fakeEl() : el), hiddenIds: () => new Set(["bbbbbbbbbbbb"]),
+  pageFn("renderAlertCount", { badgeWords: pageFn("badgeWords", {}), ALERT_SEV, $: (s) => (s === "#btn-alerts" ? fakeEl() : el), hiddenIds: () => new Set(["bbbbbbbbbbbb"]),
     fleetNodes: [{ id: "aaaaaaaaaaaa", alerts: { count: 2, worst: "warning" } }, { id: "bbbbbbbbbbbb", alerts: { count: 5, worst: "critical" } }] })();
   assert.deepStrictEqual([el.textContent, el.className], ["2", "abadge warning"]);
 });
@@ -1695,10 +1696,11 @@ test("a kiosk screen re-reads config.json every 5 minutes and applies a change w
 
   const calls = [];
   const recheck = (kiosk, open, changed) => pageFn("recheckConfig", {
+    cfg: { weather: [] },
     document: { documentElement: { hasAttribute: (a) => a === "data-kiosk" && kiosk } },
     $: () => ({ classList: { contains: () => open } }),
     loadConfig: async (again) => { calls.push("load " + again); return changed; },
-    applyConfig: () => calls.push("apply"), startKiosk: () => calls.push("kiosk"), scheduleLoop: () => calls.push("loop"),
+    applyConfig: (wx) => calls.push("apply " + wx), startKiosk: () => calls.push("kiosk"), scheduleLoop: () => calls.push("loop"),
     renderFleetIfShown: () => calls.push("fleet"), renderAlertCount: () => calls.push("count"),
   })();
   await recheck(false, false, true);
@@ -1708,7 +1710,7 @@ test("a kiosk screen re-reads config.json every 5 minutes and applies a change w
   assert.deepStrictEqual(calls, ["load true"]);
   calls.length = 0;
   await recheck(true, false, true);
-  assert.deepStrictEqual(calls, ["load true", "apply", "kiosk", "loop", "fleet", "count"]);
+  assert.deepStrictEqual(calls, ["load true", "apply false", "kiosk", "loop", "fleet", "count"], "the same places: the weather is not asked again");
   assert.match(pageSrc("startTimers"), /cfgTimer = setInterval\(recheckConfig, 5 \* 60 \* 1000\);/);
   assert.match(pageSrc("stopTimers"), /cfgTimer/);
 });
@@ -1742,18 +1744,18 @@ test("sizes follow data-w / data-h when an element is added and when the attribu
 });
 
 test("alert badges name their count and severity to a screen reader; the header's button too; e-ink marks severity by shape", () => {
-  const alertBadge = pageFn("alertBadge", { esc: escA, ALERT_SEV: ["critical", "warning", "info"] });
+  const alertBadge = pageFn("alertBadge", { badgeWords: pageFn("badgeWords", {}), esc: escA, ALERT_SEV: ["critical", "warning", "info"] });
   assert.strictEqual(alertBadge({ count: 3, worst: "critical" }),
     '<span class="abadge critical" role="img" aria-label="alerts: 3, worst critical" title="alerts: 3, worst critical">3</span>');
   const el = fakeEl(), btn = fakeEl();
   const attrs = {};
   el.setAttribute = (k, v) => { attrs[k] = v; };
   el.removeAttribute = (k) => { delete attrs[k]; };
-  pageFn("renderAlertCount", { ALERT_SEV: ["critical", "warning", "info"], $: (s) => (s === "#btn-alerts" ? btn : el), hiddenIds: () => new Set(),
+  pageFn("renderAlertCount", { badgeWords: pageFn("badgeWords", {}), ALERT_SEV: ["critical", "warning", "info"], $: (s) => (s === "#btn-alerts" ? btn : el), hiddenIds: () => new Set(),
     fleetNodes: [{ id: "a", alerts: { count: 2, worst: "warning" } }] })();
   assert.strictEqual(btn.title, "alerts: 2, worst warning", "the button is what the keyboard reaches");
   assert.deepStrictEqual(attrs, { role: "img", "aria-label": "alerts: 2, worst warning" });
-  pageFn("renderAlertCount", { ALERT_SEV: ["critical", "warning", "info"], $: (s) => (s === "#btn-alerts" ? btn : el), hiddenIds: () => new Set(),
+  pageFn("renderAlertCount", { badgeWords: pageFn("badgeWords", {}), ALERT_SEV: ["critical", "warning", "info"], $: (s) => (s === "#btn-alerts" ? btn : el), hiddenIds: () => new Set(),
     fleetNodes: [] })();
   assert.deepStrictEqual([btn.title, attrs], ["", {}]);
   const eink = fs.readFileSync(path.join(__dirname, "..", "www", "styles", "eink.css"), "utf8");
@@ -1775,5 +1777,6 @@ test("each part of this browser's look becomes everyone's default on its own", (
   const sel = pageFn("managedSelector", {});
   assert.deepStrictEqual(["style", "mode", "density"].map(sel), ["#cfg-def-style", "#cfg-def-mode", "#cfg-def-density"],
     "a file that sets only the style leaves mode and density free");
-  assert.match(pageSrc("saveSettings"), /for \(const \[k, now\] of Object\.entries\(\{ style: currentStyle, mode: currentMode, density: currentDensity \}\)\) \{\n    if \(\$\("#cfg-def-" \+ k\)\.checked\) cfg\[k\] = now\(\);/);
+  assert.match(HTML, /const LOOK_NOW = \{ style: currentStyle, mode: currentMode, density: currentDensity \};/);
+  assert.match(pageSrc("saveSettings"), /for \(const \[k, now\] of Object\.entries\(LOOK_NOW\)\) \{\n    if \(\$\("#cfg-def-" \+ k\)\.checked\) cfg\[k\] = now\(\);/);
 });
