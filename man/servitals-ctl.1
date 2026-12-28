@@ -54,7 +54,9 @@ its credentials name the hub's node (else a join line for this host too).
 Write one tar (mode 0600) of the hub's state, /etc/servitals/hub.env and
 conf.d. It holds the admin hash and every node secret.
 .B \-\-encrypt
-asks for a passphrase (or reads SERVITALS_BACKUP_PASSPHRASE) and uses openssl.
+asks for a passphrase (or reads SERVITALS_BACKUP_PASSPHRASE) and encrypts the
+tar with AES-256-GCM, the key made from the passphrase by scrypt, so a changed
+file is refused. openssl is needed only to restore an older (AES-CBC) backup.
 .TP
 .BR "backup enable" | disable
 A daily backup by systemd timer, the 7 newest kept in
@@ -86,7 +88,9 @@ Docker install in
 .TP
 .BR "config check" " [" \fIdir\fR ]
 Check the configuration files in the directory the hub reads (CONFD_DIR in
-hub.env, else
+hub.env; else, run from a Docker install's checkout, the checkout's
+.I conf.d
+that the gateway mounts; else
 .IR /etc/servitals/conf.d )
 or in
 .IR dir :

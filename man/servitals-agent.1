@@ -84,8 +84,12 @@ package).
 .SH FILES
 .TP
 .I /etc/servitals/agent.env
-INTERVAL, DISKS (auto or a list of mountpoints), NET_IFACE, COLLECT_*
-switches, STAT_TIMEOUT, WAIT_SECONDS, HTTPS_PROXY, NO_PROXY, HUB_HEADERS
+INTERVAL, DISKS (auto or a list of mountpoints), NET_IFACE (default: the
+default route's interface, else the first vnStat knows), COLLECT_* switches
+(MEM, CPU, PRESSURE, TEMP, DISKS, NET, DOCKER, PROCESSES, UBUNTU, HARDWARE;
+0 turns one off), STAT_TIMEOUT, WAIT_SECONDS, HTTPS_PROXY (for an https://
+hub), http_proxy (for an http:// hub; lower case only, as curl ignores
+HTTP_PROXY), NO_PROXY, HUB_HEADERS
 (extra request headers, for example a Cloudflare Access service token),
 HUB_CA_FILE (a private CA for an HTTPS hub), LOG_LEVEL. Mode 0600, root
 only: systemd reads it for the service.

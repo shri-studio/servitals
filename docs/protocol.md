@@ -2,8 +2,8 @@
 
 This is the contract between an agent and a hub. The bash agent, any later
 agent, the self-hosted hub, the hosted service and the relay all implement
-it, and the conformance tests in `test/conformance/` check them against the
-vectors at the end of this file.
+it; `test/agentsig.test.js` (the hub) and `test/agent-push.test.js` (the bash
+agent) check them against the vectors at the end of this file.
 
 ## 1. Transport
 
@@ -20,8 +20,8 @@ vectors at the end of this file.
 - **Join string:** `<node-id>:<secret-hex>`, shown once by the hub.
 - The secret never appears in a request. It is only used as the HMAC key.
 - Agent API requests carry no query string; the hub rejects one that does.
-- The hub stops reading a request body at the size limit and answers `413`
-  without buffering the rest.
+- The size limit for a request body is 256 KiB. The hub stops reading a body
+  at the limit and answers `413` without buffering the rest.
 
 ## 3. Request headers
 
@@ -157,6 +157,8 @@ the agent sent in `link/start`.
 
 ### 5.4 `GET /api/v1/relay/wait`
 
+(hosted/relay, not in the self-hosted hub yet)
+
 - Used by a self-hosted hub that relays nodes to the hosted service.
 - Signed with the relay key; `X-Servitals-Node` carries the relay id alone.
 - `200 {"sample": ["<node-id>", …]}` lists the relayed nodes to wake; `204`
@@ -168,19 +170,22 @@ the agent sent in `link/start`.
 ### 5.5 Errors
 
 Error replies are JSON: `{"error": "<code>", "message": "<text>"}` plus, for
-`clock_skew`, `"hub_ms": <number>`. Error replies are not signed.
+`clock_skew`, `"hub_ms": <number>`, and for `invalid_snapshot`, `"path"`. Error replies are not signed.
 
 | status | code | agent action |
 | --- | --- | --- |
+| 400 | `query_not_allowed` | the URL has a query string: log, back off |
+| 404 | `not_found` | not an agent endpoint (wrong `HUB_URL` path?): log, back off |
+| 405 | `method_not_allowed` | push is `POST`, wait is `GET`: log, back off |
 | 401 | `unknown_node` | log, stop until the credentials change |
 | 401 | `bad_signature` | log, back off |
 | 401 | `clock_skew` | log the offset, back off |
 | 401 | `replay` | use a fresh timestamp and retry once |
 | 413 | `too_large` | log, drop optional groups (processes, containers) and retry once |
-| 422 | `invalid_snapshot` | log the path, back off |
+| 422 | `invalid_snapshot` (with `"path"`, the first field that failed) | log the path, back off |
 | 426 | `unsupported_protocol` | log, stop |
-| 403 | `node_limit` | relay only: log, stop mirroring that node |
-| 429 | `rate_limited` | wait `Retry-After` |
+| 403 | `node_limit` | relay only (hosted/relay, not in the self-hosted hub yet): log, stop mirroring that node |
+| 429 | `rate_limited` | wait `Retry-After`: a push sooner than the hub accepts, or 30 failed authentications from one address (per node for a known node) in a minute, refused for the rest of that minute |
 
 ## 6. Snapshot, schema 1
 

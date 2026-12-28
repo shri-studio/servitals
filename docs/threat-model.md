@@ -92,7 +92,7 @@ script at all (`default-src 'none'`).
 
 ## Compromise and recovery
 
-**A node is compromised.** Revoke it (`servitals-ctl node rm <id>`) or rotate
+**A node is compromised.** Revoke it (`servitals-ctl node revoke <id>`) or rotate
 its secret. The attacker could only have sent that node's data.
 
 **A self-hosted hub is compromised.** The attacker has every node secret and
@@ -121,7 +121,7 @@ latest release.
 | session signing key | `servitals-ctl rotate session-key` | all sessions end |
 | VAPID keys | `servitals-ctl rotate vapid` | subscriptions removed; each device enables notifications again |
 | a channel's token | change it in the channels tab (or its `$SERVITALS_NOTIFY_…` variable) | the old one is replaced at once |
-| relay key | hosted UI, then `servitals-ctl relay set` | old key rejected at once |
+| relay key | hosted UI (hosted service, later; the self-hosted hub has no relay yet) | old key rejected at once |
 | hosted master key | operator runbook | re-encrypts stored secrets |
 
 Commands and details: [backup.md](backup.md).

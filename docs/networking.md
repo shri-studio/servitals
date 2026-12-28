@@ -55,7 +55,7 @@ Plain-HTTP hubs on a LAN keep using `join`.
 | server with no outbound internet except one allowed destination | allow outbound 443 to the hub hostname only |
 | server that reaches the internet through an HTTP proxy | `HTTPS_PROXY` in `agent.env` (and in `hub.env` for a hub that sends alerts); lower `WAIT_SECONDS` if the proxy drops idle connections |
 | many private servers in a closed network | run a self-hosted hub inside it (relaying chosen nodes to the hosted service comes later) |
-| phone notifications (Web Push, later) | the hub must be served over HTTPS (tunnel, Tailscale certificate, or reverse proxy) |
+| phone notifications (Web Push) | the hub must be served over HTTPS (tunnel, Tailscale certificate, or reverse proxy) |
 
 ### Same LAN
 
@@ -65,7 +65,10 @@ Nothing to set up. Use the address `servitals-ctl node add` prints, or put
 ### Tailscale or WireGuard
 
 Install Tailscale on the hub and the servers. Use the hub's Tailscale name
-or address: `http://hub.tailnet-name.ts.net:20002`. With
+or address: `http://hub.tailnet-name.ts.net:20002`. To log in and save
+settings under the `.ts.net` name, put it in `ALLOWED_HOSTS` (or
+`PUBLIC_URL`) in `hub.env`: the hub accepts those only under its own names,
+and a `.ts.net` name is not one by default (the Tailscale IP address is). With
 `tailscale cert` and a reverse proxy the hub can also serve HTTPS; plain
 HTTP inside the tailnet is already encrypted by WireGuard.
 
@@ -107,8 +110,8 @@ NO_PROXY=.internal.example
 `localhost,127.0.0.1,::1` to `NO_PROXY`, so the hub's own agent never uses
 the proxy.
 
-A hub that sends alerts (ntfy, webhooks) reads the same `HTTPS_PROXY`,
-`HTTP_PROXY` and `NO_PROXY` from `/etc/servitals/hub.env`. Only `http://`
+The hub's alert channels and Web Push use the same `HTTPS_PROXY`,
+`HTTP_PROXY` and `NO_PROXY`, read from `/etc/servitals/hub.env`. Only `http://`
 proxy URLs work; HTTPS goes through a `CONNECT` tunnel, so the proxy never
 sees the message and the destination's certificate is checked as usual.
 `NO_PROXY` takes host names, domain suffixes (`.example.com`), IPv4 CIDRs

@@ -67,6 +67,7 @@ cd servitals
 cp docker-compose.example.yml docker-compose.yml
 cp .env.example .env
 cp www/config.example.json www/config.json
+mkdir conf.d          # the compose file mounts it (config as code; may stay empty)
 ```
 
 In `.env` set `AUTH_USER` and `AUTH_PASS_HASH` (run
@@ -235,6 +236,8 @@ browser, without a key.
 | `PUBLIC_URL` | — | the dashboard's public address behind a proxy |
 | `ALLOWED_HOSTS` | — | more names the dashboard is opened under (PUBLIC_URL's, IP addresses, local names and a proxy on this host always work) |
 | `CTL_LAN_ONLY` | `1` | container controls for whitelisted (LAN) clients only |
+| `DOCKER_SOCK` | `/var/run/docker.sock` | the Docker socket the container buttons use |
+| `SITE_NAME` | `servitals` (Docker: `homeserver`) | the name on the login, blocked and `/link` approval pages |
 | `CONFD_DIR` | `/etc/servitals/conf.d` | config as code |
 | `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | — | the proxy for alert channels and Web Push |
 | `VAPID_SUBJECT` | `PUBLIC_URL` | who runs this hub, for Web Push |
@@ -246,11 +249,11 @@ browser, without a key.
 | --- | --- | --- |
 | `INTERVAL` | `60` | heartbeat in seconds; the hub wakes the agent sooner when someone looks |
 | `DISKS` | `auto` | every real disk and network filesystem, or a list such as `/,/srv,/mnt/backup` |
-| `NET_IFACE` | the first vnStat knows | the network panel's interface |
-| `COLLECT_*` | `1` | `0` turns a metric group off (MEM, CPU, PRESSURE, TEMP, DISKS, NET, DOCKER) |
+| `NET_IFACE` | the default route's interface, else the first vnStat knows | the network panel's interface |
+| `COLLECT_*` | `1` | `0` turns a metric group off (MEM, CPU, PRESSURE, TEMP, DISKS, NET, DOCKER, PROCESSES, UBUNTU, HARDWARE) |
 | `STAT_TIMEOUT` | `5` | seconds before a dead network share is given up |
 | `WAIT_SECONDS` | `55` | long-poll hold; lower it when a proxy cuts idle connections |
-| `HTTPS_PROXY`, `NO_PROXY` | — | a proxy to a remote hub |
+| `HTTPS_PROXY`, `http_proxy`, `NO_PROXY` | — | a proxy to a remote hub: `HTTPS_PROXY` for an `https://` hub, `http_proxy` (lower case only: curl ignores `HTTP_PROXY`) for an `http://` one |
 | `HUB_HEADERS`, `HUB_CA_FILE` | — | extra headers (Cloudflare Access) and a private CA for an HTTPS hub |
 
 ## Security
