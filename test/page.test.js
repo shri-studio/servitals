@@ -1975,7 +1975,7 @@ test("first run: settings closed without saving put back what was saved, after a
   const run = (changed, yes) => {
     const calls = [];
     const close = pageFn("closeSettings", { settingsSeq: 0, isOpen: () => true, settingsChanged: () => changed, restoreSettings: () => calls.push("restore"),
-      closeDialog: () => calls.push("closed"), confirmDialog: async (q, o) => { calls.push(o.yes); return yes; } });
+      closeDialog: () => calls.push("closed"), confirmDiscard: async () => { calls.push(tr("dlg.discard")); return yes; } });
     return close().then(() => calls);
   };
   assert.deepStrictEqual(await run(false), ["restore", "closed"], "nothing changed: no question");
@@ -1984,7 +1984,7 @@ test("first run: settings closed without saving put back what was saved, after a
   // the form against what it read when settings opened; cfg back as it was saved
   let cfg = { panels: { mem: false } };
   const lib = new Function("structuredClone", "applyConfig", "formSettings", "$",
-    `let cfg = arguments[4].cfg; ${["markSettingsSaved", "settingsChanged", "restoreSettings", "drawDirty"].map(pageSrc).join("\n")}
+    `let cfg = arguments[4].cfg, dirtyQueued = false; ${["markSettingsSaved", "settingsChanged", "restoreSettings", "drawDirty"].map(pageSrc).join("\n")}
      return { markSettingsSaved, settingsChanged, restoreSettings, get: () => cfg, set: (c) => { cfg = c; } };`);
   const marks = [];
   const el = (id) => ({ classList: { toggle: (c, on) => marks.push([id, c, on]) } });
@@ -1995,6 +1995,7 @@ test("first run: settings closed without saving put back what was saved, after a
   assert.strictEqual(s.settingsChanged(), true);
   s.restoreSettings();
   assert.deepStrictEqual(s.get(), { panels: { mem: false } }, "the panel stays hidden, as saved");
+  await null;   // the save bar is drawn once per event, after it
   assert.deepStrictEqual(marks.slice(0, 2), [["#cfg-dirty", "hidden", true], ["#cfg-save", "primary", false]]);
   // the backdrop and Escape go through closeSettings; the save bar follows every edit and stays in sight
   assert.match(JS, /\$\("#overlay"\)\.onclick = e => \{ if \(e\.target === \$\("#overlay"\)\) closeSettings\(\); \};/);
@@ -2013,7 +2014,7 @@ test("first run: closing alerts with a rule or channel not saved asks first; dis
   const run = (changed, yes) => {
     const calls = [];
     return pageFn("closeAlerts", { isOpen: () => true, alertsChanged: () => changed, forgetAlertEdits: () => calls.push("forget"),
-      closeDialog: () => calls.push("closed"), confirmDialog: async () => yes })().then(() => calls);
+      closeDialog: () => calls.push("closed"), confirmDiscard: async () => yes })().then(() => calls);
   };
   assert.deepStrictEqual(await run(false), ["closed"]);
   assert.deepStrictEqual(await run(true, false), []);

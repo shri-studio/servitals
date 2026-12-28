@@ -992,13 +992,16 @@ function renderMetrics(d) {
   $("[data-panel=hw]").classList.toggle("hidden", !hw || shown.hw === false);
 }
 
+// a toggle button: lit, and pressed for a screen reader
+function setPressed(el, on) { el.classList.toggle("on", on); el.setAttribute("aria-pressed", String(on)); }
+
 /* ------------------------------------------------------------------ network bars */
 let netData = null;
 let netView = "30d";            // "30d" | "24h"
 function renderNetBars() {
   const n = netData;
   if (!n) return;
-  $$(".nvtoggle").forEach(s => { s.classList.toggle("on", s.dataset.v === netView); s.setAttribute("aria-pressed", String(s.dataset.v === netView)); });
+  $$(".nvtoggle").forEach(s => setPressed(s, s.dataset.v === netView));
   // vnStat's fields, each optional: a bar without them is empty, not "undefined"
   const rows = ((netView === "24h" ? n.hours : n.days) || []).map(x => ({
     title: String(x.title ?? ""), label: String(x.label ?? ""), rx: Number(x.rx) || 0, tx: Number(x.tx) || 0 }));
@@ -1066,7 +1069,7 @@ function renderDocker() {
   $("#docker-note").textContent = tr("svc.up", { running: up.length, total: list.length })
     + (haveStats ? ` · ${fmtBytes(totMem)} · ${tr("svc.cpu", { pct: totCpu.toFixed(0) })}` : "")
     + (!isLocalView() ? " · " + tr("svc.hubOnly") : ctlAllowed ? "" : " · " + tr("svc.lanOnly"));
-  $$(".svsort").forEach(s => { s.classList.toggle("on", s.dataset.s === svcSort); s.setAttribute("aria-pressed", String(s.dataset.s === svcSort)); });
+  $$(".svsort").forEach(s => setPressed(s, s.dataset.s === svcSort));
   const ctl = ctlAllowed && isLocalView();
   $("#docker-list").classList.toggle("ctl", ctl);
   const openNames = new Set($$(".svc.open", $("#docker-list")).map(el => el.dataset.name));
@@ -1173,6 +1176,8 @@ function confirmDialog(msg, { title = tr("dlg.confirm"), note = "", yes = tr("dl
   openDialog("#confirm-overlay", y);
   return new Promise(res => { confirmResolve = res; });
 }
+// before a dialog with unsaved edits closes
+const confirmDiscard = () => confirmDialog(tr("dlg.discardQ"), { title: tr("dlg.discardTitle"), yes: tr("dlg.discard"), danger: true });
 function closeConfirm(v) {
   closeDialog("#confirm-overlay");
   const r = confirmResolve; confirmResolve = null;
@@ -1377,7 +1382,7 @@ let settingsSeq = 0;
 async function closeSettings() {
   settingsSeq++;
   if (!isOpen("#overlay")) return;
-  if (settingsChanged() && !await confirmDialog(tr("dlg.discardQ"), { title: tr("dlg.discardTitle"), yes: tr("dlg.discard"), danger: true })) return;
+  if (settingsChanged() && !await confirmDiscard()) return;
   restoreSettings();
   closeDialog("#overlay");
 }
@@ -1419,7 +1424,7 @@ function openAlerts() {
 async function closeAlerts() {
   if (!isOpen("#alerts-overlay")) return;
   if (typeof alertsChanged === "function" && alertsChanged()) {
-    if (!await confirmDialog(tr("dlg.discardQ"), { title: tr("dlg.discardTitle"), yes: tr("dlg.discard"), danger: true })) return;
+    if (!await confirmDiscard()) return;
     forgetAlertEdits();
   }
   closeDialog("#alerts-overlay");

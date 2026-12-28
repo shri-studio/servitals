@@ -129,9 +129,10 @@ const shown = (m, v) => (v === null || v === undefined || !inF(m) ? v : Math.rou
 const typed = (m, v) => (v === null || Number.isNaN(v) || !inF(m) ? v : Math.round((v - 32) * 50 / 9) / 10);
 const OP_SIGN = { ">=": "≥", "<=": "≤", "==": "=" };
 // what a metric's threshold can be (as the hub checks it), in the page's unit: min and max for its boxes
+const RANGE = { "disk.used": [0, 100], mem: [0, 100], cpu: [0, 100], temp: [-50, 150], failed_units: [0], security_updates: [0] };
 function rangeAttrs(m) {
-  const r = /^(disk\.used|mem|cpu)$/.test(m) ? [0, 100] : m === "temp" ? [shown(m, -50), shown(m, 150)] : /^(failed_units|security_updates)$/.test(m) ? [0, null] : null;
-  return r ? ` min="${r[0]}"` + (r[1] === null ? "" : ` max="${r[1]}"`) : "";
+  const r = RANGE[m];
+  return r ? ` min="${shown(m, r[0])}"` + (r.length > 1 ? ` max="${shown(m, r[1])}"` : "") : "";
 }
 
 // the saved file and the defaults, as rows
@@ -233,6 +234,7 @@ function errorRow(st, name) {
 // after a draw: the box the hub named, in the row it named, is marked until the next save (and gets
 // the focus on the draw that tells the refusal)
 function markError(st, host, name) {
+  if (!st.error) return;
   const row = $$(".rule", host)[errorRow(st, name)], f = st.error && st.error.field;
   const el = row && f && (row.querySelector(`[data-f="${f}"], [data-k="${f}"]`));
   if (!el) return;

@@ -212,11 +212,18 @@ function restoreSettings() {
   settingsSaved = null;
   applyConfig(JSON.stringify(cfg.weather) !== places);
 }
-// the save bar says when something is not saved yet
+// the save bar says when something is not saved yet; the edits of one event (a click, then its
+// change) are compared once
+let dirtyQueued = false;
 function drawDirty() {
-  const on = settingsChanged();
-  $("#cfg-dirty").classList.toggle("hidden", !on);
-  $("#cfg-save").classList.toggle("primary", on);
+  if (dirtyQueued) return;
+  dirtyQueued = true;
+  queueMicrotask(() => {
+    dirtyQueued = false;
+    const on = settingsChanged();
+    $("#cfg-dirty").classList.toggle("hidden", !on);
+    $("#cfg-save").classList.toggle("primary", on);
+  });
 }
 
 // the parts of a look, each with what this browser shows now; each can become everyone's default
@@ -489,7 +496,7 @@ async function saveSettings() {
   cfg = formSettings();
   // whoever turns kiosk on for everyone keeps the controls in this browser
   if (cfg.kiosk && !was && lsGet("kiosk") === null) lsSet("kiosk", "0");
-  markSettingsSaved();
+  settingsSaved = null;   // saved: closing has nothing to put back or ask about
   applyConfig();
   if (cfg.kiosk !== was || cfg.kioskSec !== wasSec) startKiosk();
   startLoop();
