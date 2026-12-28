@@ -305,6 +305,11 @@ function startLink(url, env) {
   code.catch(() => {});   // tests that expect no code never await it
   return { child, out, exited, code };
 }
+// the agent's output once it matches re: the code line and the warning after it can arrive apart
+async function outputFor(out, re, ms = 3000) {
+  for (const end = Date.now() + ms; !re.test(out.stdout) && Date.now() < end;) await new Promise((r) => setTimeout(r, 20));
+  return out.stdout;
+}
 async function decideOnPage(hub, code, action) {
   const cookie = cookieFrom(await login(hub.port));
   const body = formBody({ step: "decide", code, action, name: "linked-box", tags: "lab" });
@@ -324,7 +329,7 @@ test("link: shows a code, waits for approval, saves the credentials and pushes",
     const l = startLink(`http://127.0.0.1:${hub.port}/`, joinEnv({ CREDENTIALS_FILE: creds, AGENT_ENV: agentEnv, PATH: spy.PATH }));
     const code = await l.code;
     assert.match(l.out.stdout, new RegExp(`Open http://127\\.0\\.0\\.1:${hub.port}/link and enter: +${code}`));
-    assert.match(l.out.stdout, /Only enter this code on that site/);
+    assert.match(await outputFor(l.out, /Only enter this code on that site/), /Only enter this code on that site/);
     assert.ok(!fs.existsSync(creds), "nothing saved before approval");
     assert.match((await decideOnPage(hub, code, "approve")).body, /Linked &quot;linked-box&quot;/, "quotes in a dictionary string are escaped too");
     assert.strictEqual(await l.exited, 0, l.out.stdout + l.out.stderr);
