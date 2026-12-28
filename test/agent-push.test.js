@@ -5,23 +5,19 @@ const assert = require("node:assert");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const http = require("node:http");
-const os = require("node:os");
 const path = require("node:path");
 const { spawn, spawnSync, execFile } = require("node:child_process");
 const { startHub, request, login, cookieFrom, ctlPost } = require("./helpers/hub");
-// every temporary directory under one, removed when this file's tests end
-const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "sv-test-"));
-test.after(() => fs.rmSync(TMP, { recursive: true, force: true }));
+const { tmp } = require("./helpers/tmp");
 
 const AGENT = path.join(__dirname, "..", "agent", "collect.sh");
 const LIB = path.join(__dirname, "..", "agent", "lib");
 const SECRET = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const tmp = () => fs.mkdtempSync(path.join(TMP, "sv-push-"));
 
 function agentEnv(extra) {
   return { PATH: process.env.PATH, HOST_ROOT: "/", DISKS: "/", DOCKER_SOCK: "/nonexistent",
-           COLLECT_NET: "0", STATE_DIR: tmp(), ...extra };
+           COLLECT_NET: "0", STATE_DIR: tmp("sv-push-"), ...extra };
 }
 async function snapshotTs(hub, cookie) {
   const r = await request(hub.port, { path: "/data.json", headers: { cookie } });
@@ -56,7 +52,7 @@ test("bash HMAC matches the protocol vectors", () => {
 });
 
 test("credentials are parsed, never sourced", () => {
-  const dir = tmp();
+  const dir = tmp("sv-push-");
   const marker = path.join(dir, "pwned");
   const f = path.join(dir, "creds.env");
   fs.writeFileSync(f, `# local agent\r\nHUB_URL=http://127.0.0.1:1/\r\nNODE_ID=abcdefghijkl\r\n` +
@@ -96,7 +92,7 @@ test("a wrong secret fails with bad_signature and is never printed", async () =>
   try {
     const real = fs.readFileSync(path.join(hub.dataDir, "local-agent.env"), "utf8");
     const wrong = "cd".repeat(32);
-    const f = path.join(tmp(), "creds.env");
+    const f = path.join(tmp("sv-push-"), "creds.env");
     fs.writeFileSync(f, real.replace(/^NODE_SECRET=.*$/m, `NODE_SECRET=${wrong}`));
     const r = spawnSync("bash", [AGENT], { env: agentEnv({ ONCE: "1", CREDENTIALS_FILE: f }), encoding: "utf8", timeout: 30000 });
     const out = r.stdout + r.stderr;
@@ -115,7 +111,7 @@ test("a reply with a bad signature is refused", async () => {
     });
   });
   await new Promise((r) => srv.listen(0, "127.0.0.1", r));
-  const f = path.join(tmp(), "creds.env");
+  const f = path.join(tmp("sv-push-"), "creds.env");
   fs.writeFileSync(f, `HUB_URL=http://127.0.0.1:${srv.address().port}\nNODE_ID=abcdefghijkl\nNODE_SECRET=${SECRET}\n`);
   try {
     const result = await new Promise((resolve) => execFile("bash", [AGENT],
@@ -151,7 +147,7 @@ test("the hub wakes a running agent", { timeout: 60000 }, async () => {
 });
 
 test("the agent reconnects after a hub restart", { timeout: 90000 }, async () => {
-  const dir = tmp();
+  const dir = tmp("sv-push-");
   const a = await startHub({}, { dataDir: dir });
   const agent = startAgent(path.join(dir, "local-agent.env"));
   let b;
@@ -177,7 +173,7 @@ test("the agent reconnects after a hub restart", { timeout: 90000 }, async () =>
 });
 
 test("an agent that starts before its hub pushes within seconds once the hub is up, not an interval later", { timeout: 60000 }, async () => {
-  const dir = tmp();
+  const dir = tmp("sv-push-");
   const a = await startHub({}, { dataDir: dir });
   const port = a.port;
   await a.stop();   // the credentials exist; the hub is not up yet (a boot where the agent is first)
@@ -201,7 +197,7 @@ test("a push inside the hub's 5 s limit waits it out instead of failing", { time
   const hub = await startHub();
   try {
     const env = agentEnv({ ONCE: "1", CREDENTIALS_FILE: path.join(hub.dataDir, "local-agent.env") });
-    const run = () => spawnSync("bash", [AGENT], { env: { ...env, STATE_DIR: tmp() }, encoding: "utf8", timeout: 30000 });
+    const run = () => spawnSync("bash", [AGENT], { env: { ...env, STATE_DIR: tmp("sv-push-") }, encoding: "utf8", timeout: 30000 });
     assert.strictEqual(run().status, 0);
     const second = run();   // e.g. the agent restarted right after a push
     assert.strictEqual(second.status, 0, second.stdout + second.stderr);
@@ -211,7 +207,7 @@ test("a push inside the hub's 5 s limit waits it out instead of failing", { time
 
 test("HUB_HEADERS values never appear in a command line", async () => {
   const hub = await startHub();
-  const dir = tmp();
+  const dir = tmp("sv-push-");
   const wrap = path.join(dir, "curl");
   const log = path.join(dir, "argv.log");
   const real = spawnSync("bash", ["-c", "command -v curl"], { encoding: "utf8" }).stdout.trim();
@@ -240,10 +236,10 @@ test("after unknown_node the agent stops pushing for 10 minutes", async () => {
     });
   });
   await new Promise((r) => srv.listen(0, "127.0.0.1", r));
-  const dir = tmp();
+  const dir = tmp("sv-push-");
   const f = path.join(dir, "creds.env");
   fs.writeFileSync(f, `HUB_URL=http://127.0.0.1:${srv.address().port}\nNODE_ID=abcdefghijkl\nNODE_SECRET=${SECRET}\n`);
-  const state = tmp();
+  const state = tmp("sv-push-");
   const once = () => new Promise((resolve) => execFile("bash", [AGENT],
     { env: agentEnv({ ONCE: "1", CREDENTIALS_FILE: f, STATE_DIR: state }), timeout: 30000 },
     (e, stdout) => resolve({ code: e ? e.code : 0, stdout })));

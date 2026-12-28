@@ -4,12 +4,9 @@ const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("node:fs");
 const http = require("node:http");
-const os = require("node:os");
 const path = require("node:path");
 const { execFile } = require("node:child_process");
-// every temporary directory under one, removed when this file's tests end
-const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "sv-test-"));
-test.after(() => fs.rmSync(TMP, { recursive: true, force: true }));
+const { tmp } = require("./helpers/tmp");
 
 const LIB = path.join(__dirname, "..", "agent", "lib");
 const ID1 = "a".repeat(64);
@@ -39,7 +36,7 @@ async function fakeDocker(dir) {
 }
 
 test("containers from the API socket, memory and the CPU-time counter from the cgroup", async () => {
-  const dir = fs.mkdtempSync(path.join(TMP, "sv-dk-"));
+  const dir = tmp("sv-dk-");
   const host = path.join(dir, "host");
   const state = path.join(dir, "state");
   const cg = path.join(host, `sys/fs/cgroup/system.slice/docker-${ID1}.scope`);
@@ -63,7 +60,7 @@ test("containers from the API socket, memory and the CPU-time counter from the c
 });
 
 test("no Docker socket means an empty list", async () => {
-  const dir = fs.mkdtempSync(path.join(TMP, "sv-dk-"));
+  const dir = tmp("sv-dk-");
   assert.deepStrictEqual(await dockerJson(dir, dir, path.join(dir, "missing.sock")), []);
   fs.rmSync(dir, { recursive: true, force: true });
 });

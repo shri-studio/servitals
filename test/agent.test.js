@@ -3,15 +3,12 @@
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
-// every temporary directory under one, removed when this file's tests end
-const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "sv-test-"));
-test.after(() => fs.rmSync(TMP, { recursive: true, force: true }));
+const { tmp } = require("./helpers/tmp");
 
 test("ONCE=1 writes one snapshot of this host and exits", () => {
-  const dir = fs.mkdtempSync(path.join(TMP, "sv-agent-"));
+  const dir = tmp("sv-agent-");
   const out = path.join(dir, "data.json");
   const r = spawnSync("bash", [path.join(__dirname, "..", "agent", "collect.sh")], {
     env: { ...process.env, HOST_ROOT: "/", OUT_FILE: out, ONCE: "1", DISKS: "/", DOCKER_SOCK: "/nonexistent", STATE_DIR: dir },
@@ -30,7 +27,7 @@ test("ONCE=1 writes one snapshot of this host and exits", () => {
 });
 
 test("COLLECT_<GROUP>=0 turns a group off", () => {
-  const dir = fs.mkdtempSync(path.join(TMP, "sv-agent-"));
+  const dir = tmp("sv-agent-");
   const out = path.join(dir, "data.json");
   const r = spawnSync("bash", [path.join(__dirname, "..", "agent", "collect.sh")], {
     env: { ...process.env, HOST_ROOT: "/", OUT_FILE: out, STATE_DIR: dir, ONCE: "1", DISKS: "/",
@@ -55,7 +52,7 @@ test("COLLECT_<GROUP>=0 turns a group off", () => {
 });
 
 test("a group whose output is not JSON becomes null alone; the rest of the tick is kept", () => {
-  const dir = fs.mkdtempSync(path.join(TMP, "sv-agent-"));
+  const dir = tmp("sv-agent-");
   const agent = path.join(dir, "agent");
   fs.cpSync(path.join(__dirname, "..", "agent"), agent, { recursive: true });
   // sourced last, so these replace the real groups: output that starts like JSON but is not
@@ -80,13 +77,13 @@ test("a group whose output is not JSON becomes null alone; the rest of the tick 
 });
 
 test("a host that denies the cpu and memory files still reports what it can (a phone under Termux)", () => {
-  const root = fs.mkdtempSync(path.join(TMP, "sv-root-"));
+  const root = tmp("sv-root-");
   for (const [f, text] of Object.entries({ "etc/hostname": "phone\n", "proc/uptime": "100.0 50.0\n",
     "proc/1/mountinfo": "25 1 8:2 / / rw - ext4 /dev/root rw\n" })) {
     fs.mkdirSync(path.join(root, path.dirname(f)), { recursive: true });
     fs.writeFileSync(path.join(root, f), text);
   }
-  const dir = fs.mkdtempSync(path.join(TMP, "sv-agent-"));
+  const dir = tmp("sv-agent-");
   const out = path.join(dir, "data.json");
   const r = spawnSync("bash", [path.join(__dirname, "..", "agent", "collect.sh")], {
     env: { ...process.env, HOST_ROOT: root, OUT_FILE: out, STATE_DIR: dir, ONCE: "1", DISKS: "/", COLLECT_DOCKER: "0" },
@@ -102,15 +99,15 @@ test("a host that denies the cpu and memory files still reports what it can (a p
 });
 
 test("review: when the network interface goes away (renamed, unplugged), the next tick picks the new one", async () => {
-  const root = fs.mkdtempSync(path.join(TMP, "sv-root-"));
+  const root = tmp("sv-root-");
   const put = (f, text) => { fs.mkdirSync(path.join(root, path.dirname(f)), { recursive: true }); fs.writeFileSync(path.join(root, f), text); };
   const route = (iface) => `Iface\tDestination\tGateway\tFlags\n${iface}\t00000000\t0101A8C0\t0003\n`;
   put("etc/hostname", "box\n");
   put("proc/1/net/route", route("eth0"));
   put("sys/class/net/eth0/statistics/rx_bytes", "1\n");
-  const stub = fs.mkdtempSync(path.join(TMP, "sv-stub-"));
+  const stub = tmp("sv-stub-");
   fs.writeFileSync(path.join(stub, "vnstat"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
-  const dir = fs.mkdtempSync(path.join(TMP, "sv-agent-"));
+  const dir = tmp("sv-agent-");
   const out = path.join(dir, "data.json");
   const child = require("node:child_process").spawn("bash", [path.join(__dirname, "..", "agent", "collect.sh")], {
     env: { ...process.env, PATH: `${stub}:${process.env.PATH}`, HOST_ROOT: root, OUT_FILE: out, STATE_DIR: dir, INTERVAL: "3600",

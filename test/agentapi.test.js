@@ -3,13 +3,10 @@
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { startHub, request, login, cookieFrom, ctlPost, audits } = require("./helpers/hub");
 const { signRequest, signReply } = require("../hub/lib/agentsig");
-// every temporary directory under one, removed when this file's tests end
-const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "sv-test-"));
-test.after(() => fs.rmSync(TMP, { recursive: true, force: true }));
+const { tmp } = require("./helpers/tmp");
 
 const PUSH = "/api/v1/agent/push";
 const WAIT = "/api/v1/agent/wait";
@@ -140,7 +137,7 @@ test("refresh right after a push does not wake the agent; the wait times out wit
 });
 
 test("the latest snapshot and the local node survive a restart", async () => {
-  const dir = fs.mkdtempSync(path.join(TMP, "sv-api-"));
+  const dir = tmp("sv-api-");
   const a = await startHub({}, { dataDir: dir });
   const c = creds(a);
   try { assert.strictEqual((await signed(a, c, { body: snap({ host: { name: "kept" } }) })).status, 200); }
@@ -184,7 +181,7 @@ test("an address that keeps failing authentication is slowed down", async () => 
 });
 
 test("a captured push cannot be replayed after a hub restart", async () => {
-  const dir = fs.mkdtempSync(path.join(TMP, "sv-api-"));
+  const dir = tmp("sv-api-");
   const a = await startHub({}, { dataDir: dir });
   const c = creds(a);
   const body = snap();
@@ -253,7 +250,7 @@ test("a push with a bad optional group is stored without it, says what was dropp
 });
 
 test("history: a push becomes series the page can ask for, and they outlive a restart", async () => {
-  const dataDir = fs.mkdtempSync(path.join(TMP, "sv-hub-"));   // kept across the restart
+  const dataDir = tmp("sv-hub-");   // kept across the restart
   const hub = await startHub({}, { dataDir });
   const c = creds(hub);
   try {
@@ -288,7 +285,7 @@ test("history: a push becomes series the page can ask for, and they outlive a re
 });
 
 test("SIGTERM: a push still in flight is kept: history is written after pushes stop, not before", async () => {
-  const dataDir = fs.mkdtempSync(path.join(TMP, "sv-hub-"));
+  const dataDir = tmp("sv-hub-");
   const hub = await startHub({}, { dataDir });
   const c = creds(hub);
   try {
@@ -377,7 +374,7 @@ test("alerts: a mute runs for a time the hub counts from its own clock; until 0 
 });
 
 test("alert rules: the page reads and saves them; they apply at once, survive a restart, and a bad set is refused", async () => {
-  const dir = fs.mkdtempSync(path.join(TMP, "sv-api-"));
+  const dir = tmp("sv-api-");
   const a = await startHub({}, { dataDir: dir });
   const c = creds(a);
   let revBefore;
@@ -428,7 +425,7 @@ test("alert rules: the page reads and saves them; they apply at once, survive a 
 });
 
 test("alert rules: a rules file that cannot be read leaves the defaults, and says so", async () => {
-  const dir = fs.mkdtempSync(path.join(TMP, "sv-api-"));
+  const dir = tmp("sv-api-");
   fs.mkdirSync(path.join(dir, "alerts"), { recursive: true });
   fs.writeFileSync(path.join(dir, "alerts", "rules.json"), '{"rules":[{"id":"cpu","severity":"page"}]}');
   const h = await startHub({}, { dataDir: dir });
@@ -508,7 +505,7 @@ test("alert channels: saved from the page with secrets masked; an alert reaches 
 test("Web Push: a browser subscribes, gets a channel, receives an alert it can decrypt; a gone subscription is removed", async () => {
   const { decrypt, UA } = require("./helpers/push");
   const { execFileSync } = require("node:child_process");
-  const dir = fs.mkdtempSync(path.join(TMP, "sv-push-"));
+  const dir = tmp("sv-push-");
   execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-keyout", path.join(dir, "k"), "-out", path.join(dir, "c"),
     "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1"], { stdio: "ignore" });
   const got = [];

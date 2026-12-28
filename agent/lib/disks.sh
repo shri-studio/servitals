@@ -47,6 +47,7 @@ disk_entries() {  # $1 = DISKS list -> DISK_ENTRIES: each entry trimmed, in bash
 }
 
 btrfs_device() {  # $1 = a btrfs mount's source -> BTRFS_DEV: its kernel name, if /sys/fs/btrfs lists it
+  # (a btrfs on several devices: only the one its mount names, as disks[].device holds one)
   # (globs and read only: no fork). /dev/mapper/NAME (LUKS, LVM) is the dm-N whose dm/name is NAME.
   local k=${1#/dev/} f n
   BTRFS_DEV=""
