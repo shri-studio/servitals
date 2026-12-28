@@ -193,8 +193,8 @@ All notable changes to this project are documented here. The format follows
   and after a reboot, instead of a row of 0 % that read as idle cores.
 - The agent no longer fails every tick on a host with ~700 containers or
   hundreds of ZFS datasets: each group reached jq as one command-line
-  argument, and Linux takes at most 128 KiB in one. They now go through
-  files in the state directory.
+  argument, and Linux takes at most 128 KiB in one. A group that large now
+  goes through a file in the state directory.
 - A mount listed twice in an explicit `DISKS` list (`/srv,/srv`) is reported
   once, as `DISKS=auto` already did.
 - A refused save of the alert rules or channels is told in the page's own
