@@ -55,6 +55,38 @@ test("channels are checked: type, severity, topic, URL; a masked secret keeps it
   assert.throws(() => checkChannels({ channels: [ntfy({ id: "ch_new", config: { topic: "t", token: SECRET } })] }, { channels: [ntfy()] }), /token: type it again/);
 });
 
+test("a refusal the page has words for carries its code, the channel as the page names it, and the field", () => {
+  const coded = (input, old) => {
+    try { checkChannels(input, old); } catch (e) { return [e.code, e.at, e.field, e.message]; }
+    assert.fail("not refused");
+  };
+  assert.deepStrictEqual(coded({ channels: [ntfy({ config: {} })] }), ["needed", "phone", "topic", "phone: topic: needed"]);
+  assert.deepStrictEqual(coded({ channels: [ntfy({ id: "ch_new", config: { topic: "t", token: SECRET } })] }, { channels: [ntfy()] }).slice(0, 3),
+    ["retype", "phone", "token"]);
+  assert.deepStrictEqual(coded({ channels: [hook({ config: { url: "$SERVITALS_NOTIFY_HOOK" } })] }).slice(0, 3), ["envref", "pager", "url"]);
+  assert.deepStrictEqual(coded({ channels: [ntfy({ name: "" })] }).slice(0, 3), ["name", "channel 1", undefined]);
+  assert.deepStrictEqual(coded({ channels: [], digestAt: "7am" }), ["digest", undefined, undefined, "digest: a time as HH:MM"]);
+  assert.deepStrictEqual(coded({ channels: [ntfy({ min: "page" })] }).slice(0, 3), [undefined, undefined, undefined], "others: the words only");
+});
+
+test("a channels file changed by hand while the hub runs is read again when asked, before a save", () => {
+  const s = setup({ channels: [ntfy()] });
+  const rev = s.n.rev();
+  assert.strictEqual(s.n.reload(), false, "unchanged: nothing to read");
+  const f = path.join(s.dir, "channels.json");
+  fs.writeFileSync(f, JSON.stringify({ channels: [ntfy({ config: { topic: "sv-home", token: "$SERVITALS_NOTIFY_NTFY" } })] }));
+  assert.strictEqual(s.n.reload(), true);
+  assert.notStrictEqual(s.n.rev(), rev);
+  assert.strictEqual(s.n.view().channels[0].config.token, "$SERVITALS_NOTIFY_NTFY", "read as at start: a $SERVITALS_NOTIFY_ name stands");
+  assert.strictEqual(fs.statSync(f).mode & 0o777, 0o600, "tightened, as at start");
+  assert.strictEqual(s.n.reload(), false);
+  fs.writeFileSync(f, '{"channels":[{"id":"ch_x","type":"fax"}]}');
+  assert.strictEqual(s.n.reload(), true);
+  assert.match(s.n.view().ignored, /type/, "a file it cannot read: no channels, the page is told");
+  assert.deepStrictEqual(s.n.view().channels, []);
+  assert.strictEqual(s.logs.at(-1)[0], "alerts.channels_ignored");
+});
+
 test("an alert goes to each channel whose minimum it meets: ntfy as JSON with a bearer token, a webhook signed", async () => {
   const s = setup({ channels: [ntfy({ config: { topic: "sv-home", token: "$SERVITALS_NOTIFY_NTFY" } }), hook()] });
   s.n.onEvent(ev("firing", "warning"));

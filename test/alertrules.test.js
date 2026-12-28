@@ -55,6 +55,20 @@ test("what is refused, and why", () => {
   bad(Array.from({ length: 101 }, (_, i) => ({ id: "c_" + i })), /at most 100/);
 });
 
+test("a refusal the page has words for carries its code, the rule as the page names it, and stays in English", () => {
+  const coded = (rules) => {
+    try { checkRules({ rules }, { nodeIds: [A, B] }); } catch (e) { return [e.code, e.at, e.field, e.message]; }
+    assert.fail("not refused");
+  };
+  assert.deepStrictEqual(coded([{ id: "cpu", overrides: [{ node: "nodecccccccc", off: true }] }]),
+    ["server", "cpu", undefined, "cpu: override 1: no such server"]);
+  assert.deepStrictEqual(coded([{ id: "c_x", name: "my: rule", metric: "mem", op: ">=", threshold: "a" }]),
+    ["threshold", "my: rule", undefined, "my: rule: threshold: a number"]);
+  assert.deepStrictEqual(coded([{ id: "memory", overrides: [{ tag: "a", threshold: 1 }, { tag: "a", off: true }] }]).slice(0, 2), ["twice", "memory"]);
+  assert.deepStrictEqual(coded([{ id: "disk_full", threshold: 80 }]).slice(0, 2), ["clear", "disk_full"]);
+  assert.deepStrictEqual(coded([{ id: "cpu", severity: "page" }]).slice(0, 3), [undefined, undefined, undefined], "others: the words only");
+});
+
 test("built for the engine: every default rule with its changes, minutes in milliseconds, then one's own", () => {
   const saved = ok([{ id: "memory", threshold: 80, for: 3 }, { id: "c_ups", name: "ups", metric: "temp", op: ">=", threshold: 60, severity: "critical", scope: { tag: "lab" } }]);
   const built = buildRules({ rules: saved });

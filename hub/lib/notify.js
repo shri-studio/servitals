@@ -24,10 +24,11 @@
  * after a restart (the one under way may go twice). The digest is emptied at its time even
  * when no channel is on (the events stay in the alert log).
  *   createNotifier({ dir, outbound, now, log, sleep, env }) → { onEvent(e), tick(), test(id),
- *     setConfig(input), rev(), view(), flush() }
+ *     setConfig(input), reload(), rev(), view(), flush() }
+ *   reload(): channels.json read again if it changed on disk since (true); a save checks first
  *   rev(): the saved config's revision (fileRev), new at each save; the
  *     page sends it back with a save so the hub can refuse one made from a stale copy
- *   checkChannels(input, old, { file }) → the clean config, or throws an Error naming the
+ *   checkChannels(input, old, { file }) → the clean config, or throws a Refused naming the
  *     channel; file: read from channels.json, where any $SERVITALS_NOTIFY_ name may stand
  */
 const crypto = require("crypto");
@@ -38,7 +39,7 @@ const { tr } = require("./i18n");
 const childProcess = require("child_process");
 const smtp = require("./smtp");
 const { SEVERITY: SEV, isObj } = require("./alerts");
-const { fileRev } = require("./alertrules");
+const { fileRev, Refused } = require("./alertrules");
 
 const rank = (s) => (SEV.includes(s) ? SEV.indexOf(s) : 2);
 const SECRET = "********";
@@ -240,22 +241,22 @@ function fieldError(f, v) {
 }
 
 function checkChannels(input, old = { channels: [] }, { file = false } = {}) {
-  if (!isObj(input) || !Array.isArray(input.channels)) throw new Error("channels: a list");
-  if (input.channels.length > 20) throw new Error("channels: at most 20");
+  if (!isObj(input) || !Array.isArray(input.channels)) throw new Refused("channels: a list");
+  if (input.channels.length > 20) throw new Refused("channels: at most 20");
   const ids = new Set();
   const channels = input.channels.map((ch, i) => {
     let at = `channel ${i + 1}`;
-    if (!isObj(ch)) throw new Error(`${at}: not a channel`);
+    if (!isObj(ch)) throw new Refused(`${at}: not a channel`);
     if (typeof ch.name === "string" && ch.name.trim()) at = ch.name.trim().slice(0, 60);
-    if (typeof ch.id !== "string" || !/^ch_[a-z0-9]{1,16}$/.test(ch.id)) throw new Error(`${at}: id: ch_ and up to 16 letters or digits`);
-    if (ids.has(ch.id)) throw new Error(`${at}: listed twice`);
+    if (typeof ch.id !== "string" || !/^ch_[a-z0-9]{1,16}$/.test(ch.id)) throw new Refused(`${at}: id: ch_ and up to 16 letters or digits`);
+    if (ids.has(ch.id)) throw new Refused(`${at}: listed twice`);
     ids.add(ch.id);
     const ad = ADAPTERS[ch.type];
-    if (!ad) throw new Error(`${at}: type: one of ${Object.keys(ADAPTERS).join(", ")}`);
-    if (typeof ch.name !== "string" || !ch.name.trim() || ch.name.length > 60 || /[\u0000-\u001f\u007f]/.test(ch.name)) throw new Error(`${at}: name: 1 to 60 characters`);
-    if (!SEV.includes(ch.min)) throw new Error(`${at}: min: one of ${SEV.join(", ")}`);
-    if (typeof ch.on !== "boolean") throw new Error(`${at}: on: true or false`);
-    if (ch.digest !== undefined && typeof ch.digest !== "boolean") throw new Error(`${at}: digest: true or false`);
+    if (!ad) throw new Refused(`${at}: type: one of ${Object.keys(ADAPTERS).join(", ")}`);
+    if (typeof ch.name !== "string" || !ch.name.trim() || ch.name.length > 60 || /[\u0000-\u001f\u007f]/.test(ch.name)) throw new Refused(`${at}: name: 1 to 60 characters`, "name", at);
+    if (!SEV.includes(ch.min)) throw new Refused(`${at}: min: one of ${SEV.join(", ")}`);
+    if (typeof ch.on !== "boolean") throw new Refused(`${at}: on: true or false`);
+    if (ch.digest !== undefined && typeof ch.digest !== "boolean") throw new Refused(`${at}: digest: true or false`);
     const cfg = isObj(ch.config) ? ch.config : {};
     const was = (old.channels || []).find((x) => x.id === ch.id && x.type === ch.type);
     const config = {};
@@ -271,34 +272,34 @@ function checkChannels(input, old = { channels: [] }, { file = false } = {}) {
       // a saved secret goes only where it went: the address changed, and it must be typed
       // again; so does a masked password in a URL whose rest changed
       if ((f.secret && cfg[k] === SECRET && (moved || v === SECRET)) || (f.url && passHidden(v) && v !== (was && was.config[k])))
-        throw new Error(`${at}: ${k}: type it again`);
+        throw new Refused(`${at}: ${k}: type it again`, "retype", at, k);
       if (v === undefined || v === "") {
-        if (!f.optional) throw new Error(`${at}: ${k}: needed`);
+        if (!f.optional) throw new Refused(`${at}: ${k}: needed`, "needed", at, k);
         continue;
       }
-      if (typeof v !== "string" || v.length > 2048 || /[\u0000-\u001f\u007f]/.test(v)) throw new Error(`${at}: ${k}: text up to 2048 characters`);
-      if (v.startsWith("$") && !ENVREF.test(v)) throw new Error(`${at}: ${k}: only $SERVITALS_NOTIFY_ names are read from the environment`);
+      if (typeof v !== "string" || v.length > 2048 || /[\u0000-\u001f\u007f]/.test(v)) throw new Refused(`${at}: ${k}: text up to 2048 characters`, "long", at, k);
+      if (v.startsWith("$") && !ENVREF.test(v)) throw new Refused(`${at}: ${k}: only $SERVITALS_NOTIFY_ names are read from the environment`);
       // from the page, a name only as this channel had it, sending where it sent
       if (!file && ENVREF.test(v) && (moved || !was || v !== was.config[k]))
-        throw new Error(`${at}: ${k}: set a $SERVITALS_NOTIFY_ name in channels.json by hand, or type the value`);
+        throw new Refused(`${at}: ${k}: set a $SERVITALS_NOTIFY_ name in channels.json by hand, or type the value`, "envref", at, k);
       if (!ENVREF.test(v)) {
         const bad = fieldError(f, v);
-        if (bad) throw new Error(`${at}: ${k}: ${bad}`);
+        if (bad) throw new Refused(`${at}: ${k}: ${bad}`);
       }
       config[k] = v;
     }
     const wrong = ad.check ? ad.check(config, (k) => ENVREF.test(config[k] || "")) : "";
-    if (wrong) throw new Error(`${at}: ${wrong}`);
+    if (wrong) throw new Refused(`${at}: ${wrong}`);
     return { id: ch.id, type: ch.type, name: ch.name.trim(), min: ch.min, on: ch.on, ...(ch.digest === false ? { digest: false } : {}), config };
   });
   let quiet = null;
   if (input.quiet !== undefined && input.quiet !== null) {
     const q = input.quiet;
-    if (!isObj(q) || !TIME.test(q.from) || !TIME.test(q.to) || q.from === q.to) throw new Error("quiet hours: from and to as HH:MM, not the same");
+    if (!isObj(q) || !TIME.test(q.from) || !TIME.test(q.to) || q.from === q.to) throw new Refused("quiet hours: from and to as HH:MM, not the same", "quiet");
     quiet = { from: q.from, to: q.to };
   }
   const digestAt = input.digestAt === undefined ? "07:00" : input.digestAt;
-  if (!TIME.test(digestAt)) throw new Error("digest: a time as HH:MM");
+  if (!TIME.test(digestAt)) throw new Refused("digest: a time as HH:MM", "digest");
   return { channels, quiet, digestAt };
 }
 
@@ -333,13 +334,18 @@ function createNotifier({ dir, outbound, now = Date.now, log = { info() {}, warn
                           execFile = childProcess.execFile, sendMail = smtp.sendMail, push = null } = {}) {
   fs.mkdirSync(dir, { recursive: true });
   const cfgFile = path.join(dir, "channels.json"), stFile = path.join(dir, "notify-state.json");
-  let cfg = { channels: [], quiet: null, digestAt: "07:00" };
-  // a file it cannot read: no channels, the page is told, and the next save keeps it aside
-  let ignored = "";
-  try { cfg = checkChannels(JSON.parse(fs.readFileSync(cfgFile, "utf8")), undefined, { file: true }); }
-  catch (e) { if (e.code !== "ENOENT") { ignored = e.message; log.warn("alerts.channels_ignored", { error: e.message }); } }
+  let cfg, ignored, revision;
+  // channels.json as it is now: at start, and when it was edited by hand since. A file it
+  // cannot read: no channels, the page is told, and the next save keeps it aside
+  function load() {
+    cfg = { channels: [], quiet: null, digestAt: "07:00" };
+    ignored = "";
+    try { cfg = checkChannels(JSON.parse(fs.readFileSync(cfgFile, "utf8")), undefined, { file: true }); }
+    catch (e) { if (e.code !== "ENOENT") { ignored = e.message; log.warn("alerts.channels_ignored", { error: e.message }); } }
+    revision = fileRev(cfgFile);
+  }
+  load();
   // the files hold tokens: only the hub reads them, also when an older build or a hand made them
-  let revision = fileRev(cfgFile);
   for (const f of [cfgFile, stFile]) { try { fs.chmodSync(f, 0o600); } catch (_) { /* not there yet */ } }
   let st = { held: [], digest: [], digestDay: null };
   try {
@@ -478,6 +484,12 @@ function createNotifier({ dir, outbound, now = Date.now, log = { info() {}, warn
     keepQueues();
   }
   restore();
+  // a new config in place: what waited while the file could not be read goes to its channels,
+  // and a channel gone takes its status with it
+  function applied(wasIgnored) {
+    if (wasIgnored && !ignored) restore();
+    for (const id of Object.keys(status)) if (!cfg.channels.some((c) => c.id === id)) delete status[id];
+  }
   // what held events come to: per alert, its last event; none for one that fired and
   // ended inside the window (the alert log only). A kept event of an alert that fired
   // inside says so (inside), so a trimmed hold still knows it.
@@ -555,6 +567,7 @@ function createNotifier({ dir, outbound, now = Date.now, log = { info() {}, warn
     },
     // the first browser that subscribes gets a Web Push channel (warning and up), if none
     ensureWebPush(name) {
+      this.reload();
       if (cfg.channels.some((c) => c.type === "webpush")) return false;
       this.setConfig({ ...cfg, channels: [...cfg.channels, { id: "ch_webpush", type: "webpush", name, min: "warning", on: true, config: {} }] });
       return true;
@@ -563,10 +576,21 @@ function createNotifier({ dir, outbound, now = Date.now, log = { info() {}, warn
       const clean = checkChannels(input, cfg);
       if (ignored) { try { fs.renameSync(cfgFile, `${cfgFile}.ignored-${now()}`); } catch (_) { /* gone meanwhile */ } }
       writeFileAtomic(cfgFile, JSON.stringify(clean, null, 2) + "\n", 0o600);
+      const was = ignored;
       cfg = clean;
-      if (ignored) { ignored = ""; restore(); }   // what waited while the file could not be read, for the channels saved now
+      ignored = "";
       revision = fileRev(cfgFile);
-      for (const id of Object.keys(status)) if (!cfg.channels.some((c) => c.id === id)) delete status[id];
+      applied(was);
+    },
+    // channels.json edited by hand since it was read: read again as at start (true), so a
+    // save from the page does not overwrite the edit
+    reload() {
+      if (fileRev(cfgFile) === revision) return false;
+      const was = ignored;
+      load();
+      try { fs.chmodSync(cfgFile, 0o600); } catch (_) { /* removed by hand */ }
+      applied(was);
+      return true;
     },
     rev: () => revision,
     // for the page: secrets shown as ********, and a URL's password (sent back unchanged,

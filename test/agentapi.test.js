@@ -472,6 +472,38 @@ test("alert rules: a server revoked after it was named stays savable; a new name
   }, { CTL_LAN_ONLY: "0" });
 });
 
+test("alerts: a rules or channels file changed by hand while the hub runs is read again; a save from the copy before gets 409", async () => {
+  await withHub(async (hub) => {
+    const cookie = cookieFrom(await login(hub.port));
+    const get = async (p) => JSON.parse((await request(hub.port, { path: p, headers: { cookie } })).body);
+    const save = (p, b) => ctlPost(hub.port, cookie, p, JSON.stringify(b));
+    const ch = { id: "ch_w", type: "webhook", name: "hook", min: "warning", on: true, config: { url: "https://hooks.test/a" } };
+    for (const [p, file, first, byHand, later] of [
+      ["/__ctl/alerts/rules", "rules.json", { rules: [{ id: "memory", threshold: 80 }] }, { rules: [{ id: "cpu", off: true }] },
+        (r) => ({ rules: [...r.saved.rules, { id: "memory", threshold: 70 }] })],
+      ["/__ctl/alerts/channels", "channels.json", { channels: [ch] }, { channels: [{ ...ch, config: { url: "$SERVITALS_NOTIFY_HOOK" } }] },
+        (r) => ({ channels: r.channels, quiet: { from: "23:00", to: "07:00" } })],
+    ]) {
+      assert.strictEqual((await save(p, first)).status, 200);
+      const old = (await get(p)).rev;
+      const f = path.join(hub.dataDir, "alerts", file);
+      const edit = JSON.stringify(byHand, null, 2) + "\n";
+      fs.writeFileSync(f, edit);
+      const stale = await save(p, { ...first, rev: old });
+      assert.strictEqual(stale.status, 409, file + ": a save from before the hand edit is refused");
+      assert.strictEqual(JSON.parse(stale.body).error, "changed since it was loaded");
+      assert.strictEqual(fs.readFileSync(f, "utf8"), edit, file + ": the hand edit survives");
+      const now = await get(p);
+      assert.notStrictEqual(now.rev, old);
+      assert.strictEqual(JSON.parse(stale.body).rev, now.rev);
+      assert.deepStrictEqual(file === "rules.json" ? now.saved : { channels: now.channels.map((c) => c.config.url) },
+        file === "rules.json" ? byHand : { channels: ["$SERVITALS_NOTIFY_HOOK"] }, file + ": the page gets the hand edit after a reload");
+      assert.strictEqual((await save(p, { ...later(now), rev: now.rev })).status, 200, file + ": after a reload the save works");
+      assert.match(fs.readFileSync(f, "utf8"), file === "rules.json" ? /"cpu"/ : /\$SERVITALS_NOTIFY_HOOK/, file + ": and keeps what was edited by hand");
+    }
+  }, { CTL_LAN_ONLY: "0" });
+});
+
 test("alert channels: saved from the page with secrets masked; an alert reaches a webhook; send test answers", async () => {
   const got = [];
   const dest = require("node:http").createServer((req, res) => {

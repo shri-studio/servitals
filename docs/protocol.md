@@ -330,7 +330,8 @@ made from the file's inode, time and size, so it tells nothing of a secret. A PO
 hub refuses it with `409 {"error":"changed since it was loaded","rev":"<the current one>"}`
 and keeps what is saved. The page then says so and offers to load the current version; it
 never sends its edits again over the other save. A POST without `rev` (an older page, a
-script) is saved as before. A saved POST answers `{"ok":true,"rev":"<the new one>"}`.
+script) is saved as before. A file edited by hand since the hub read it is read again
+first, and the POST, with `rev` or without, gets the same 409. A saved POST answers `{"ok":true,"rev":"<the new one>"}`.
 A POST the hub refuses answers `400 {"error"}` in the hub's words; for the common
 mistakes it also gives `code` (`name`, `threshold`, `for`, `clear`, `server`, `twice`,
 `needed`, `retype`, `envref`, `long`, `quiet`, `digest`), `at` (the rule or channel, as `error`

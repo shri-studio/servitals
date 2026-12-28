@@ -186,6 +186,9 @@ All notable changes to this project are documented here. The format follows
   text box.
 
 ### Fixed
+- An alert rules or channels file edited by hand while the hub runs is no
+  longer overwritten by the next save from the page: the hub reads it again
+  and the page is told it changed since it was loaded.
 - The agent no longer fails a tick on a host with ~700 containers or hundreds
   of ZFS datasets (a group over the 128 KiB a command-line argument holds now
   goes through a file), nor when one source cannot be read (`/proc/stat` on
