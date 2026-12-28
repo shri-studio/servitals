@@ -312,6 +312,14 @@ All notable changes to this project are documented here. The format follows
 - Web Push keys are always 32 bytes; one key pair in 256 lost a leading zero
   byte, which the hub refused at its next start, turning push off. Such a
   file still loads.
+- Fixed: a backup, which runs as root, could copy a file from outside the
+  state directory into the archive (`/etc/shadow`, say) when the hub's user
+  named a directory with a newline next to a link; a restore then gave it to
+  the hub's user. Names are now read NUL-separated, a name with control
+  characters is skipped with a warning, and each file is copied only when the
+  file opened is where its name says, inside the state directory, with no
+  link on the way. A restore refuses a backup holding such a name, and checks
+  each member's whole name, spaces included.
 
 ## [0.1.0] - 2026-09-26
 

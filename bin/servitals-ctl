@@ -391,8 +391,9 @@ keep_newest() {  # n path...
   local n=$1
   shift
   [ -e "$1" ] || return 0
-  find "$@" -maxdepth 0 \( -type f -o -type d \) -printf '%T@ %p\n' | sort -rn | tail -n +$((n + 1)) | cut -d' ' -f2- |
-    while IFS= read -r old; do rm -rf -- "$old"; done
+  # NUL-separated: a newline in a name is not a second name to remove
+  find "$@" -maxdepth 0 \( -type f -o -type d \) -printf '%T@ %p\0' | sort -zrn | tail -zn +$((n + 1)) | cut -zd' ' -f2- |
+    while IFS= read -r -d '' old; do rm -rf -- "$old"; done
 }
 
 # ---- backups (spec 17): one private tar of the hub's state and /etc/servitals
@@ -441,6 +442,36 @@ backups_dir() {
   fi
 }
 
+# the state directory's files and directories into $1. The hub's user owns it and
+# names its files: root (the daily unit reads any file) must read nothing outside it.
+# Names come NUL-separated (a newline in one is not a second name), a name with
+# control characters is skipped, and each file is opened once and copied through
+# that open file only when it is where its name says, inside the state directory:
+# a link in any part of the path, planted before or during the copy, is never read
+copy_state_tree() {  # dest
+  local real p fd
+  real=$(realpath -e -- "$DATA_DIR") || die "no hub state in $DATA_DIR"
+  while IFS= read -r -d '' p; do
+    p=${p#./}
+    if [[ $p == *[[:cntrl:]]* ]]; then
+      echo "servitals-ctl: skipped ${p//[[:cntrl:]]/?}: its name holds control characters" >&2
+      continue
+    fi
+    if [ -d "$DATA_DIR/$p" ] && [ ! -L "$DATA_DIR/$p" ]; then mkdir -p -- "$1/$p"; continue; fi
+    [ -f "$DATA_DIR/$p" ] && [ ! -L "$DATA_DIR/$p" ] || continue
+    # in braces: a 2> on exec itself would stay for the rest of the script
+    { exec {fd}< "$DATA_DIR/$p"; } 2>/dev/null || { [ ! -e "$DATA_DIR/$p" ] || die "could not copy $p"; continue; }
+    # /proc/self/fd/N is the open file itself, whatever its name points at by now
+    if [ "$(readlink "/proc/self/fd/$fd")" != "$real/$p" ] || [ ! -f "/proc/self/fd/$fd" ]; then
+      exec {fd}<&-
+      echo "servitals-ctl: skipped $p: it is not a file inside $DATA_DIR" >&2
+      continue
+    fi
+    cp --preserve=mode,timestamps -- "/proc/self/fd/$fd" "$1/$p" || { exec {fd}<&-; die "could not copy $p"; }
+    exec {fd}<&-
+  done < <(cd "$DATA_DIR" && find . -mindepth 1 -path ./backups -prune -o -name '*.tmp' -o -name '*[[:cntrl:]]*' -prune -print0 -o \( -type d -o -type f \) -print0)
+}
+
 cmd_backup() {
   local encrypt=0 auto=0 out="" pass confd
   case "${1:-}" in
@@ -480,14 +511,7 @@ cmd_backup() {
   # the hub's temp files; a file the hub renames away meanwhile is simply not in it.
   # (cp, not tar -x: under the unit's filters tar -x on newer releases cannot create files
   # in subdirectories, openat2 is refused with ENOSYS)
-  (cd "$DATA_DIR" && find . -mindepth 1 -path ./backups -prune -o -name '*.tmp' -o -print) |
-    while IFS= read -r p; do
-      if [ -d "$DATA_DIR/$p" ] && [ ! -L "$DATA_DIR/$p" ]; then mkdir -p "$BACKUP_DIR/state/$p"
-      elif [ -f "$DATA_DIR/$p" ] && [ ! -L "$DATA_DIR/$p" ]; then
-        cp --preserve=mode,timestamps "$DATA_DIR/$p" "$BACKUP_DIR/state/$p" 2>/dev/null ||
-          [ ! -e "$DATA_DIR/$p" ] || die "could not copy $p"
-      fi
-    done
+  copy_state_tree "$BACKUP_DIR/state"
   if [ -r "$ETC_DIR/hub.env" ]; then cp --preserve=mode,timestamps "$ETC_DIR/hub.env" "$BACKUP_DIR/etc/"; fi
   confd=$(confd_dir)
   if [ -d "$confd" ]; then cp -rp "$confd/." "$BACKUP_DIR/etc/conf.d"; fi
@@ -517,12 +541,17 @@ cmd_backup() {
 # and no set-id or sticky bits: restore runs as root
 check_members() {  # archive.tar.gz
   local line kind mode name
+  # names one per line, as tar quotes them (a newline is \n, a backslash \\): a name with
+  # a space is checked whole, and one with control characters, which a backup never holds, refused
+  while IFS= read -r name; do
+    [[ ${name//\\\\/} != *\\* ]] || die "refused: $name: its name holds control characters"
+    case "/$name/" in */../*|//*) die "refused: $name leaves the backup" ;; esac
+  done < <(tar --quoting-style=escape -tzf "$1" 2>/dev/null || true)   # the listing below says it is broken
   while IFS= read -r line; do
     mode=${line%% *}; kind=${mode:0:1}; name=${line##* }
     case "$kind" in -|d) ;; *) die "refused: $name is not a plain file or directory" ;; esac
-    [[ $mode == *[sStT]* ]] && die "refused: $name has special permission bits"
-    case "/$name/" in */../*|//*) die "refused: $name leaves the backup" ;; esac
-  done < <(tar -tvzf "$1" 2>/dev/null || echo "? broken")
+    [[ $mode != *[sStT]* ]] || die "refused: $name has special permission bits"
+  done < <(tar --quoting-style=escape -tvzf "$1" 2>/dev/null || echo "? broken")
 }
 
 cmd_restore() {

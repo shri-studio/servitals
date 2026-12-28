@@ -14,6 +14,12 @@
 The file is created mode 0600: whoever reads it can pose as any of your
 servers and try to crack the admin password. Keep it like a key.
 
+Only plain files and directories inside the state directory go in: a link,
+or anything reached through one, never does, and a name holding a control
+character (a newline, say) is skipped with a warning. The hub's user owns
+that directory, and the backup runs as root. A restore refuses a backup
+holding such a name.
+
 ```bash
 sudo servitals-ctl backup /root/servitals-$(date +%F).tar.gz
 sudo servitals-ctl backup --encrypt /mnt/usb/servitals.tar.gz.enc   # asks for a passphrase

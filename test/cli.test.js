@@ -767,6 +767,44 @@ test("review: daily backups follow no link the hub's user planted at backups (ro
   assert.strictEqual(fs.statSync(path.join(h.state, "backups")).mode & 0o777, 0o700, "made when missing");
 });
 
+test("review: a backup reads nothing outside the state directory, whatever the hub's user names its files", () => {
+  const h = hubFiles();
+  // root reads what the hub's user cannot: a canary outside, reachable through a link
+  const canary = tmp();
+  fs.mkdirSync(path.join(canary, "etc"));
+  fs.writeFileSync(path.join(canary, "etc", "shadow"), "CANARY-OUTSIDE\n");
+  fs.symlinkSync(canary, path.join(h.state, "lnk"));
+  // a name with a newline: read by lines it was "./a" and "lnk/etc/shadow"
+  fs.mkdirSync(path.join(h.state, "a\nlnk", "etc"), { recursive: true });
+  fs.writeFileSync(path.join(h.state, "a\nlnk", "etc", "shadow"), "decoy\n");
+  fs.mkdirSync(path.join(h.state, "sub dir"));
+  fs.writeFileSync(path.join(h.state, "sub dir", "a b.json"), "{\"spaces\":1}\n");
+  const out = path.join(tmp(), "hub.tar.gz");
+  const r = run("servitals-ctl", ["backup", out], h.env);
+  assert.strictEqual(r.status, 0, r.stderr);
+  const all = spawnSync("tar", ["-xzOf", out], { encoding: "utf8" }).stdout;
+  assert.ok(!all.includes("CANARY-OUTSIDE"), "nothing outside the state directory is in the backup");
+  assert.match(r.stderr, /skipped .*control characters/);
+  assert.ok(!all.includes("decoy"), "nor a name with control characters");
+  const names = list(out).stdout.split("\n");
+  assert.ok(!names.some((n) => n.includes("lnk")), names.join("|"));
+  // and the rest goes back as it was
+  fs.rmSync(path.join(h.state, "sub dir"), { recursive: true });
+  const back = run("servitals-ctl", ["restore", out], h.env);
+  assert.strictEqual(back.status, 0, back.stderr);
+  assert.strictEqual(fs.readFileSync(path.join(h.state, "sub dir", "a b.json"), "utf8"), "{\"spaces\":1}\n");
+  assert.strictEqual(fs.readFileSync(path.join(h.state, "nodes.json"), "utf8"), '{"a":1}\n');
+  assert.strictEqual(fs.readFileSync(path.join(canary, "etc", "shadow"), "utf8"), "CANARY-OUTSIDE\n");
+});
+
+test("review: restore refuses a backup holding a name with control characters", () => {
+  const h = hubFiles();
+  const r = run("servitals-ctl", ["restore", craftedBackup([["state/a\nb", null]])], h.env);
+  assert.strictEqual(r.status, 1, r.stderr);
+  assert.match(r.stderr, /refused: .*control characters/);
+  assert.ok(!fs.existsSync(h.calls), "the hub was not stopped");
+});
+
 // a backup archive made by hand from a list of [path, content | {link}] entries
 function craftedBackup(entries, manifest = { format: 1, version: "0.0.1" }) {
   const d = tmp();
