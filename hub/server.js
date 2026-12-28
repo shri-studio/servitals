@@ -36,7 +36,7 @@ const { createHistory, seriesOf, keeps } = require("./lib/history");
 const { createAlerts, isObj } = require("./lib/alerts");
 const alertRules = require("./lib/alertrules");
 const { createOutbound } = require("./lib/proxy");
-const { createNotifier, newRev } = require("./lib/notify");
+const { createNotifier } = require("./lib/notify");
 const webpush = require("./lib/webpush");
 const fleet = require("./lib/fleet");
 const { createAdminStore, USER_RE } = require("./lib/admin");
@@ -262,10 +262,10 @@ const notifier = createNotifier({ dir: path.join(DATA, "alerts"), outbound, log,
 // the alert rules the person set (spec 8.1); a file that cannot be read leaves the defaults
 const RULES_F = path.join(DATA, "alerts", "rules.json");
 let savedRules = { rules: [] };
-let rulesRev = newRev();
+let rulesRev = alertRules.newRev();   // changes at each save: a save sent with an older one is refused
 // a save of the rules or the channels made from a stale copy: one with a revision, not the current one
 const STALE = "changed since it was loaded";
-const isStale = (body, rev) => body !== null && typeof body === "object" && "rev" in body && body.rev !== rev;   // changes at each save: a save sent with an older one is refused
+const isStale = (body, rev) => isObj(body) && "rev" in body && body.rev !== rev;
 let rulesIgnored = "";   // why rules.json was not read: told to the page; the next save keeps the file aside
 try { savedRules = alertRules.checkRules(JSON.parse(fs.readFileSync(RULES_F, "utf8")), { nodeIds: null }); }
 catch (e) { if (e.code !== "ENOENT") { rulesIgnored = e.message || String(e); log.warn("alerts.rules_ignored", { error: rulesIgnored }); } }
@@ -892,7 +892,7 @@ async function handle(req, res) {
       const was = byId(savedRules), is = byId(clean);
       const changed = [...new Set([...was.keys(), ...is.keys()])].filter((k) => was.get(k) !== is.get(k)).sort();
       savedRules = clean;
-      rulesRev = newRev();
+      rulesRev = alertRules.newRev();
       alerts.setRules(alertRules.buildRules(clean));
       log.audit("alert.rules_saved", { ip, rules: clean.rules.length, changed });
       return json(200, { ok: true, rev: rulesRev });

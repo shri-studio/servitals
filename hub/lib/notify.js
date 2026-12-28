@@ -33,6 +33,7 @@ const { tr } = require("./i18n");
 const childProcess = require("child_process");
 const smtp = require("./smtp");
 const { SEVERITY: SEV, isObj } = require("./alerts");
+const { newRev } = require("./alertrules");
 
 const rank = (s) => (SEV.includes(s) ? SEV.indexOf(s) : 2);
 const SECRET = "********";
@@ -310,8 +311,6 @@ function alertMessage(e) {
 }
 
 /* ------------------------------------------------------------------ the notifier */
-// a saved file's revision: random, so it tells nothing of what the file holds (its secrets)
-const newRev = () => crypto.randomBytes(6).toString("hex");
 function createNotifier({ dir, outbound, now = Date.now, log = { info() {}, warn() {} }, sleep = (ms) => new Promise((r) => setTimeout(r, ms)).then(() => {}), env = process.env,
                           execFile = childProcess.execFile, sendMail = smtp.sendMail, push = null } = {}) {
   fs.mkdirSync(dir, { recursive: true });
@@ -559,4 +558,4 @@ function createNotifier({ dir, outbound, now = Date.now, log = { info() {}, warn
   };
 }
 
-module.exports = { createNotifier, checkChannels, newRev, ADAPTERS, SECRET };
+module.exports = { createNotifier, checkChannels, ADAPTERS, SECRET };
