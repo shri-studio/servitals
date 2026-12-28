@@ -113,7 +113,9 @@ the proxy.
 The hub's alert channels and Web Push use the same `HTTPS_PROXY`,
 `HTTP_PROXY` and `NO_PROXY`, read from `/etc/servitals/hub.env`. Only `http://`
 proxy URLs work; HTTPS goes through a `CONNECT` tunnel, so the proxy never
-sees the message and the destination's certificate is checked as usual.
+sees the message and the destination's certificate is checked as usual; an
+`http://` destination goes through `HTTP_PROXY` in plain text, so the proxy
+reads that alert whole, with any token in it.
 `NO_PROXY` takes host names, domain suffixes (`.example.com`), IPv4 CIDRs
 (`10.0.0.0/8`), IPv6 addresses and `*`; `localhost` is always direct. The
 hub's log names the proxy host at start, never its credentials. Email goes
