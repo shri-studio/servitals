@@ -24,7 +24,7 @@ const { originAllowed, hostCheck, requestIsHttps, parseHostNames } = require("./
 const { VERSION } = require("./lib/version");
 const { createStatic } = require("./lib/static");
 const { tr } = require("./lib/i18n");
-const { writeFileAtomic } = require("./lib/fsutil");
+const { writeFileAtomic, createOnce } = require("./lib/fsutil");
 const { buildId, buildTransform } = require("./lib/build");
 const { pipeline } = require("node:stream");
 const { readText, readJson, closeIf413 } = require("./lib/body");
@@ -129,14 +129,11 @@ const FAILS_F = path.join(DATA, "fails.json");
 const SECRET_F = path.join(DATA, "secret");
 
 /* ---------- state files ---------- */
-if (!fs.existsSync(SECRET_F)) fs.writeFileSync(SECRET_F, crypto.randomBytes(32).toString("hex"), { mode: 0o600 });
-if (!fs.existsSync(BANS_F))  fs.writeFileSync(BANS_F, "{}\n");
-if (!fs.existsSync(FAILS_F)) fs.writeFileSync(FAILS_F, "{}\n");
-if (!fs.existsSync(WL_F)) {
-  fs.writeFileSync(WL_F,
-    "# one IP or CIDR per line. edited live, no restart needed.\n" +
-    SEED_WHITELIST.join("\n") + "\n");
-}
+// first start: created only where nothing is (a planted link is never followed)
+createOnce(SECRET_F, crypto.randomBytes(32).toString("hex"), 0o600);
+createOnce(BANS_F, "{}\n");
+createOnce(FAILS_F, "{}\n");
+createOnce(WL_F, "# one IP or CIDR per line. edited live, no restart needed.\n" + SEED_WHITELIST.join("\n") + "\n");
 const SECRET = fs.readFileSync(SECRET_F, "utf8").trim();
 
 // config.json used to live in www/ (Docker install); copy it to the state dir once

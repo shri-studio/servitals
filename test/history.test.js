@@ -238,3 +238,12 @@ test("a query reads the points it answers with, not the whole file", () => {
   assert.deepStrictEqual(pts(r)[0], [60, 60, 60]);
   assert.ok(bytes <= 32 + 60 * 12, `${bytes} bytes read for an hour`);
 });
+
+test("a new series file is never written through a link planted at its temp name", () => {
+  const d = dir(), c = clock(), h = createHistory(d, { now: c.now });
+  c.at(0); h.add("nodeaaaaaaaa", { cpu: 10 }); h.flush();           // the node's directory exists now
+  const nd = path.join(d, "nodeaaaaaaaa"), target = path.join(d, "target");
+  fs.symlinkSync(target, path.join(nd, "mem.ring.tmp"));
+  c.at(1); h.add("nodeaaaaaaaa", { cpu: 10, mem: 40 }); c.at(2); h.add("nodeaaaaaaaa", { cpu: 10, mem: 40 }); h.flush();
+  assert.strictEqual(fs.existsSync(target), false, "nothing written through the link");
+});

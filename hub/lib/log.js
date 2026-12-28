@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 "use strict";
+const { appendNoFollow } = require("./fsutil");
 /*
  * Leveled logger. One event per line: logfmt by default, JSON on request.
  * Under systemd (journal: true) each line starts with an sd-daemon priority
@@ -57,7 +58,7 @@ function createLogger({
       if (size > 0 && size + Buffer.byteLength(line) > auditMaxBytes) {
         fs.renameSync(auditFile, auditFile + ".1");
       }
-      fs.appendFileSync(auditFile, line, { mode: 0o600 });
+      appendNoFollow(auditFile, line, 0o600);
     } catch (e) {
       emit("error", "log.audit_failed", { error: e.message });
     }

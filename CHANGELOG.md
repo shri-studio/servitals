@@ -528,9 +528,10 @@ All notable changes to this project are documented here. The format follows
   the download late still get it.
 
 ### Security
-- The hub's atomic writes (nodes, admin login, state files) use a random temp
-  name created exclusively, so a link planted in the state directory can
-  never redirect a write made as root.
+- The hub never writes through a link planted in its state directory: atomic
+  writes (nodes, admin login, state, history files) use a random temp name
+  created exclusively, first-start files are created only where nothing is,
+  and the audit and alert logs and history rings are opened with O_NOFOLLOW.
 - DNS rebinding from a browser on the hub's own host: a request under an
   outside name passes the name check only because a proxy on this host (a
   tunnel) may have sent it, and then the address in its `X-Forwarded-For` is

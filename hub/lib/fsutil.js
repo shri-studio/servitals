@@ -17,4 +17,14 @@ function writeFileAtomic(file, data, mode = 0o644) {
   }
 }
 
-module.exports = { writeFileAtomic };
+// create a file only if nothing is there (wx: a planted link, even a dangling one, is left alone)
+function createOnce(file, data, mode = 0o644) {
+  try { fs.writeFileSync(file, data, { mode, flag: "wx" }); }
+  catch (e) { if (e.code !== "EEXIST") throw e; }
+}
+
+// append without following a link at the name (O_NOFOLLOW)
+const APPEND = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_APPEND | fs.constants.O_NOFOLLOW;
+const appendNoFollow = (file, data, mode = 0o644) => fs.appendFileSync(file, data, { mode, flag: APPEND });
+
+module.exports = { writeFileAtomic, createOnce, appendNoFollow, NOFOLLOW: fs.constants.O_NOFOLLOW };

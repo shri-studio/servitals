@@ -18,6 +18,7 @@
  *   seriesOf(view) → { name: number } for the series a snapshot's view gives
  */
 const fs = require("fs");
+const { writeFileAtomic, NOFOLLOW } = require("./fsutil");
 const path = require("path");
 const crypto = require("crypto");
 
@@ -102,9 +103,8 @@ function createHistory(dir, { now = Date.now, log = null, maxSeries = MAX_SERIES
     buf.write("SVH1", 0, "latin1"); buf.writeUInt8(shape.tiers, 4); buf.writeUInt8(shape.fields, 5);
     for (let t = 0; t < 3; t++) buf.writeInt32LE(-1, 8 + 4 * t);
     new Float32Array(buf.buffer, buf.byteOffset + HEADER, (size - HEADER) / 4).fill(NaN);
-    if (hashed(path.basename(file))) fs.writeFileSync(file.slice(0, -5) + ".name", JSON.stringify(name));
-    fs.writeFileSync(file + ".tmp", buf);
-    fs.renameSync(file + ".tmp", file);
+    if (hashed(path.basename(file))) writeFileAtomic(file.slice(0, -5) + ".name", JSON.stringify(name));
+    writeFileAtomic(file, buf);   // a random, exclusive temp name: a planted link is never followed
   }
   // a file this module wrote, whole: the magic, its shape and its size (buf: at least its header)
   const headerOk = (buf, shape, size) => size === offsets(shape).size && buf.length >= HEADER && buf.toString("latin1", 0, 4) === "SVH1"
@@ -189,11 +189,11 @@ function createHistory(dir, { now = Date.now, log = null, maxSeries = MAX_SERIES
     fs.mkdirSync(nodeDir(node), { recursive: true });
     const file = path.join(nodeDir(node), fileOf(name)), shape = shapeOf(name), off = offsets(shape);
     if (!fs.existsSync(file)) create(file, shape, name);
-    let fd = fs.openSync(file, "r+");
+    let fd = fs.openSync(file, fs.constants.O_RDWR | NOFOLLOW);   // never write through a link
     try {
       // a torn or foreign file (a crash while it was made, a full disk) is made again
       let hdr = header(fd, shape);
-      if (!hdr) { fs.closeSync(fd); create(file, shape, name); fd = fs.openSync(file, "r+"); hdr = header(fd, shape); }
+      if (!hdr) { fs.closeSync(fd); create(file, shape, name); fd = fs.openSync(file, fs.constants.O_RDWR | NOFOLLOW); hdr = header(fd, shape); }
       namesOf(node).files.add(path.basename(file));
       seedPrior(fd, shape, off, hdr, cur);
       put(fd, shape, off, hdr, 0, minute, pointOf(cur));

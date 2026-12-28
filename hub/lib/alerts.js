@@ -17,7 +17,7 @@
  */
 const fs = require("fs");
 const path = require("path");
-const { writeFileAtomic } = require("./fsutil");
+const { writeFileAtomic, appendNoFollow } = require("./fsutil");
 const { status } = require("./fleet");
 const { cutMount } = require("./snapshot");
 
@@ -121,7 +121,7 @@ function createAlerts(dir, { now = Date.now, onEvent = () => {}, warn = () => {}
   function log(e) {
     events.push(e);
     try {
-      fs.appendFileSync(logFile, JSON.stringify(e) + "\n");
+      appendNoFollow(logFile, JSON.stringify(e) + "\n");
       if (events.length > LOG_MAX + 100) {
         events = events.slice(-LOG_MAX);
         writeFileAtomic(logFile, events.map((x) => JSON.stringify(x)).join("\n") + "\n");

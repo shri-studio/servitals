@@ -105,3 +105,22 @@ test("writeFileAtomic never writes through a link planted at its temp name, even
   assert.strictEqual(fs2.readFileSync(file, "utf8"), "secret\n");
   assert.strictEqual(fs2.statSync(file).mode & 0o777, 0o600);
 });
+
+test("first-start files and appended logs never follow a link planted at their name", async () => {
+  const fs2 = require("node:fs"), path2 = require("node:path");
+  const { createOnce, appendNoFollow } = require("../hub/lib/fsutil");
+  const d = tmp("sv-nofollow-"), target = path2.join(d, "target");
+  fs2.symlinkSync(target, path2.join(d, "bans.json"));
+  createOnce(path2.join(d, "bans.json"), "{}\n");
+  assert.strictEqual(fs2.existsSync(target), false, "createOnce left the link alone");
+  fs2.symlinkSync(target, path2.join(d, "audit.log"));
+  assert.throws(() => appendNoFollow(path2.join(d, "audit.log"), "x\n"), (e) => e.code === "ELOOP");
+  assert.strictEqual(fs2.existsSync(target), false, "the append refused the link");
+  // the hub itself, started over a state dir with planted links
+  const { startHub } = require("./helpers/hub");
+  const dataDir = tmp("sv-nofollow-hub-");
+  for (const f of ["bans.json", "fails.json", "whitelist.txt"]) fs2.symlinkSync(path2.join(dataDir, "t-" + f), path2.join(dataDir, f));
+  const hub = await startHub({}, { dataDir }).catch(() => null);
+  if (hub) await hub.stop();
+  for (const f of ["bans.json", "fails.json", "whitelist.txt"]) assert.strictEqual(fs2.existsSync(path2.join(dataDir, "t-" + f)), false, f);
+});
