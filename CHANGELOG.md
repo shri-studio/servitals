@@ -182,6 +182,11 @@ All notable changes to this project are documented here. The format follows
   muted the rule and ignored the server.
 - An email channel with a login and a password from `$SERVITALS_NOTIFY_*` is
   refused with `security: none` to another host, as a typed password is.
+- `servitals-ctl restore` gives the hub's own agent the restored credentials
+  only when that agent reports to this hub (a localhost address, or the local
+  node of the hub before the restore); one that reports to another hub keeps
+  its file. `restore --etc` puts conf.d where the restored `hub.env` reads it
+  (`CONFD_DIR`), not where the one it replaces did.
 - `servitals-ctl whitelist` no longer joins the new address to the last line
   of a whitelist that ends without a newline.
 - The agent's per-core CPU usage is null, like the total, on the first tick

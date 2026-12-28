@@ -590,7 +590,7 @@ cmd_restore() {
   fi
   # the state is in place: whatever fails now, the hub starts again and the admin is told
   if [ "$with_etc" = 1 ]; then restore_etc "$RESTORE_DIR/x/etc" "$keep/etc" || etc_failed=1; fi
-  restore_local_agent || true
+  restore_local_agent "$keep" || true
   [ "$stopped" = 1 ] || hub_start || die "restored $in, but the hub did not start again: journalctl -u servitals"
   [ -z "$etc_failed" ] || die "restored the state from $in, but not all of /etc/servitals; the files before it are in $keep/etc"
   echo "restored $in (made by servitals $made)$([ "$with_etc" = 1 ] && echo ", with /etc/servitals")"
@@ -618,7 +618,6 @@ hub_start() {  # and true only when it runs
 # Called in an || list, where set -e is off: every step says when it fails
 restore_etc() {  # from keep
   local confd
-  confd=$(confd_dir)
   install -d -m 700 "$2" || return 1
   if [ -f "$1/hub.env" ]; then
     # the admin's password hash: it keeps the current file's mode and owner
@@ -629,6 +628,8 @@ restore_etc() {  # from keep
       install -m 600 "$1/hub.env" "$ETC_DIR/hub.env" || return 1
     fi
   fi
+  # where the restored hub.env reads conf.d from (CONFD_DIR), so only now
+  confd=$(confd_dir)
   if [ -d "$1/conf.d" ]; then
     if [ -d "$confd" ]; then mv "$confd" "$2/conf.d" || return 1; fi
     install -d -m 755 "$confd" && cp -R "$1/conf.d/." "$confd/" || return 1
@@ -637,12 +638,20 @@ restore_etc() {  # from keep
 
 
 # the hub's own agent must hold the restored hub's credentials for its node
-# (after a reinstall or a rotation its file names another node or secret)
-restore_local_agent() {
-  local local_env="$DATA_DIR/local-agent.env" creds="$ETC_DIR/agent-credentials.env" id secret
+# (after a reinstall or a rotation its file names another node or secret). Only
+# the hub's own: an agent here that reports to another hub keeps its credentials.
+# It is ours when it reports to this host (the address postrm checks too) or its
+# node is the local node of the hub before the restore (state kept in $1)
+restore_local_agent() {  # kept-state-dir
+  local local_env="$DATA_DIR/local-agent.env" creds="$ETC_DIR/agent-credentials.env" id secret cur
   [ -f "$local_env" ] && [ -f "$creds" ] && [ ! -L "$creds" ] || return 0
   id=$(sed -n 's/^NODE_ID=//p' "$local_env"); secret=$(sed -n 's/^NODE_SECRET=//p' "$local_env")
   [[ $id =~ ^[a-z2-7]{12}$ && $secret =~ ^[0-9a-f]{64}$ ]] || return 0
+  if ! grep -Eq '^HUB_URL=https?://(127\.0\.0\.1|localhost|\[::1\])(:[0-9]+)?/?$' "$creds"; then
+    cur=$(env_get "$creds" NODE_ID)
+    [[ $cur =~ ^[a-z2-7]{12}$ ]] && [ -f "$1/nodes.json" ] && [ ! -L "$1/nodes.json" ] &&
+      jq -e --arg id "$cur" '.[$id].local == true' "$1/nodes.json" >/dev/null 2>&1 || return 0
+  fi
   if ! env_has "$creds" "NODE_ID=$id" || ! env_has "$creds" "NODE_SECRET=$secret"; then
     env_set "$creds" NODE_ID "$id" NODE_SECRET "$secret"
     "${SYSTEMCTL:-systemctl}" try-restart servitals-agent.service >/dev/null 2>&1 || true

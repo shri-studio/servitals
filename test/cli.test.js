@@ -824,6 +824,41 @@ test("review: after a restore the hub's own agent gets the restored credentials"
   assert.match(fs.readFileSync(h.calls, "utf8"), /^try-restart servitals-agent\.service$/m);
 });
 
+test("review: a restore leaves alone an agent that reports to another hub", () => {
+  const h = hubFiles();
+  fs.writeFileSync(path.join(h.state, "local-agent.env"), `HUB_URL=http://127.0.0.1:20002\nNODE_ID=restoredid23\nNODE_SECRET=${"cd".repeat(32)}\n`);
+  const out = path.join(tmp(), "hub.tar.gz");
+  assert.strictEqual(run("servitals-ctl", ["backup", out], h.env).status, 0);
+  const other = `HUB_URL=https://hub.example.net\nNODE_ID=othernodeid2\nNODE_SECRET=${"ef".repeat(32)}\n`;
+  fs.writeFileSync(path.join(h.etc, "agent-credentials.env"), other, { mode: 0o600 });
+  const r = run("servitals-ctl", ["restore", out], h.env);
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.strictEqual(fs.readFileSync(path.join(h.etc, "agent-credentials.env"), "utf8"), other);
+  assert.doesNotMatch(fs.readFileSync(h.calls, "utf8"), /servitals-agent/);
+  // one that names this hub by its public address still follows: its node was the local one
+  fs.writeFileSync(path.join(h.state, "nodes.json"), '{"freshnodeid2":{"name":"here","local":true}}\n', { mode: 0o600 });
+  fs.writeFileSync(path.join(h.etc, "agent-credentials.env"), `HUB_URL=https://hub.example.net\nNODE_ID=freshnodeid2\nNODE_SECRET=${"ef".repeat(32)}\n`, { mode: 0o600 });
+  assert.strictEqual(run("servitals-ctl", ["restore", out], h.env).status, 0);
+  assert.match(fs.readFileSync(path.join(h.etc, "agent-credentials.env"), "utf8"), /^NODE_ID=restoredid23$/m);
+});
+
+test("review: restore --etc puts conf.d where the restored hub.env says (CONFD_DIR), not the current one", () => {
+  const h = hubFiles();
+  const a = path.join(h.etc, "conf-a"), b = path.join(h.etc, "conf-b");
+  fs.mkdirSync(a); fs.mkdirSync(b);
+  fs.writeFileSync(path.join(a, "10-a.json"), '{"settings":{"title":"a"}}');
+  fs.writeFileSync(path.join(h.etc, "hub.env"), `PORT=20002\nCONFD_DIR=${a}\n`);
+  const out = path.join(tmp(), "hub.tar.gz");
+  assert.strictEqual(run("servitals-ctl", ["backup", out], h.env).status, 0);
+  fs.writeFileSync(path.join(h.etc, "hub.env"), `PORT=20002\nCONFD_DIR=${b}\n`);
+  fs.writeFileSync(path.join(b, "20-b.json"), '{"settings":{"title":"b"}}');
+  fs.rmSync(path.join(a, "10-a.json"));
+  const r = run("servitals-ctl", ["restore", "--etc", out], h.env);
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.deepStrictEqual(fs.readdirSync(a), ["10-a.json"], "the backup's conf.d, where its hub.env reads it");
+  assert.deepStrictEqual(fs.readdirSync(b), ["20-b.json"], "the other directory is not replaced");
+});
+
 test("review: daily backups skip the hub's temp files and never prune an admin's own files", () => {
   const h = hubFiles();
   fs.writeFileSync(path.join(h.state, "replay.json.123.tmp"), "half");
