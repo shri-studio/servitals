@@ -14,7 +14,9 @@ const path = require("path");
 
 const MAX_BYTES = 256 * 1024;
 const CHECK_EVERY_MS = 2000;
-const PANELS = ["mem", "cpu", "temp", "storage", "network", "docker", "clocks", "weather"];
+// the panels and fleet card numbers the page offers (www/js/app.js DEFAULTS.panels, CARD_KEYS; test/confd.test.js keeps them in step)
+const PANELS = ["mem", "cpu", "temp", "hist", "storage", "network", "docker", "procs", "system", "hw", "clocks", "weather"];
+const CARDS = ["cpu", "mem", "temp", "disk", "containers", "iowait", "updates", "battery"];
 const { NODE_ID, NAME, TAG } = require("./nodes");
 
 class Invalid extends Error {}
@@ -59,7 +61,7 @@ const SETTINGS = {
   }),
   fleet: table(["sort", "group", "card", "pinned", "hidden"], {
     sort: oneOf(["name", "status", "cpu", "mem", "temp", "disk"]), group: bool,
-    card: listOf(["cpu", "mem", "temp", "disk", "containers"]), pinned: strings, hidden: strings,
+    card: listOf(CARDS), pinned: strings, hidden: strings,
   }),
   panels: table(PANELS, bool),
   panelSize: table(PANELS, oneOf(["normal", "wide", "full"])),

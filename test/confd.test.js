@@ -35,7 +35,7 @@ test("a file with any mistake is skipped whole and says where", () => {
     ["[1]", /an object with "settings" and\/or "nodes"/],
     [{ setting: {} }, /unknown key "setting"/],
     [{ settings: { units: { temp: "k" } } }, /settings\.units\.temp: one of c, f/],
-    [{ settings: { fleet: { card: ["cpu", "gpu"] } } }, /settings\.fleet\.card: a list of cpu, mem, temp, disk, containers/],
+    [{ settings: { fleet: { card: ["cpu", "gpu"] } } }, /settings\.fleet\.card: a list of cpu, mem, temp, disk, containers, iowait, updates, battery/],
     [{ settings: { refreshSec: 2 } }, /settings\.refreshSec: a number from 5 to 900/],
     [{ settings: { title: "x".repeat(65) } }, /settings\.title: 1-64 characters/],
     [{ settings: { style: "Bad Style" } }, /settings\.style: a style name/],
@@ -112,3 +112,19 @@ test("an editor's lock file or a broken link does not drop the other files, and 
   assert.match(c.files[1].error, /could not read/);
 });
 
+
+test("conf.d takes every panel and fleet card number the page offers; the README names them all", () => {
+  const app = fs.readFileSync(path.join(__dirname, "..", "www", "js", "app.js"), "utf8");
+  const panels = [...(/^\s+panels: \{([^}]*)\}/m.exec(app)[1]).matchAll(/(\w+):/g)].map((m) => m[1]);
+  const cards = JSON.parse(/^const CARD_KEYS = (\[[^\]]*\]);/m.exec(app)[1]);
+  assert.ok(panels.includes("hist") && cards.includes("battery"), "the page's lists were found");
+  const settings = { panels: Object.fromEntries(panels.map((p) => [p, false])),
+    panelSize: Object.fromEntries(panels.map((p) => [p, "full"])), panelOrder: panels };
+  for (let i = 0; i < cards.length; i += 4) {
+    const c = readConfd(dir({ "10-a.json": { settings: { ...settings, fleet: { card: cards.slice(i, i + 4) } } } }));
+    assert.deepStrictEqual(c.files.map((f) => [f.ok, f.error]), [[true, undefined]]);
+  }
+  const readme = fs.readFileSync(path.join(__dirname, "..", "packaging", "etc", "conf.d", "README"), "utf8").replace(/\s+/g, " ");
+  assert.ok(readme.includes(`fleet.card any of ${cards.join(" ")};`), "README card list");
+  assert.ok(readme.includes(`panel names ${panels.join(" ")},`), "README panel list");
+});
