@@ -25,7 +25,7 @@ function certFor(ip) {
 const CERT = certFor("127.0.0.1");
 
 // an SMTP server: offers STARTTLS (unless implicit), AUTH as asked; records what it saw
-function smtpServer({ implicit = false, starttls = true, auth = "PLAIN LOGIN", login = ["u", "p"], rcptCode = 250, inject = "", doubleMail = false, split = false } = {}) {
+function smtpServer({ implicit = false, starttls = true, auth = "PLAIN LOGIN", login = ["u", "p"], rcptCode = 250, inject = "", doubleMail = false, split = false, drop = "" } = {}) {
   const seen = { lines: [], data: "", tls: false, auth: null };
   const serve = (sock, secure, greet = true) => {
     let buf = "", inData = false, step = null;
@@ -41,6 +41,8 @@ function smtpServer({ implicit = false, starttls = true, auth = "PLAIN LOGIN", l
         const line = buf.slice(0, i);
         buf = buf.slice(i + 2);
         if (inData) {
+          // drop: the connection closed during DATA, before the message ends or before its reply
+          if (drop === "body" || (drop === "dot" && line === ".")) { sock.destroy(); return; }
           if (line === ".") { inData = false; say("250 queued"); } else seen.data += line + "\n";
           continue;
         }
@@ -164,4 +166,16 @@ test("root@localhost and an apostrophe are addresses; QUIT is answered before th
     await new Promise((r) => setTimeout(r, 100));
     assert.ok(s.seen.lines.includes("QUIT"), "QUIT reached the server");
   } finally { s.srv.close(); }
+});
+
+test("a connection closed during DATA, mid-message or before the reply to its end, is an error at once, never a sent message", async () => {
+  for (const drop of ["body", "dot"]) {
+    const s = await smtpServer({ starttls: false, drop });
+    try {
+      const t0 = Date.now();
+      await assert.rejects(sendMail({ ...base, port: s.port, security: "none", timeoutMs: 20000 }), { code: "ECONNRESET" }, drop);
+      assert.ok(Date.now() - t0 < 5000, `${drop}: not left to the timeout`);
+      assert.ok(s.seen.lines.includes("DATA"), drop);
+    } finally { s.srv.close(); }
+  }
 });

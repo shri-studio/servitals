@@ -504,3 +504,63 @@ test("sends waiting or under way survive a restart: kept in notify-state.json, s
   const n2 = t.make(); await n2.flush();
   assert.strictEqual(t.sent.length, 1);
 });
+
+const MATRIX = { id: "ch_m", type: "matrix", name: "room", min: "info", on: true, config: { server: "https://m.test", room: "!r:m.test", token: "t" } };
+
+test("Matrix: every message has its own transaction id, alerts and tests alike, also within one millisecond and after a restart", async () => {
+  const s = setup({ channels: [MATRIX] });
+  for (let i = 0; i < 5; i++) s.n.onEvent(ev("firing", "warning", { rule: "r" + i }));   // the clock stands still
+  await s.n.flush();
+  await s.n.test("ch_m");
+  const again = s.make();
+  again.onEvent(ev("firing", "warning", { rule: "after" }));
+  await again.flush();
+  const txns = s.sent.map((r) => r.url.split("/").pop());
+  assert.strictEqual(txns.length, 7);
+  assert.strictEqual(new Set(txns).size, 7, "no two the same: a reused id is a message the room drops");
+  for (const t of txns) assert.match(t, /^[A-Za-z0-9]+$/, "safe in a URL path as it is");
+});
+
+test("a channel id saved again with another type is a new channel: its secrets must be typed, the old type's settings are not kept", () => {
+  const was = { channels: [ntfy({ id: "ch_x" })] };
+  const gotify = (token) => ({ id: "ch_x", type: "gotify", name: "phone", min: "warning", on: true, config: { server: "https://g.test", token, topic: "sv-home" } });
+  assert.throws(() => checkChannels({ channels: [gotify(SECRET)] }, was), /phone: token: type it again/, "ntfy's token never goes to gotify");
+  assert.deepStrictEqual(checkChannels({ channels: [gotify("gtk")] }, was).channels[0].config, { server: "https://g.test", token: "gtk" },
+    "only gotify's fields");
+  const s = setup({ channels: [ntfy({ id: "ch_x" })] });
+  s.n.setConfig({ channels: [gotify("gtk")] });
+  s.n.onEvent(ev("firing", "warning"));
+  return s.n.flush().then(() => assert.deepStrictEqual(s.sent.map((r) => r.url), ["https://g.test/message"]));
+});
+
+test("adding a channel keeps the saved ones as they were (their secrets sent back masked); the new one needs its secrets typed", () => {
+  const s = setup({ channels: [ntfy()] });
+  const page = s.n.view().channels;
+  assert.strictEqual(page[0].config.token, SECRET);
+  assert.throws(() => s.n.setConfig({ channels: [...page, hook({ config: { url: "https://hooks.test/new", secret: SECRET } })] }), /pager: secret: type it again/);
+  assert.deepStrictEqual(s.n.view().channels.map((c) => c.id), ["ch_n"], "a refused save changes nothing");
+  s.n.setConfig({ channels: [...page, hook()] });
+  const saved = JSON.parse(fs.readFileSync(path.join(s.dir, fs.readdirSync(s.dir).find((f) => /channels/.test(f))), "utf8"));
+  assert.deepStrictEqual(saved.channels, [ntfy(), hook()]);
+});
+
+test("Apprise API: a 4xx is final, a 5xx, 408, 429 or 424 is tried again; the page sees the code; any 2xx is a success, a 3xx an error", async () => {
+  const api = { id: "ch_a", type: "apprise", name: "a", min: "warning", on: true, config: { urls: "x://y", api: "https://ap.test" } };
+  const tries = async (status) => {
+    const s = setup({ channels: [api] }, { fail: () => status });
+    s.n.onEvent(ev("firing", "warning"));
+    await s.n.flush();
+    return [s.sent.length, s.n.view().status.ch_a.lastError || "ok"];
+  };
+  assert.deepStrictEqual(await tries(400), [1, "HTTP_400"]);
+  assert.deepStrictEqual(await tries(401), [1, "HTTP_401"]);
+  assert.deepStrictEqual(await tries(500), [4, "HTTP_500"]);
+  assert.deepStrictEqual(await tries(503), [4, "HTTP_503"]);
+  assert.deepStrictEqual(await tries(408), [4, "HTTP_408"]);
+  assert.deepStrictEqual(await tries(429), [4, "HTTP_429"]);
+  assert.deepStrictEqual(await tries(424), [4, "APPRISE_424"]);
+  assert.deepStrictEqual(await tries(204), [1, "ok"]);
+  assert.deepStrictEqual(await tries(302), [4, "HTTP_302"], "a redirect is not followed: an error, tried again as a 5xx is");
+  const s = setup({ channels: [api] }, { fail: () => 400 });
+  assert.deepStrictEqual(await s.n.test("ch_a"), { ok: false, error: "HTTP_400" });
+});
