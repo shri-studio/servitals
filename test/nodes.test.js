@@ -3,11 +3,11 @@
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
+const { tmp } = require("./helpers/tmp");
 const { createNodeStore, newNodeId, localAgentEnv, NAME } = require("../hub/lib/nodes");
 
-const tmpfile = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), "sv-nodes-")), "nodes.json");
+const tmpfile = () => path.join(tmp("sv-nodes-"), "nodes.json");
 const bumpMtime = (f) => fs.utimesSync(f, new Date(), new Date(Date.now() + 5000));
 
 test("node ids are 12 base32 characters", () => {
@@ -171,7 +171,7 @@ test("add keeps each tag once, as setTags does", () => {
 });
 
 test("a node whose save failed is not kept in memory: a retry adds it once", () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sv-nodes-"));
+  const dir = tmp("sv-nodes-");
   const store = createNodeStore(path.join(dir, "nodes.json"));
   store.ensureLocal("hub");
   const before = store.list().length;

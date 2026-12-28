@@ -3,8 +3,8 @@
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
+const { tmp } = require("./helpers/tmp");
 const { execFileSync } = require("node:child_process");
 const { verifyPassword } = require("../hub/lib/password");
 
@@ -13,7 +13,7 @@ function ctl(dataDir, args, input) {
   return execFileSync("bash", [CTL, ...args], { env: { ...process.env, DATA_DIR: dataDir }, input }).toString();
 }
 function tmpData() {
-  const d = fs.mkdtempSync(path.join(os.tmpdir(), "sv-ctl-"));
+  const d = tmp("sv-ctl-");
   fs.writeFileSync(path.join(d, "bans.json"), JSON.stringify({ "203.0.113.9": { at: 0, until: 0, fails: 3 } }));
   fs.writeFileSync(path.join(d, "whitelist.txt"), "# comment\n127.0.0.1\n");
   return d;

@@ -3,14 +3,14 @@
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
+const { tmp } = require("./helpers/tmp");
 const { spawnSync } = require("node:child_process");
 const { readConfd, createConfd } = require("../hub/lib/confd");
 
 const CONFD_JS = path.join(__dirname, "..", "hub", "lib", "confd.js");
 function dir(files) {
-  const d = fs.mkdtempSync(path.join(os.tmpdir(), "sv-confd-"));
+  const d = tmp("sv-confd-");
   for (const [name, body] of Object.entries(files)) fs.writeFileSync(path.join(d, name), typeof body === "string" ? body : JSON.stringify(body));
   return d;
 }

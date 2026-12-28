@@ -3,13 +3,13 @@
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
+const { tmp } = require("./helpers/tmp");
 const { startHub, runHubUntilExit, request, login, cookieFrom, ctlPost } = require("./helpers/hub");
 const { createAdminStore } = require("../hub/lib/admin");
 const { hashPassword, verifyPassword } = require("../hub/lib/password");
 
-const tmpdir = () => fs.mkdtempSync(path.join(os.tmpdir(), "sv-admin-"));
+const tmpdir = () => tmp("sv-admin-");
 async function adminFile(dir, user, password, gen = 0) {
   fs.writeFileSync(path.join(dir, "admin.json"), JSON.stringify({ user, hash: await hashPassword(password), gen }), { mode: 0o600 });
 }

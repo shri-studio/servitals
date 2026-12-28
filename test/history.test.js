@@ -7,8 +7,8 @@
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
+const { tmp } = require("./helpers/tmp");
 const { createHistory, seriesOf, RANGES } = require("../hub/lib/history");
 
 const MIN = 60000;
@@ -17,7 +17,7 @@ function clock(t = 1790000000000) {
   c.base = c.t;
   return c;
 }
-const dir = () => fs.mkdtempSync(path.join(os.tmpdir(), "sv-hist-"));
+const dir = () => tmp("sv-hist-");
 const pts = (r) => r.points.map(([, a, lo, hi]) => [a, lo, hi]);
 
 test("seriesOf: the numbers a snapshot's view gives, by name; what is missing is left out", () => {

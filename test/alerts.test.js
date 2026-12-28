@@ -7,15 +7,15 @@
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
+const { tmp } = require("./helpers/tmp");
 const { createAlerts, DEFAULT_RULES } = require("../hub/lib/alerts");
 
 const MIN = 60000;
 function setup() {
   const c = { t: 1790000000000, now: () => c.t, at: (m) => { c.t = 1790000000000 + m * MIN; } };
   const events = [];
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sv-alerts-"));
+  const dir = tmp("sv-alerts-");
   const a = createAlerts(dir, { now: c.now, onEvent: (e) => events.push(e) });
   return { c, a, events, dir };
 }
@@ -251,7 +251,7 @@ const { buildRules } = require("../hub/lib/alertrules");
 function setupWith(saved) {
   const c = { t: 1790000000000, now: () => c.t, at: (m) => { c.t = 1790000000000 + m * MIN; } };
   const events = [];
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sv-alerts-"));
+  const dir = tmp("sv-alerts-");
   const a = createAlerts(dir, { now: c.now, onEvent: (e) => events.push(e), rules: buildRules({ rules: saved }) });
   return { c, a, events, dir };
 }

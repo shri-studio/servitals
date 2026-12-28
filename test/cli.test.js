@@ -3,13 +3,13 @@
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
+const { tmp: tmpUnder } = require("./helpers/tmp");
 const { spawnSync } = require("node:child_process");
 const { verifyPassword } = require("../hub/lib/password");
 
 const BIN = path.join(__dirname, "..", "bin");
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "sv-cli-"));
+const tmp = () => tmpUnder("sv-cli-");
 const run = (cmd, args, env = {}) => spawnSync("bash", [path.join(BIN, cmd), ...args], {
   env: { PATH: process.env.PATH, ...env }, encoding: "utf8", timeout: 30000,
 });
@@ -519,7 +519,7 @@ test("review: node rotate never puts a secret on a command line", () => {
 });
 
 test("servitals-ctl rotate session-key: a new key, same owner and mode, the hub restarts, every session ends", async () => {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "sv-hub-"));   // kept across the two hubs
+  const dataDir = tmpUnder("sv-hub-");   // kept across the two hubs
   const hub = await startHub({}, { dataDir });
   const port = hub.port;
   const cookie = cookieFrom(await login(port));
@@ -546,7 +546,7 @@ test("servitals-ctl rotate session-key: a new key, same owner and mode, the hub 
 });
 
 test("servitals-ctl rotate vapid: the keys and the subscriptions made with them go; the hub restarts and makes new keys", async () => {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "sv-hub-"));
+  const dataDir = tmpUnder("sv-hub-");
   const hub = await startHub({}, { dataDir });
   const port = hub.port;
   const before = JSON.parse((await request(port, { path: "/__ctl/push", headers: { cookie: cookieFrom(await login(port)) } })).body).publicKey;

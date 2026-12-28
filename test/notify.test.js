@@ -10,8 +10,8 @@ const test = require("node:test");
 const assert = require("node:assert");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
+const { tmp } = require("./helpers/tmp");
 const { createNotifier, checkChannels, SECRET } = require("../hub/lib/notify");
 const smtp = require("../hub/lib/smtp");
 
@@ -20,7 +20,7 @@ const ntfy = (extra = {}) => ({ id: "ch_n", type: "ntfy", name: "phone", min: "w
 const hook = (extra = {}) => ({ id: "ch_w", type: "webhook", name: "pager", min: "critical", on: true, config: { url: "https://hooks.test/T0K3N", secret: "s3" }, ...extra });
 
 function setup(config, { fail = () => 0, sleep, sendMail, execFile, push } = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sv-notify-"));
+  const dir = tmp("sv-notify-");
   const sent = [], logs = [], slept = [];
   const clock = { t: at("12:00") };
   const outbound = { request: async (url, o) => { sent.push({ url, ...o }); const s = fail(url, sent.length); return { status: s || 200, headers: {}, body: "" }; } };
@@ -386,7 +386,7 @@ test("Web Push: a long digest in any script fits one push; urgency high for aler
 });
 
 test("a channels file the hub cannot read is reported to the page and kept aside on the next save, never overwritten", () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sv-notify-"));
+  const dir = tmp("sv-notify-");
   fs.writeFileSync(path.join(dir, "channels.json"), '{"channels":[{"id":"ch_x","type":"fax"}]}', { mode: 0o600 });
   const logs = [];
   const n = createNotifier({ dir, outbound: { request: async () => ({ status: 200 }) }, log: { info() {}, warn: (e, f) => logs.push([e, f]) } });
@@ -428,7 +428,7 @@ test("a $SERVITALS_NOTIFY_ name left as it was goes only where it went: change t
 });
 
 test("a full queue drops a firing and its resolve together, never a firing whose resolve is still sent", async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sv-notify-"));
+  const dir = tmp("sv-notify-");
   const sent = [], logs = [];
   let open;
   const gate = new Promise((r) => { open = r; });

@@ -13,13 +13,13 @@ const fs = require("node:fs");
 const http = require("node:http");
 const https = require("node:https");
 const net = require("node:net");
-const os = require("node:os");
 const path = require("node:path");
+const { tmp: tmpUnder } = require("./helpers/tmp");
 const { execFile, execFileSync } = require("node:child_process");
 const { startHub, request, login, cookieFrom } = require("./helpers/hub");
 
 const AGENT = path.join(__dirname, "..", "agent", "collect.sh");
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "sv-proxy-"));
+const tmp = () => tmpUnder("sv-proxy-");
 const listen = (srv) => new Promise((r) => srv.listen(0, "127.0.0.1", () => r(srv.address().port)));
 
 function certFor(dir, host) {

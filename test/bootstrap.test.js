@@ -3,14 +3,14 @@
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
+const { tmp } = require("./helpers/tmp");
 const { bootstrap, readEnvFile } = require("../hub/lib/bootstrap");
 const { verifyPassword } = require("../hub/lib/password");
 
 function dirs(hubEnv = "PORT=20002\nAUTH_USER=admin\n# AUTH_PASS_HASH=scrypt:...\n") {
-  const state = fs.mkdtempSync(path.join(os.tmpdir(), "sv-boot-"));
-  const etc = fs.mkdtempSync(path.join(os.tmpdir(), "sv-etc-"));
+  const state = tmp("sv-boot-");
+  const etc = tmp("sv-etc-");
   fs.writeFileSync(path.join(etc, "hub.env"), hubEnv);
   return { state, etc };
 }

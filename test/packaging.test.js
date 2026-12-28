@@ -4,6 +4,7 @@ const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("node:fs");
 const path = require("node:path");
+const { tmp } = require("./helpers/tmp");
 const { spawnSync } = require("node:child_process");
 
 const ROOT = path.join(__dirname, "..");
@@ -184,8 +185,8 @@ test("review: a package upgrade does not pair an agent the admin unlinked", () =
 });
 
 test("review: stage_source copies every listed file and succeeds when the last one is missing", () => {
-  const src = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "sv-stage-"));
-  const dst = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "sv-stage-"));
+  const src = tmp("sv-stage-");
+  const dst = tmp("sv-stage-");
   const sh = (cmd) => spawnSync("bash", ["-c", cmd], { cwd: src, encoding: "utf8" });
   sh("git init -q && echo a > a && echo z > z && git add a z && git -c user.email=t@t -c user.name=t commit -qm x && rm z");
   const r = spawnSync("bash", ["-c", `set -euo pipefail; . "$1"; stage_source "$2" "$3"; echo staged`, "x",
