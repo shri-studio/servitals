@@ -1169,6 +1169,34 @@ test("rules and channels: a save sends the revision loaded and keeps the new one
   }
 });
 
+test("code review: a second save while the first is on its way waits for it and sends the revision it answered", async () => {
+  for (const kind of ["rules", "channels"]) {
+    const sent = [];
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    let n = 0, cur = "r1";
+    const s = rulesScope({ $: () => ({ innerHTML: "" }), $$: () => [], toast() {},
+      fetch: async (url, opt) => {
+        if (!opt) return answer({ defaults: s.rulesState.defaults, saved: { rules: [] }, ...CH_VIEW, rev: cur });
+        sent.push(JSON.parse(opt.body).rev);
+        const rev = cur = "r" + (++n + 1);
+        if (n === 1) await gate;
+        return { ok: true, status: 200, json: async () => ({ ok: true, rev }) };
+      } });
+    const state = kind === "rules" ? s.rulesState : s.chState;
+    const save = kind === "rules" ? s.saveRules : s.saveChannels;
+    await (kind === "rules" ? s.loadRules : s.loadChannels)(true);
+    const one = save();
+    state.dirty = true;   // an edit while it saves, then save again
+    const two = save();
+    await new Promise((r) => setImmediate(r));
+    assert.deepStrictEqual(sent, ["r1"], `${kind}: the second waits`);
+    release(); await Promise.all([one, two]);
+    assert.deepStrictEqual(sent, ["r1", "r2"], `${kind}: then goes with the first one's revision`);
+    assert.deepStrictEqual([state.rev, state.conflict], ["r3", false], kind);
+  }
+});
+
 test("the rules and channels tabs say when the hub ignored its file", () => {
   const s = rulesScope();
   s.rulesState.ignored = "cpu: severity: one of critical, warning, info";

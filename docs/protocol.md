@@ -307,8 +307,8 @@ UI and hosted service agree on them.
 | `POST /__ctl/push/subscribe`, `/unsubscribe` | a browser's push subscription; unsubscribe takes an endpoint or a device id |
 
 A GET of the rules or the channels carries `rev`, the saved file's revision: an opaque
-string, new at each save and at each start of the hub (random, so it tells nothing of a
-secret). A POST may send it back as `rev` in its JSON body; if another save came first, the
+string, new at each save (and when the file is edited by hand), kept across a restart, and
+made from the file's inode, time and size, so it tells nothing of a secret. A POST may send it back as `rev` in its JSON body; if another save came first, the
 hub refuses it with `409 {"error":"changed since it was loaded","rev":"<the current one>"}`
 and keeps what is saved. The page then says so and offers to load the current version; it
 never sends its edits again over the other save. A POST without `rev` (an older page, a

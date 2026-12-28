@@ -377,6 +377,7 @@ test("alert rules: the page reads and saves them; they apply at once, survive a 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sv-api-"));
   const a = await startHub({}, { dataDir: dir });
   const c = creds(a);
+  let revBefore;
   const own = { id: "c_upd", name: "any update", metric: "security_updates", op: ">=", threshold: 1, for: 0, severity: "warning",
                 scope: { node: c.id } };
   try {
@@ -407,12 +408,15 @@ test("alert rules: the page reads and saves them; they apply at once, survive a 
     assert.deepStrictEqual(lastSave().changed, ["c_upd"], "a removed rule counts as changed, an unchanged one does not");
     assert.strictEqual((await ctlPost(a.port, cookie, "/__ctl/alerts/mute", JSON.stringify({ rule: "c_upd", until: 0 }))).status, 200);
     assert.strictEqual((await request(a.port, { path: "/__ctl/alerts/rules" })).status, 401);
+    revBefore = [(await get("/__ctl/alerts/rules")).rev, (await get("/__ctl/alerts/channels")).rev];
   } finally { await a.stop(); }
   const b = await startHub({}, { dataDir: dir });
   try {
     const cookie = cookieFrom(await login(b.port));
     const r1 = JSON.parse((await request(b.port, { path: "/__ctl/alerts/rules", headers: { cookie } })).body);
     assert.deepStrictEqual(r1.saved.rules.map((r) => r.id), ["reboot_required"], "kept");
+    const ch1 = JSON.parse((await request(b.port, { path: "/__ctl/alerts/channels", headers: { cookie } })).body);
+    assert.deepStrictEqual([r1.rev, ch1.rev], revBefore, "a restart keeps the revisions: a page open across it can still save");
     assert.strictEqual((await signed(b, c, { body: snap({ ubuntu: { rebootRequired: true, security: 2 } }) })).status, 200);
     const f = JSON.parse((await request(b.port, { path: "/__ctl/alerts", headers: { cookie } })).body).firing;
     assert.ok(!f.some((x) => x.rule === "reboot_required"), "still off after the restart");

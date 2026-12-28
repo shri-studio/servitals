@@ -14,6 +14,7 @@
  *   defaultsForPage() → the default rules in the file's units, for the editor
  */
 const crypto = require("crypto");
+const fs = require("fs");
 const { DEFAULT_RULES, SEVERITY: SEVERITIES, isObj, MIN, DAY } = require("./alerts");
 const { NODE_ID, TAG } = require("./nodes");
 
@@ -135,7 +136,12 @@ function buildRules(saved) {
 const defaultsForPage = () => DEFAULT_RULES.map((d) => ({ ...d, for: d.for / MIN, repeat: undefined }));
 
 // a saved rules or channels file's revision (sent with a save, so a stale copy is refused):
-// random, so it tells nothing of what the file holds (a channel's secrets)
-const newRev = () => crypto.randomBytes(6).toString("hex");
+// from the file's inode, time and size, so it survives a restart, changes with each save (a
+// new file put in place) or edit by hand, and tells nothing of what it holds (its secrets)
+function fileRev(file) {
+  let id = "none";
+  try { const st = fs.statSync(file); id = `${st.ino}:${st.mtimeMs}:${st.size}`; } catch (_) { /* not saved yet */ }
+  return crypto.createHash("sha256").update(id).digest("hex").slice(0, 12);
+}
 
-module.exports = { checkRules, buildRules, defaultsForPage, newRev, METRICS: Object.keys(METRICS), OPS, SEVERITIES };
+module.exports = { checkRules, buildRules, defaultsForPage, fileRev, METRICS: Object.keys(METRICS), OPS, SEVERITIES };

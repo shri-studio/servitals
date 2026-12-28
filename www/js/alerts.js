@@ -291,7 +291,16 @@ async function loadRules(force) {
   drawRules();
 }
 
-async function saveRules() {
+// saves go one after another: a second one waits, then sends the revision the first answered
+function inTurn(st, save) {
+  const run = st.queue ? st.queue.then(save) : save();
+  const q = st.queue = run.catch(() => {}).then(() => { if (st.queue === q) st.queue = null; });
+  return run;
+}
+const saveRules = () => inTurn(rulesState, saveRulesNow);
+const saveChannels = () => inTurn(chState, saveChannelsNow);
+
+async function saveRulesNow() {
   readRules();
   rulesState.dirty = false;   // set again by any change made while it saves
   rulesState.saving = true;
@@ -413,7 +422,7 @@ async function loadChannels(force) {
   drawChannels();
 }
 
-async function saveChannels() {
+async function saveChannelsNow() {
   readChannels();
   chState.dirty = false;   // set again by any change made while it saves
   chState.saving = true;

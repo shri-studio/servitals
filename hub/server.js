@@ -262,7 +262,7 @@ const notifier = createNotifier({ dir: path.join(DATA, "alerts"), outbound, log,
 // the alert rules the person set (spec 8.1); a file that cannot be read leaves the defaults
 const RULES_F = path.join(DATA, "alerts", "rules.json");
 let savedRules = { rules: [] };
-let rulesRev = alertRules.newRev();   // changes at each save: a save sent with an older one is refused
+let rulesRev = alertRules.fileRev(RULES_F);   // changes at each save: a save sent with an older one is refused
 // a save of the rules or the channels made from a stale copy: one with a revision, not the current one
 const STALE = "changed since it was loaded";
 const isStale = (body, rev) => isObj(body) && "rev" in body && body.rev !== rev;
@@ -892,7 +892,7 @@ async function handle(req, res) {
       const was = byId(savedRules), is = byId(clean);
       const changed = [...new Set([...was.keys(), ...is.keys()])].filter((k) => was.get(k) !== is.get(k)).sort();
       savedRules = clean;
-      rulesRev = alertRules.newRev();
+      rulesRev = alertRules.fileRev(RULES_F);
       alerts.setRules(alertRules.buildRules(clean));
       log.audit("alert.rules_saved", { ip, rules: clean.rules.length, changed });
       return json(200, { ok: true, rev: rulesRev });

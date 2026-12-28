@@ -21,7 +21,7 @@
  * when no channel is on (the events stay in the alert log).
  *   createNotifier({ dir, outbound, now, log, sleep, env }) → { onEvent(e), tick(), test(id),
  *     setConfig(input), rev(), view(), flush() }
- *   rev(): the saved config's revision, a random id made at start and at each save; the
+ *   rev(): the saved config's revision (fileRev), new at each save; the
  *     page sends it back with a save so the hub can refuse one made from a stale copy
  *   checkChannels(input, old) → the clean config, or throws an Error naming the channel
  */
@@ -33,7 +33,7 @@ const { tr } = require("./i18n");
 const childProcess = require("child_process");
 const smtp = require("./smtp");
 const { SEVERITY: SEV, isObj } = require("./alerts");
-const { newRev } = require("./alertrules");
+const { fileRev } = require("./alertrules");
 
 const rank = (s) => (SEV.includes(s) ? SEV.indexOf(s) : 2);
 const SECRET = "********";
@@ -321,7 +321,7 @@ function createNotifier({ dir, outbound, now = Date.now, log = { info() {}, warn
   try { cfg = checkChannels(JSON.parse(fs.readFileSync(cfgFile, "utf8"))); }
   catch (e) { if (e.code !== "ENOENT") { ignored = e.message; log.warn("alerts.channels_ignored", { error: e.message }); } }
   // the files hold tokens: only the hub reads them, also when an older build or a hand made them
-  let revision = newRev();
+  let revision = fileRev(cfgFile);
   for (const f of [cfgFile, stFile]) { try { fs.chmodSync(f, 0o600); } catch (_) { /* not there yet */ } }
   let st = { held: [], digest: [], digestDay: null };
   try {
@@ -542,7 +542,7 @@ function createNotifier({ dir, outbound, now = Date.now, log = { info() {}, warn
       if (ignored) { try { fs.renameSync(cfgFile, `${cfgFile}.ignored-${now()}`); } catch (_) { /* gone meanwhile */ } ignored = ""; }
       writeFileAtomic(cfgFile, JSON.stringify(clean, null, 2) + "\n", 0o600);
       cfg = clean;
-      revision = newRev();
+      revision = fileRev(cfgFile);
       for (const id of Object.keys(status)) if (!cfg.channels.some((c) => c.id === id)) delete status[id];
     },
     rev: () => revision,
