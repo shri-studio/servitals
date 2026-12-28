@@ -212,7 +212,7 @@ refuses the snapshot, in an optional group it drops that group (section 4.1, rul
                 "io":  { "some": 14.9, "full": 13.3 } },            // kernel lacks is null
   "temp": { "package": 46, "max": 51,                               // °C, -50..150 or null
             "sensors": [ { "label": "Package id 0", "value": 46 } ] }, // ≤ 64
-  "fans": [ { "label": "fan1", "rpm": 1200 } ],                     // ≤ 32
+  "fans": [ { "label": "fan1", "rpm": 1200 } ],                     // rpm 0..1e6, ≤ 32
   "voltages": [ { "label": "Vcore", "value": 1.216 } ],             // V, -1000..1000, ≤ 32
   "battery": { "capacity": 87, "status": "Discharging" },           // % 0..100, status ≤ 16
   "batteries": [ { "name": "BAT0", "capacity": 87,                  // ≤ 8, name ≤ 32
@@ -246,15 +246,23 @@ Rules that apply to every field:
   and `pressure` is the kernel's 10-second average: both are shares of time,
   not rates of a counter the hub holds.
 - `disks[].device` is the kernel's block device behind the mount (from its
-  device number, so LVM and dm show as `dm-N`); it is absent for network
-  shares, btrfs and zfs. A name holds a `/` where sysfs writes `!`
+  device number, so LVM and dm show as `dm-N`). A btrfs mount has no device
+  number of its own: its device is the one its mount names (`/dev/mapper/…`
+  as `dm-N`) when `/sys/fs/btrfs` lists it, so a btrfs on several devices
+  shows that one. It is absent for network shares and zfs, and when
+  `/sys/dev/block` cannot be read. A name holds a `/` where sysfs writes `!`
   (`cciss/c0d0p1`, as `/proc/diskstats` has it). `io` holds the counters of
-  those devices, each once, in bytes (`/proc/diskstats` sectors × 512); the
-  hub derives the rates.
+  the devices the reported disks name, each once, in bytes (`/proc/diskstats`
+  sectors × 512); a disk left out (its `statvfs` timed out) takes its device
+  along. The hub derives the rates.
 - `processes` holds the five busiest processes by cpu and the five largest by
-  memory (`rss` in bytes). `cpuPct` is the share of one core since the
-  agent's last tick (as `top` shows it, so above 100 for a busy multi-threaded
-  process), or null when there is nothing to compare yet.
+  memory (`rss` in bytes); a list is shorter when fewer processes used cpu
+  since the last tick or hold memory (kernel threads hold none). `name` is
+  the kernel's `comm`, at most 15 bytes. `cpuPct` is the share of one core
+  since the agent's last tick (as `top` shows it, so above 100 for a busy
+  multi-threaded process), or null when there is nothing to compare: the
+  first tick, the first after a reboot, or after a gap longer than twice the
+  interval plus a minute (the agent was stopped).
 - `ubuntu` counts updates as update-notifier last wrote them (the agent never
   runs apt): `updates` and `security` (standard and ESM security updates) are
   absent when that file is missing, or written in a language or wording the

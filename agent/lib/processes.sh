@@ -10,25 +10,30 @@
 # or a state directory it may write.
 
 processes_json() {
-  local now _
+  local now boot="" _
   read -r now _ < "$HOST/proc/uptime" 2>/dev/null || { echo null; return; }
+  # this boot's id: a tick after a reboot is never compared with one before it
+  { read -r boot < "$HOST/proc/sys/kernel/random/boot_id"; } 2>/dev/null
   # the shares need the last tick's counters: without a state file it may write, null
   # (awk would fail on its first print, loudly, and leave two empty lists)
   { : > "$STATE/procs.new"; } 2>/dev/null || { echo null; return; }
   # grep -sH, not awk's own file list: a process that exits (or may not be read) after
   # the glob is skipped, where mawk, Ubuntu's default awk, would stop; and every line,
   # also the rest of a name holding a newline, carries its file, so a process cannot
-  # pose as another pid. LC_ALL=C: mawk would print "50,0" in a comma locale.
-  grep -sH '' "$HOST"/proc/[0-9]*/stat | LC_ALL=C awk -v now="$now" -v hz="${CLK_TCK:-100}" \
-      -v page="${PAGE_SIZE:-4096}" -v prev="$STATE/procs" -v out="$STATE/procs.new" '
+  # pose as another pid. The paths go through xargs: past ~75,000 processes one grep
+  # could not take them all. LC_ALL=C: mawk would print "50,0" in a comma locale.
+  printf '%s\0' "$HOST"/proc/[0-9]*/stat | xargs -0 grep -sH '' | LC_ALL=C awk -v now="$now" -v boot="$boot" \
+      -v hz="${CLK_TCK:-100}" -v maxgap=$(( 2 * ${INTERVAL:-60} + 60 )) -v page="${PAGE_SIZE:-4096}" -v prev="$STATE/procs" -v out="$STATE/procs.new" '
     BEGIN {
-      # the last tick: its uptime, then "pid start ticks" per process
+      # the last tick: its uptime and boot id, then "pid start ticks" per process. Another
+      # boot, or a gap longer than the agent ever waits (it was stopped), is not compared.
       if ((getline line < prev) > 0) {
-        before = line + 0
+        split(line, p, " ")
+        if (p[2] == boot && now - p[1] <= maxgap) before = p[1] + 0
         while ((getline line < prev) > 0) { split(line, p, " "); seen[p[1] " " p[2]] = p[3] }
       }
       close(prev)
-      print now > out
+      print now, boot > out
     }
     # one record per file: the lines of a name with a newline are joined with a space
     {

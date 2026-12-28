@@ -56,7 +56,7 @@ collect() {  # $1 = destination file
   if on "${COLLECT_DISKS:-1}"; then
     list=$DISKS
     if [ "$list" = auto ]; then list=$(auto_disks); fi   # one mountinfo pass for both groups
-    group disks disks_json "$list"; group io io_json "$list"
+    group disks disks_json "$list"; group io io_json "$list" "$disks"
   fi
   if on "${COLLECT_NET:-1}"; then
     # kept between ticks; picked again when unknown or gone (renamed, unplugged)

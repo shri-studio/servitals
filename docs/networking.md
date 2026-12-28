@@ -178,5 +178,6 @@ Protocol errors in the agent's log (`journalctl -u servitals-agent`):
 
 A panel that stays empty on one node while the push succeeds can be a group
 the hub left out because a value in it was out of range (a glitched sensor):
-the hub logs `event=api.groups_dropped node=… paths=…` once, and the agent's
-log shows a normal push.
+the hub logs `event=api.groups_dropped node=… paths=…` when that set of paths
+changes and at most once an hour while it stays the same, and the agent's log
+shows a normal push.

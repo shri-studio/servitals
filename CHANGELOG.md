@@ -177,6 +177,15 @@ All notable changes to this project are documented here. The format follows
   their names and their history.
 - History: a query read the series' whole file (55 KB) each time; it now
   reads the header and the points it answers with (under 1 KB for an hour).
+- Disks: a btrfs root (Fedora's default) shows its read and write rates; the
+  agent finds its device through `/sys/fs/btrfs` (in LUKS too). The io list
+  holds only the devices of the disks reported, so a disk left out after a
+  `statvfs` timeout no longer leaves its device behind.
+- Processes: a host with more processes than one command line holds (past
+  about 75,000) lists them instead of two empty lists; a cpu share is no longer
+  taken across a reboot or a gap of more than twice the interval plus a minute.
+- Updates: update-notifier's older wording "N updates can be installed
+  immediately" (Ubuntu 20.10 and 21.04) is counted.
 - Alerts: a rule waiting out its time (for example 15 minutes of high CPU)
   counted the time across a gap in the pushes, so a server back after being
   off fired at once on a condition nobody saw hold. The wait now runs only over

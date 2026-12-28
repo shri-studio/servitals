@@ -26,7 +26,7 @@ ubuntu_json() {
   [ -d "$HOST/var/lib/dpkg" ] && dpkg=1
   [ -n "$dpkg" ] || [ -n "$systemd" ] || { echo null; return; }
   # update-notifier writes the counts in the system's language. In English: "12 updates
-  # can be applied immediately." / "5 of these updates are standard security updates."
+  # can be applied immediately." (Ubuntu 20.10 and 21.04: "installed") / "5 of these updates are standard security updates."
   # (Ubuntu Pro adds "2 of these updates are ESM Infra security updates."; Ubuntu 20.04
   # and older: "7 packages can be updated." / "2 updates are security updates."). Another
   # language, or a wording it does not know, gives no counts rather than a guess. "N
@@ -34,7 +34,7 @@ ubuntu_json() {
   local counts=""
   if [ -r "$HOST/var/lib/update-notifier/updates-available" ]; then
     counts=$(LC_ALL=C awk '
-      /^[0-9]+ updates? can be applied immediately/ || /^[0-9]+ packages? can be updated/ { u = $1 }
+      /^[0-9]+ updates? can be (applied|installed) immediately/ || /^[0-9]+ packages? can be updated/ { u = $1 }
       /^[0-9]+ of these updates (are|is an?) (standard |ESM (Apps|Infra) )?security updates?/ { s += $1 }
       /^[0-9]+ updates? (are|is a) security updates?/ { s += $1 }
       END { if (u != "") print u, (s == "" ? 0 : s) }' "$HOST/var/lib/update-notifier/updates-available" 2>/dev/null)

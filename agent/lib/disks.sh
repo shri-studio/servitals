@@ -46,6 +46,23 @@ disk_entries() {  # $1 = DISKS list -> DISK_ENTRIES: each entry trimmed, in bash
   done
 }
 
+btrfs_device() {  # $1 = a btrfs mount's source -> BTRFS_DEV: its kernel name, if /sys/fs/btrfs lists it
+  # (globs and read only: no fork). /dev/mapper/NAME (LUKS, LVM) is the dm-N whose dm/name is NAME.
+  local k=${1#/dev/} f n
+  BTRFS_DEV=""
+  if [ "${k#mapper/}" != "$k" ]; then
+    for f in "$HOST"/sys/block/dm-*/dm/name; do
+      { read -r n < "$f"; } 2>/dev/null && [ "$n" = "${k#mapper/}" ] && { k=${f%/dm/name}; k=${k##*/}; break; }
+    done
+  fi
+  k=${k//\//!}
+  for f in "$HOST"/sys/fs/btrfs/*/devices/"$k"; do
+    [ -e "$f" ] || [ -L "$f" ] || continue
+    BTRFS_DEV=${k//!//}; return 0
+  done
+  return 1
+}
+
 disks_json() {  # [list]: the DISKS entries (collect.sh resolves auto once per tick for disks and io)
   local lines="" m p info fstype src majmin link dev base parent model rota k v
   local bs blocks bfree bavail size used avail pct t="${STAT_TIMEOUT:-5}"
@@ -68,10 +85,14 @@ disks_json() {  # [list]: the DISKS entries (collect.sh resolves auto once per t
     read -r fstype src majmin <<< "$info"
     [ -n "$src" ] || src="?"
     # the block device behind it, by device number (works for LVM and dm-crypt too);
-    # network shares, btrfs and zfs have major 0 and no block device
+    # btrfs has major 0 and the device its mount names; network shares and zfs have none
     dev=""
     # sysfs writes a "/" in a name as "!" (cciss!c0d0p1); diskstats and /dev keep the "/"
-    case $majmin in 0:*|"") ;; *) link=$(readlink "$HOST/sys/dev/block/$majmin" 2>/dev/null); dev=${link##*/}; dev=${dev//!//} ;; esac
+    case $majmin in
+      "") ;;
+      0:*) [ "$fstype" = btrfs ] && btrfs_device "$src" && dev=$BTRFS_DEV ;;
+      *) link=$(readlink "$HOST/sys/dev/block/$majmin" 2>/dev/null); dev=${link##*/}; dev=${dev//!//} ;;
+    esac
 
     # statvfs: %S block size, %b total, %f free, %a avail. A dead network share
     # can block here forever, so bound it; a share that does not answer is left out.
@@ -110,22 +131,15 @@ disks_json() {  # [list]: the DISKS entries (collect.sh resolves auto once per t
          + (if (.[10] // "") != "" then { device: .[10] } else {} end) end ]'
 }
 
-io_json() {  # [list]: bytes read and written by the devices behind the DISKS entries, each device once
+io_json() {  # [list] [disks]: bytes read and written by the devices the reported disks name, each once
+  # disks: disks_json's output for the same list (collect.sh passes it; without it, it runs
+  # here), so a disk left out (a stat that timed out) takes its device along
   [ -r "$HOST/proc/diskstats" ] || { echo null; return; }
-  [ -r "$HOST/proc/1/mountinfo" ] || { echo "[]"; return; }
-  local list=${1-$DISKS}
-  if [ "$list" = auto ]; then list=$(auto_disks); fi
-  # the entries as disks_json trims them; one pass: the device number of each wanted
-  # mountpoint (the last line wins, as in mount_infos), then the counters of those
-  # devices; diskstats counts 512-byte sectors
-  local entries
-  disk_entries "$list"; printf -v entries '%s\n' "${DISK_ENTRIES[@]}"
-  SV_LIST=$entries awk "$MOUNT_UNESC"'
-    BEGIN { n = split(ENVIRON["SV_LIST"], ms, "\n"); for (i = 1; i <= n; i++) want[ms[i]] = 1 }
-    FNR == NR { mp = unesc($5); if (mp in want) num[mp] = $3; next }
-    FNR == 1 { for (m in num) if (num[m] !~ /^0:/) dev[num[m]] = 1 }
-    ($1 ":" $2) in dev { printf "%s\t%.0f\t%.0f\n", $3, $6 * 512, $10 * 512 }
-  ' "$HOST/proc/1/mountinfo" "$HOST/proc/diskstats" 2>/dev/null |
-    jq -R -s -c '[split("\n")[] | select(length > 0) | split("\t")
-      | {device: .[0], readBytes: (.[1] | tonumber), writeBytes: (.[2] | tonumber)}]'
+  local disks
+  if [ $# -ge 2 ]; then disks=$2; else disks=$(disks_json "${1-$DISKS}"); fi
+  # diskstats: major minor name, then $6 sectors read and $10 sectors written, of 512 bytes
+  jq -R -s -c --arg disks "$disks" '
+    (reduce ($disks | try fromjson catch null | arrays | .[] | objects | .device | strings) as $d ({}; .[$d] = true)) as $want
+    | [split("\n")[] | [splits(" +") | select(length > 0)] | select(length >= 10 and $want[.[2]])
+      | {device: .[2], readBytes: (.[5] | tonumber * 512), writeBytes: (.[9] | tonumber * 512)}]' "$HOST/proc/diskstats" 2>/dev/null
 }

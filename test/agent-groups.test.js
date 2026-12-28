@@ -6,12 +6,15 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
+// every temporary directory under one, removed when this file's tests end
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "sv-test-"));
+test.after(() => fs.rmSync(TMP, { recursive: true, force: true }));
 
 const LIB = path.join(__dirname, "..", "agent", "lib");
 
 // A fake host tree: { "relative/path": "contents" }
 function fakeHost(files) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "sv-host-"));
+  const root = fs.mkdtempSync(path.join(TMP, "sv-host-"));
   for (const [rel, text] of Object.entries(files)) {
     const f = path.join(root, rel);
     fs.mkdirSync(path.dirname(f), { recursive: true });
@@ -46,7 +49,7 @@ const BASE = {
 };
 
 function runGroup(host, script, env = {}) {
-  const state = env.STATE || fs.mkdtempSync(path.join(os.tmpdir(), "sv-state-"));
+  const state = env.STATE || fs.mkdtempSync(path.join(TMP, "sv-state-"));
   return spawnSync("bash", ["-c", `set -uo pipefail; for f in "$AGENT_LIB"/*.sh; do . "$f"; done; ${script}`], {
     env: { PATH: process.env.PATH, AGENT_LIB: LIB, HOST: host, STATE: state, NCPU: "2",
            DISKS: "/", IFACE_ENV: "", VNSTAT_DB: path.join(host, "var/lib/vnstat"), ...env },
@@ -92,7 +95,7 @@ test("a source that is missing or denied gives null for its group, never an erro
 
 test("cpu_json is null on the first tick and a delta afterwards", () => {
   const host = fakeHost(BASE);
-  const state = fs.mkdtempSync(path.join(os.tmpdir(), "sv-state-"));
+  const state = fs.mkdtempSync(path.join(TMP, "sv-state-"));
   assert.deepStrictEqual(json(runGroup(host, "cpu_json", { STATE: state })),
     { usage: null, iowait: null, steal: null, cores: 2, per: [0, 0], load: [0.5, 0.4, 0.3] });
   fs.writeFileSync(path.join(host, "proc/stat"),
@@ -104,7 +107,7 @@ test("cpu_json is null on the first tick and a delta afterwards", () => {
 
 test("cpu_json: time waiting on disk (iowait) and taken by the hypervisor (steal) are their own numbers", () => {
   const host = fakeHost(BASE);
-  const state = fs.mkdtempSync(path.join(os.tmpdir(), "sv-state-"));
+  const state = fs.mkdtempSync(path.join(TMP, "sv-state-"));
   runGroup(host, "cpu_json", { STATE: state });
   // of 1000 more ticks: 100 user, 100 system, 500 idle, 250 iowait, 50 steal
   fs.writeFileSync(path.join(host, "proc/stat"),
@@ -117,7 +120,7 @@ test("cpu_json: time waiting on disk (iowait) and taken by the hypervisor (steal
 
 test("cpu_json after an upgrade: a state file from the older agent gives null iowait and steal, not an error", () => {
   const host = fakeHost(BASE);
-  const state = fs.mkdtempSync(path.join(os.tmpdir(), "sv-state-"));
+  const state = fs.mkdtempSync(path.join(TMP, "sv-state-"));
   fs.writeFileSync(path.join(state, "cpu"), "900 750\n");   // total idle, as the older agent wrote it
   const d = json(runGroup(host, "cpu_json", { STATE: state }));
   assert.strictEqual(d.usage, 50, "of 100 ticks, 50 idle");
@@ -128,7 +131,7 @@ test("cpu_json after an upgrade: a state file from the older agent gives null io
 
 test("cpu_json leaves a state file the older agent can still read (a rollback keeps working)", () => {
   const host = fakeHost(BASE);
-  const state = fs.mkdtempSync(path.join(os.tmpdir(), "sv-state-"));
+  const state = fs.mkdtempSync(path.join(TMP, "sv-state-"));
   json(runGroup(host, "cpu_json", { STATE: state }));
   // the older cpu.sh: read -r pt pi < "$STATE/cpu"; di=$((idle - pi))
   const old = spawnSync("bash", ["-c", 'set -u; read -r pt pi < "$1/cpu"; echo $(( 800 - pi + pt * 0 ))', "_", state], { encoding: "utf8" });
@@ -200,6 +203,7 @@ test("io_json: bytes read and written by the devices behind the reported disks, 
   const host = fakeHost({ ...BASE, "proc/diskstats": DISKSTATS,
     "proc/1/mountinfo": BASE["proc/1/mountinfo"] + "38 25 8:17 /sub /srv2 rw - ext4 /dev/sdb1 rw\n" +
       "39 25 0:50 / /mnt/nas rw - cifs //nas/share rw\n" });
+  linkDevices(host, { "8:2": "../../block/sda/sda2", "8:17": "../../block/sdb/sdb1" });
   assert.deepStrictEqual(json(runGroup(host, "io_json", { DISKS: "/, /srv,/srv2,/mnt/nas" })), [
     { device: "sda2", readBytes: 3000 * 512, writeBytes: 1000 * 512 },
     { device: "sdb1", readBytes: 200 * 512, writeBytes: 100 * 512 },
@@ -216,7 +220,7 @@ function awkBins() {
   for (const [name, cmd] of [["gawk", "gawk"], ["mawk", "mawk"], ["busybox", "busybox"]]) {
     const real = spawnSync("bash", ["-c", `command -v ${cmd}`], { encoding: "utf8" }).stdout.trim();
     if (!real) continue;
-    const bin = fs.mkdtempSync(path.join(os.tmpdir(), "sv-awk-"));
+    const bin = fs.mkdtempSync(path.join(TMP, "sv-awk-"));
     fs.writeFileSync(path.join(bin, "awk"), `#!/bin/sh\nexec "${real}"${name === "busybox" ? " awk" : ""} "$@"\n`, { mode: 0o755 });
     out.push([name, `${bin}:${process.env.PATH}`]);
   }
@@ -226,6 +230,7 @@ function awkBins() {
 test("review: a mountpoint with a backslash is found by disks_json and io_json, under every awk", () => {
   const host = fakeHost({ ...BASE, "proc/diskstats": DISKSTATS,
     "proc/1/mountinfo": "25 1 8:17 / /mnt/back\\134slash rw - ext4 /dev/sdb1 rw\n", "mnt/back\\slash/x": "x" });
+  linkDevices(host, { "8:17": "../../block/sdb/sdb1" });
   for (const [name, PATH] of awkBins()) {
     const d = json(runGroup(host, "disks_json", { DISKS: "/mnt/back\\slash", PATH }));
     assert.deepStrictEqual([d[0].mount, d[0].mounted, d[0].source], ["/mnt/back\\slash", true, "/dev/sdb1"], name);
@@ -258,7 +263,7 @@ test("DISKS entries that are not mountpoints say so", () => {
 });
 
 test("a hung statvfs is cut off", () => {
-  const stub = fs.mkdtempSync(path.join(os.tmpdir(), "sv-stub-"));
+  const stub = fs.mkdtempSync(path.join(TMP, "sv-stub-"));
   // exec, so `timeout` kills the sleeping process itself and the pipe closes
   fs.writeFileSync(path.join(stub, "stat"), "#!/bin/sh\nexec sleep 10\n", { mode: 0o755 });
   const started = Date.now();
@@ -271,7 +276,7 @@ test("a hung statvfs is cut off", () => {
 
 
 test("a statvfs that ignores SIGTERM is killed", () => {
-  const stub = fs.mkdtempSync(path.join(os.tmpdir(), "sv-stub-"));
+  const stub = fs.mkdtempSync(path.join(TMP, "sv-stub-"));
   fs.writeFileSync(path.join(stub, "stat"), "#!/bin/bash\ntrap '' TERM\nsleep 10 & wait\n", { mode: 0o755 });
   const started = Date.now();
   const r = runGroup(fakeHost(BASE), "disks_json", {
@@ -321,7 +326,7 @@ test("temperatures outside -50..150 °C (unconnected sensor inputs) are dropped"
 
 
 test("without vnStat or NET_IFACE the interface comes from the host's default route", () => {
-  const stub = fs.mkdtempSync(path.join(os.tmpdir(), "sv-stub-"));
+  const stub = fs.mkdtempSync(path.join(TMP, "sv-stub-"));
   fs.writeFileSync(path.join(stub, "vnstat"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
   const host = fakeHost({ ...BASE,
     "proc/1/net/route": "Iface\tDestination\tGateway\tFlags\nlo\t0000007F\t00000000\t0001\ndocker0\t000011AC\t00000000\t0001\neth9\t00000000\t0101A8C0\t0003\n" });
@@ -332,7 +337,7 @@ test("without vnStat or NET_IFACE the interface comes from the host's default ro
 });
 
 test("without vnStat the network group still has counters", () => {
-  const stub = fs.mkdtempSync(path.join(os.tmpdir(), "sv-stub-"));
+  const stub = fs.mkdtempSync(path.join(TMP, "sv-stub-"));
   fs.writeFileSync(path.join(stub, "vnstat"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
   const host = fakeHost({ ...BASE, "sys/class/net/eth9/statistics/rx_bytes": "1234\n", "sys/class/net/eth9/statistics/tx_bytes": "99\n" });
   const n = json(runGroup(host, 'net_json eth9', { PATH: `${stub}:${process.env.PATH}` }));
@@ -372,7 +377,7 @@ test("processes_json: the five busiest by cpu (share of one core since the last 
     "proc/40/stat": stat(40, "gone", 10, 10, 444, 100),
   };
   const host = fakeHost({ ...BASE, ...procs });
-  const state = fs.mkdtempSync(path.join(os.tmpdir(), "sv-state-"));
+  const state = fs.mkdtempSync(path.join(TMP, "sv-state-"));
   const first = json(runGroup(host, "processes_json", { STATE: state }));
   assert.deepStrictEqual(first.cpu, [], "nothing to compare on the first tick");
   assert.deepStrictEqual(first.mem.map((p) => [p.pid, p.name, p.rss]),
@@ -403,17 +408,23 @@ test("processes_json: more than five, a name with quotes, no /proc/uptime, and a
   const noUptime = fakeHost({ ...BASE, ...many });
   fs.rmSync(path.join(noUptime, "proc/uptime"));
   assert.strictEqual(runGroup(noUptime, "processes_json").stdout.trim(), "null");
-  if (process.getuid && process.getuid() !== 0) {
-    // another user's process the agent may not read (Android hides them): skipped, the rest still counts.
-    // mawk (Ubuntu's default awk) stops at a file it cannot open, so the agent must not hand it one.
-    const denied = fakeHost({ ...BASE, ...many });
-    fs.chmodSync(path.join(denied, "proc/1/stat"), 0);
-    const bin = fs.mkdtempSync(path.join(os.tmpdir(), "sv-bin-"));
-    const mawk = spawnSync("bash", ["-c", "command -v mawk"], { encoding: "utf8" }).stdout.trim();
-    if (mawk) fs.symlinkSync(mawk, path.join(bin, "awk"));
-    const r = runGroup(denied, "processes_json", { PATH: `${bin}:${process.env.PATH}` });
-    assert.deepStrictEqual(json(r).mem.map((p) => p.pid), [8, 7, 6, 5, 4]);
-  }
+});
+
+const MAWK = spawnSync("bash", ["-c", "command -v mawk"], { encoding: "utf8" }).stdout.trim();
+const ROOT = process.getuid && process.getuid() === 0;
+
+test("processes_json: a process the agent may not read is skipped, also by mawk", {
+  skip: ROOT ? "root reads everything" : !MAWK && "mawk is not installed" }, () => {
+  // another user's process the agent may not read (Android hides them): skipped, the rest still counts.
+  // mawk (Ubuntu's default awk) stops at a file it cannot open, so the agent must not hand it one.
+  const many = { "proc/uptime": "100.00 50.00\n" };
+  for (let i = 1; i <= 8; i++) many[`proc/${i}/stat`] = stat(i, `p${i}`, 0, 0, i, i * 10);
+  const denied = fakeHost({ ...BASE, ...many });
+  fs.chmodSync(path.join(denied, "proc/1/stat"), 0);
+  const bin = fs.mkdtempSync(path.join(TMP, "sv-bin-"));
+  fs.symlinkSync(MAWK, path.join(bin, "awk"));
+  const r = runGroup(denied, "processes_json", { PATH: `${bin}:${process.env.PATH}` });
+  assert.deepStrictEqual(json(r).mem.map((p) => p.pid), [8, 7, 6, 5, 4]);
 });
 
 test("processes_json: a name with a newline cannot pose as another pid (comm is the process's own to set)", () => {
@@ -426,15 +437,19 @@ test("processes_json: a name with a newline cannot pose as another pid (comm is 
     "the pid comes from the path; the split name is joined back");
 });
 
-test("processes_json: a comma-decimal locale (de_DE) does not break the cpu shares, also with mawk", () => {
-  assert.match(fs.readFileSync(path.join(LIB, "processes.sh"), "utf8"), /\| LC_ALL=C awk /, "awk prints numbers the C way");
-  const loc = spawnSync("bash", ["-c", "locale -a 2>/dev/null | grep -i -m1 -E '^(de_DE|fr_FR)[.]utf-?8$'"], { encoding: "utf8" }).stdout.trim();
-  const mawk = spawnSync("bash", ["-c", "command -v mawk"], { encoding: "utf8" }).stdout.trim();
-  if (!loc || !mawk) return;   // the source check above still holds
-  const bin = fs.mkdtempSync(path.join(os.tmpdir(), "sv-bin-"));
-  fs.symlinkSync(mawk, path.join(bin, "awk"));
+test("processes_json: awk prints its numbers the C way", () => {
+  assert.match(fs.readFileSync(path.join(LIB, "processes.sh"), "utf8"), /\| LC_ALL=C awk /);
+});
+
+const COMMA_LOCALE = spawnSync("bash", ["-c", "locale -a 2>/dev/null | grep -i -m1 -E '^(de_DE|fr_FR)[.]utf-?8$'"], { encoding: "utf8" }).stdout.trim();
+
+test("processes_json: a comma-decimal locale (de_DE) does not break the cpu shares, also with mawk", {
+  skip: !MAWK ? "mawk is not installed" : !COMMA_LOCALE && "no de_DE or fr_FR locale is installed" }, () => {
+  const loc = COMMA_LOCALE;
+  const bin = fs.mkdtempSync(path.join(TMP, "sv-bin-"));
+  fs.symlinkSync(MAWK, path.join(bin, "awk"));
   const host = fakeHost({ ...BASE, "proc/uptime": "100.00 50.00\n", "proc/10/stat": stat(10, "postgres", 1000, 0, 1, 5) });
-  const state = fs.mkdtempSync(path.join(os.tmpdir(), "sv-state-"));
+  const state = fs.mkdtempSync(path.join(TMP, "sv-state-"));
   const env = { STATE: state, PATH: `${bin}:${process.env.PATH}`, LC_ALL: loc };
   json(runGroup(host, "processes_json", env));
   fs.writeFileSync(path.join(host, "proc/uptime"), "110.00 50.00\n");
@@ -468,7 +483,7 @@ test("ubuntu_json: the other wordings, nothing pending, no update-notifier, and 
 });
 
 test("failed_units: the names of systemd's failed units, at most 32", () => {
-  const bin = fs.mkdtempSync(path.join(os.tmpdir(), "sv-bin-"));
+  const bin = fs.mkdtempSync(path.join(TMP, "sv-bin-"));
   const units = Array.from({ length: 40 }, (_, i) => `unit${i}.service loaded failed failed Something ${i}`).join("\n");
   fs.writeFileSync(path.join(bin, "systemctl"), `#!/bin/sh\n[ "$*" = "--failed --no-legend --plain --no-pager" ] || exit 9\ncat <<'X'\n${units}\nX\n`, { mode: 0o755 });
   const r = runGroup(fakeHost(BASE), "failed_units", { PATH: `${bin}:${process.env.PATH}` });
@@ -480,7 +495,7 @@ test("failed_units: the names of systemd's failed units, at most 32", () => {
 
 // a fake systemctl, and this host's systemd present (HOST is a fixture, so the agent would not ask)
 function fakeSystemctl(script) {
-  const bin = fs.mkdtempSync(path.join(os.tmpdir(), "sv-bin-"));
+  const bin = fs.mkdtempSync(path.join(TMP, "sv-bin-"));
   fs.writeFileSync(path.join(bin, "systemctl"), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
   return { PATH: `${bin}:${process.env.PATH}` };
 }
@@ -609,7 +624,7 @@ test("a mountpoint with a space (mountinfo writes \\040), such as a USB drive un
 
 test("cpu_json: guest time is already part of user time, so it is not counted twice (KVM hosts read low)", () => {
   const host = fakeHost({ ...BASE, "proc/stat": "cpu  100 0 100 800 0 0 0 0 0 0\ncpu0 100 0 100 800 0 0 0 0 0 0\n" });
-  const state = fs.mkdtempSync(path.join(os.tmpdir(), "sv-state-"));
+  const state = fs.mkdtempSync(path.join(TMP, "sv-state-"));
   json(runGroup(host, "cpu_json", { STATE: state, NCPU: "1" }));
   // 500 of 1000 jiffies busy, 400 of them running guests (inside user)
   fs.writeFileSync(path.join(host, "proc/stat"), "cpu  600 0 100 1300 0 0 0 0 400 0\ncpu0 600 0 100 1300 0 0 0 0 400 0\n");
@@ -672,7 +687,7 @@ test("hardware_json: chips in the kernel's order (hwmon2 before hwmon10); same-n
 test("hardware_json: a HOST_ROOT holding a colon still finds the fans and voltages", () => {
   const host = fakeHost({ ...BASE, "sys/class/hwmon/hwmon1/name": "nct6798\n",
     "sys/class/hwmon/hwmon1/fan1_input": "1200\n", "sys/class/hwmon/hwmon1/in0_input": "1216\n" });
-  const colon = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "sv-colon-")), "host:1");
+  const colon = path.join(fs.mkdtempSync(path.join(TMP, "sv-colon-")), "host:1");
   fs.symlinkSync(host, colon);
   const d = json(runGroup(colon, "hardware_json"));
   assert.deepStrictEqual([d.fans, d.voltages], [[{ label: "nct6798 fan1", rpm: 1200 }], [{ label: "nct6798 in0", value: 1.216 }]]);
@@ -685,7 +700,7 @@ test("pressure_json: files it cannot parse give a null group, not three nulls", 
 
 test("cpu_json: the first tick has nothing to compare, so usage, iowait and steal are null, not 0", () => {
   const host = fakeHost(BASE);
-  const state = fs.mkdtempSync(path.join(os.tmpdir(), "sv-state-"));
+  const state = fs.mkdtempSync(path.join(TMP, "sv-state-"));
   const d = json(runGroup(host, "cpu_json", { STATE: state }));
   assert.deepStrictEqual([d.usage, d.iowait, d.steal], [null, null, null]);
   const { validate } = require("../hub/lib/snapshot");
@@ -717,6 +732,7 @@ test("disks_json and io_json: a cciss device (sysfs cciss!c0d0p1, diskstats ccis
 test("io_json trims the DISKS entries as disks_json does (any space, a tab inside is a space)", () => {
   const host = fakeHost({ ...BASE, "proc/diskstats": DISKSTATS,
     "proc/1/mountinfo": BASE["proc/1/mountinfo"] + "37 25 8:2 / /my\\040disk rw - ext4 /dev/sda2 rw\n", "my disk/x": "x" });
+  linkDevices(host, { "8:2": "../../block/sda/sda2", "8:17": "../../block/sdb/sdb1" });
   for (const [name, PATH] of awkBins()) {
     const env = { DISKS: "/srv\r\n,/my\tdisk", PATH };
     assert.deepStrictEqual(json(runGroup(host, "disks_json", env)).map((x) => x.mount), ["/srv", "/my disk"], name);
@@ -728,7 +744,7 @@ test("io_json trims the DISKS entries as disks_json does (any space, a tab insid
 
 test("processes_json: a state directory it cannot write gives null, quietly", { skip: process.getuid && process.getuid() === 0 }, () => {
   const host = fakeHost({ ...BASE, "proc/10/stat": "10 (sshd) S 1 1 1 0 -1 0 0 0 0 0 5 5 0 0 20 0 1 0 100 1000 25 0 0\n" });
-  const state = fs.mkdtempSync(path.join(os.tmpdir(), "sv-state-"));
+  const state = fs.mkdtempSync(path.join(TMP, "sv-state-"));
   fs.chmodSync(state, 0o555);
   for (const [name, PATH] of awkBins()) {
     const r = runGroup(host, "processes_json", { STATE: state, PATH });
@@ -754,4 +770,65 @@ test("temp_json: a value too long for bash arithmetic is dropped, not wrapped in
   const r = runGroup(host, "temp_json");
   assert.strictEqual(r.stderr, "");
   assert.deepStrictEqual(json(r).sensors.map((s) => s.label), ["Package id 0", "Core 0"]);
+});
+
+test("disks_json and io_json: a btrfs mount (major 0, Fedora's default) names its device through /sys/fs/btrfs, plain or in LUKS", () => {
+  const UUID = "sys/fs/btrfs/0f1e2d3c-aaaa-bbbb-cccc-000000000001/devices";
+  const stats = " 259 3 nvme0n1p3 10 0 200 0 5 0 100 0 0 0 0 0 0 0 0 0 0\n 253 0 dm-0 7 0 70 0 7 0 70 0 0 0 0 0 0 0 0 0 0\n";
+  const plain = fakeHost({ ...BASE, "proc/diskstats": stats, [`${UUID}/nvme0n1p3`]: "",
+    "proc/1/mountinfo": "25 1 0:35 /root / rw - btrfs /dev/nvme0n1p3 rw,subvol=/root\n" });
+  assert.strictEqual(json(runGroup(plain, "disks_json", { DISKS: "/" }))[0].device, "nvme0n1p3");
+  assert.deepStrictEqual(json(runGroup(plain, "io_json", { DISKS: "/" })), [{ device: "nvme0n1p3", readBytes: 200 * 512, writeBytes: 100 * 512 }]);
+  const luks = fakeHost({ ...BASE, "proc/diskstats": stats, [`${UUID}/dm-0`]: "", "sys/block/dm-0/dm/name": "luks-1234\n",
+    "proc/1/mountinfo": "25 1 0:35 /root / rw - btrfs /dev/mapper/luks-1234 rw,subvol=/root\n" });
+  assert.strictEqual(json(runGroup(luks, "disks_json", { DISKS: "/" }))[0].device, "dm-0");
+  assert.deepStrictEqual(json(runGroup(luks, "io_json", { DISKS: "/" })).map((x) => x.device), ["dm-0"]);
+  const unknown = fakeHost({ ...BASE, "proc/diskstats": stats,
+    "proc/1/mountinfo": "25 1 0:35 /root / rw - btrfs /dev/nvme0n1p3 rw,subvol=/root\n" });
+  assert.strictEqual(json(runGroup(unknown, "disks_json", { DISKS: "/" }))[0].device, undefined, "not in /sys/fs/btrfs: no guess");
+  assert.deepStrictEqual(json(runGroup(unknown, "io_json", { DISKS: "/" })), []);
+});
+
+test("io_json lists only the devices of the disks that are reported (a disk dropped after a stat timeout takes its io along)", () => {
+  const real = spawnSync("bash", ["-c", "command -v stat"], { encoding: "utf8" }).stdout.trim();
+  const stub = fs.mkdtempSync(path.join(TMP, "sv-stub-"));
+  fs.writeFileSync(path.join(stub, "stat"), `#!/bin/bash\ncase "\${@: -1}" in */srv) exit 1 ;; esac\nexec "${real}" "$@"\n`, { mode: 0o755 });
+  const host = fakeHost({ ...BASE, "proc/diskstats": DISKSTATS });
+  linkDevices(host, { "8:2": "../../block/sda/sda2", "8:17": "../../block/sdb/sdb1" });
+  const env = { DISKS: "/,/srv", PATH: `${stub}:${process.env.PATH}` };
+  assert.deepStrictEqual(json(runGroup(host, "disks_json", env)).map((x) => x.mount), ["/"]);
+  assert.deepStrictEqual(json(runGroup(host, "io_json", env)).map((x) => x.device), ["sda2"]);
+});
+
+test("processes_json: more processes than one command line holds (past ~75,000 on a real host) are all read", () => {
+  const many = { "proc/uptime": "100.00 50.00\n" };
+  for (let i = 1; i <= 4000; i++) many[`proc/${i}/stat`] = stat(i, `p${i}`, 0, 0, i, i);
+  const host = fakeHost({ ...BASE, ...many });
+  // the smallest stack limit gives the kernel's smallest argument space (128 KiB), which 4000 paths overflow
+  const d = json(runGroup(host, "ulimit -s 256; processes_json"));
+  assert.deepStrictEqual(d.mem.map((p) => p.pid), [4000, 3999, 3998, 3997, 3996]);
+});
+
+test("processes_json: a share after a long gap or across a reboot is not 'since the last tick': nothing to compare", () => {
+  const ticks = (first, second) => {
+    const host = fakeHost({ ...BASE, "proc/uptime": first.uptime, "proc/sys/kernel/random/boot_id": first.boot,
+      "proc/10/stat": stat(10, "postgres", 1000, 0, 1, 5) });
+    const state = fs.mkdtempSync(path.join(TMP, "sv-state-"));
+    json(runGroup(host, "processes_json", { STATE: state }));
+    fs.writeFileSync(path.join(host, "proc/uptime"), second.uptime);
+    fs.writeFileSync(path.join(host, "proc/sys/kernel/random/boot_id"), second.boot);
+    fs.writeFileSync(path.join(host, "proc/10/stat"), stat(10, "postgres", 1500, 0, 1, 5));
+    return json(runGroup(host, "processes_json", { STATE: state })).cpu;
+  };
+  assert.strictEqual(ticks({ uptime: "100.00 0\n", boot: "aaa\n" }, { uptime: "110.00 0\n", boot: "aaa\n" })[0].cpuPct, 50);
+  assert.deepStrictEqual(ticks({ uptime: "100.00 0\n", boot: "aaa\n" }, { uptime: "110.00 0\n", boot: "bbb\n" }), [],
+    "another boot, even with a longer uptime and the same start time");
+  assert.deepStrictEqual(ticks({ uptime: "100.00 0\n", boot: "aaa\n" }, { uptime: "5000.00 0\n", boot: "aaa\n" }), [],
+    "the agent was stopped for over an hour");
+});
+
+test("ubuntu_json: the older update-notifier wording 'can be installed immediately' (Ubuntu 20.10, 21.04) counts too", () => {
+  const host = fakeHost({ ...BASE, "var/lib/dpkg/status": "",
+    [NOTIFIER]: "3 updates can be installed immediately.\n1 of these updates is a security update.\n" });
+  assert.deepStrictEqual(json(runGroup(host, "ubuntu_json")), { updates: 3, security: 1, rebootRequired: false, rebootPkgs: [] });
 });
