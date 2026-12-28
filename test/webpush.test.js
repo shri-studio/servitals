@@ -8,8 +8,8 @@ const test = require("node:test");
 const assert = require("node:assert");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
+const { tmp } = require("./helpers/tmp");
 const { loadVapid, vapidHeader, encrypt, sendPush, newKeys, createPushStore, checkSubscription, vapidSubject } = require("../hub/lib/webpush");
 
 // RFC 8291, appendix A
@@ -55,7 +55,7 @@ test("VAPID: an ES256 JWT for the push service's origin, 12 hours, checked with 
 });
 
 test("the VAPID keys are made once and kept 0600; a push carries the encrypted body and the VAPID header", async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sv-push-"));
+  const dir = tmp("sv-push-");
   const f = path.join(dir, "vapid.json");
   const a = loadVapid(f), b = loadVapid(f);
   assert.deepStrictEqual(a, b);
@@ -71,7 +71,6 @@ test("the VAPID keys are made once and kept 0600; a push carries the encrypted b
   assert.deepStrictEqual([sent[0].headers["content-encoding"], sent[0].headers.ttl, sent[0].headers.urgency], ["aes128gcm", "86400", "high"]);
   assert.match(sent[0].headers.authorization, /^vapid t=[\w-]+\.[\w-]+\.[\w-]+, k=/);
   assert.strictEqual(decrypt(sent[0].body, RFC.uaPrivate, RFC.auth), "{\"title\":\"t\"}");
-  fs.rmSync(dir, { recursive: true, force: true });
 });
 
 test("a payload too big for one record is refused; a key that is not a point on the curve, or not base64url, is refused", () => {
@@ -88,12 +87,11 @@ test("the VAPID subject: the first good one of VAPID_SUBJECT, PUBLIC_URL and the
   assert.strictEqual(vapidSubject(["", "http://hub.lan:20002", "https://dash.example.org/"]), "https://dash.example.org", "an http PUBLIC_URL does not hide a known https origin");
   assert.strictEqual(vapidSubject(["mailto:me@example.org", "https://x.example"]), "mailto:me@example.org");
   assert.strictEqual(vapidSubject(["", ""]), "mailto:servitals@localhost");
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sv-push-"));
+  const dir = tmp("sv-push-");
   const f = path.join(dir, "subs.json");
   const s = createPushStore(f);
   s.add({ endpoint: "https://push.example/1", keys: { p256dh: RFC.uaPublic, auth: RFC.auth } }, "phone", "https://dash.example.org");
   assert.strictEqual(createPushStore(f).origin(), "https://dash.example.org", "known after a restart");
-  fs.rmSync(dir, { recursive: true, force: true });
 });
 
 test("a private key with a leading zero byte is kept as 32 bytes, and an old 31-byte file still loads", () => {
@@ -106,11 +104,10 @@ test("a private key with a leading zero byte is kept as 32 bytes, and an old 31-
   const crypto = require("node:crypto");
   let e;
   do { e = crypto.createECDH("prime256v1"); e.generateKeys(); } while (e.getPrivateKey().length === 32);
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sv-push-"));
+  const dir = tmp("sv-push-");
   const f = path.join(dir, "vapid.json");
   fs.writeFileSync(f, JSON.stringify({ publicKey: e.getPublicKey().toString("base64url"), privateKey: e.getPrivateKey().toString("base64url") }));
   const k = loadVapid(f);
   assert.strictEqual(Buffer.from(k.privateKey, "base64url").length, 32);
   assert.match(vapidHeader({ endpoint: "https://push.example/x", subject: "mailto:a@b.example", keys: k }), /^vapid t=/);
-  fs.rmSync(dir, { recursive: true, force: true });
 });

@@ -180,5 +180,4 @@ test("a node whose save failed is not kept in memory: a retry adds it once", () 
   assert.strictEqual(store.list().length, before, "the failed add left nothing behind");
   store.add("nas");
   assert.strictEqual(store.list().length, before + 1);
-  fs.rmSync(dir, { recursive: true, force: true });
 });

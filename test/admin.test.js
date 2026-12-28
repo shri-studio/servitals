@@ -43,7 +43,7 @@ test("admin.json wins over the environment and needs no AUTH_PASS", async () => 
     const w = JSON.parse((await whoami(hub.port, cookieFrom(ok))).body);
     assert.strictEqual(w.user, "owner");
     assert.match(await hub.waitLog(/login=admin\.json/), /login=admin\.json/);
-  } finally { await hub.stop(); fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { await hub.stop(); }
 });
 
 test("a broken admin.json stops the gateway", async () => {
@@ -52,7 +52,6 @@ test("a broken admin.json stops the gateway", async () => {
   const r = await runHubUntilExit({ STATE_DIR: dir });
   assert.strictEqual(r.code, 1);
   assert.match(r.logs, /auth\.admin_unreadable/);
-  fs.rmSync(dir, { recursive: true, force: true });
 });
 
 test("changing the login needs the current password and ends other sessions", async () => {

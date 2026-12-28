@@ -3,8 +3,8 @@
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
+const { tmp } = require("./helpers/tmp");
 const { startHub, login, cookieFrom, request } = require("./helpers/hub");
 
 const { WWW } = require("./helpers/page");
@@ -29,18 +29,17 @@ test("the page names every file it loads with this build's id, and the worker's 
 });
 
 test("a changed page file is a new build id", async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sv-www-"));
+  const dir = tmp("sv-www-");
   fs.cpSync(WWW, dir, { recursive: true });
   const idOf = async () => /content="([0-9a-f]{10})"/.exec((await pageOf({ WWW_DIR: dir })).page)[1];
   const before = await idOf();
   fs.appendFileSync(path.join(dir, "js", "settings.js"), "\n// changed\n");
   assert.notStrictEqual(await idOf(), before);
-  fs.rmSync(dir, { recursive: true, force: true });
 });
 
 test("a page file that is a symlink counts toward the build id", () => {
   const { buildId } = require("../hub/lib/build");
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sv-www-"));
+  const dir = tmp("sv-www-");
   const shared = path.join(dir, "shared.css");
   fs.mkdirSync(path.join(dir, "www"));
   fs.writeFileSync(path.join(dir, "www", "index.html"), "<head></head>");
@@ -49,7 +48,6 @@ test("a page file that is a symlink counts toward the build id", () => {
   const before = buildId(path.join(dir, "www"));
   fs.writeFileSync(shared, "b{}");
   assert.notStrictEqual(buildId(path.join(dir, "www")), before);
-  fs.rmSync(dir, { recursive: true, force: true });
 });
 
 test("the build id goes right after <head>, whatever the charset line looks like", () => {

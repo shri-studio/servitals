@@ -3,8 +3,8 @@
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
+const { tmp } = require("./helpers/tmp");
 const { EventEmitter } = require("node:events");
 const { startHub, request, login, cookieFrom, ctlPost } = require("./helpers/hub");
 
@@ -24,13 +24,12 @@ test("guesses sent at the same time get no more tries than MAX_FAILS", async () 
 });
 
 test("an old failure does not count towards a ban", async () => {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "sv-auth-"));
+  const dataDir = tmp("sv-auth-");
   const ip = "203.0.113.21";
   fs.writeFileSync(path.join(dataDir, "fails.json"), JSON.stringify({ [ip]: { n: 2, last: Date.now() - 25 * 3600e3 } }));
   await withHub({ MAX_FAILS: "3" }, async (hub) => {
     assert.strictEqual((await login(hub.port, { pass: "x", headers: { "x-forwarded-for": ip } })).status, 401);
   }, { dataDir });
-  fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
 test("a malformed cookie or container name is a client error, not a crash", async () => {

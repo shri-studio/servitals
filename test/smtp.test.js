@@ -8,18 +8,17 @@ const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("node:fs");
 const net = require("node:net");
-const os = require("node:os");
 const path = require("node:path");
+const { tmp } = require("./helpers/tmp");
 const tls = require("node:tls");
 const { execFileSync } = require("node:child_process");
 const { sendMail, header } = require("../hub/lib/smtp");
 
 function certFor(ip) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sv-smtp-"));
+  const dir = tmp("sv-smtp-");
   execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-keyout", path.join(dir, "k"), "-out", path.join(dir, "c"),
     "-subj", `/CN=${ip}`, "-addext", `subjectAltName=IP:${ip}`], { stdio: "ignore" });
   const c = { key: fs.readFileSync(path.join(dir, "k")), cert: fs.readFileSync(path.join(dir, "c")) };
-  fs.rmSync(dir, { recursive: true, force: true });
   return c;
 }
 const CERT = certFor("127.0.0.1");

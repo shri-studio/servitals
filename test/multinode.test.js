@@ -3,8 +3,8 @@
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
+const { tmp } = require("./helpers/tmp");
 const { execFileSync } = require("node:child_process");
 const { startHub, request, login, cookieFrom, ctlPost, audits } = require("./helpers/hub");
 const { signRequest } = require("../hub/lib/agentsig");
@@ -156,7 +156,7 @@ test("the page renames, tags and revokes a node; revoking is LAN-only and never 
 });
 
 test("conf.d: file settings win in config.json and are listed as managed; file tags and names win for nodes", async () => {
-  const confd = fs.mkdtempSync(path.join(os.tmpdir(), "sv-confd-"));
+  const confd = tmp("sv-confd-");
   fs.writeFileSync(path.join(confd, "10-site.json"), JSON.stringify({
     settings: { title: "from file", units: { temp: "f" } },
     nodes: { nas: { tags: ["storage"] } },
@@ -185,7 +185,7 @@ test("conf.d: file settings win in config.json and are listed as managed; file t
     await sleep(2100);
     assert.strictEqual((await getJSON(hub, cookie, "/config.json")).body.title, "from file", "a bad file changes nothing");
     assert.match(await hub.waitLog(/config\.file_skipped.*20-bad\.json/), /config\.file_skipped.*20-bad\.json/);
-  } finally { await hub.stop(); fs.rmSync(confd, { recursive: true, force: true }); }
+  } finally { await hub.stop(); }
 });
 
 test("conf.d: fleet.pinned and fleet.hidden take a node id or a name that matches exactly one node", async () => {
@@ -209,7 +209,7 @@ test("conf.d: fleet.pinned and fleet.hidden take a node id or a name that matche
 });
 
 test("conf.d review: entries by id and by name merge; saving settings never copies file values into config.json", async () => {
-  const confd = fs.mkdtempSync(path.join(os.tmpdir(), "sv-confd-"));
+  const confd = tmp("sv-confd-");
   const hub = await startHub({ CONFD_DIR: confd });
   try {
     const c = addNode(hub, "nas");
@@ -229,7 +229,7 @@ test("conf.d review: entries by id and by name merge; saving settings never copi
     fs.rmSync(path.join(confd, "10-a.json"));
     await sleep(2100);
     assert.strictEqual((await getJSON(hub, cookie, "/config.json")).body.title, "my lab", "and come back when the file goes");
-  } finally { await hub.stop(); fs.rmSync(confd, { recursive: true, force: true }); }
+  } finally { await hub.stop(); }
 });
 
 test("after a rotation both secrets work for 24 hours, each answered with its own signature; then only the new one", async () => {

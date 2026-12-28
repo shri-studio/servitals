@@ -12,8 +12,8 @@ const fs = require("node:fs");
 const http = require("node:http");
 const https = require("node:https");
 const net = require("node:net");
-const os = require("node:os");
 const path = require("node:path");
+const { tmp } = require("./helpers/tmp");
 const { execFileSync } = require("node:child_process");
 const { createOutbound, noProxy, parseProxy } = require("../hub/lib/proxy");
 
@@ -21,12 +21,11 @@ const listen = (srv) => new Promise((r) => srv.listen(0, "127.0.0.1", () => r(sr
 const close = (...srvs) => Promise.all(srvs.map((s) => new Promise((r) => { s.closeAllConnections && s.closeAllConnections(); s.close(() => r()); })));
 
 function certFor(host) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sv-out-"));
+  const dir = tmp("sv-out-");
   execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
     "-keyout", path.join(dir, "key.pem"), "-out", path.join(dir, "cert.pem"),
     "-subj", `/CN=${host}`, "-addext", `subjectAltName=DNS:${host}`], { stdio: "ignore" });
   const c = { key: fs.readFileSync(path.join(dir, "key.pem")), cert: fs.readFileSync(path.join(dir, "cert.pem")) };
-  fs.rmSync(dir, { recursive: true, force: true });
   return c;
 }
 
@@ -156,11 +155,10 @@ test("a proxy that refuses, a destination too slow or too talkative: an error th
 });
 
 test("an IP address through the proxy is checked against the IP; a % in a proxy password does not stop the hub; a bad header is an error", async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sv-out-"));
+  const dir = tmp("sv-out-");
   execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-keyout", path.join(dir, "k"), "-out", path.join(dir, "c"),
     "-subj", "/CN=ip", "-addext", "subjectAltName=IP:127.0.0.1"], { stdio: "ignore" });
   const c = { key: fs.readFileSync(path.join(dir, "k")), cert: fs.readFileSync(path.join(dir, "c")) };
-  fs.rmSync(dir, { recursive: true, force: true });
   const local = certFor("localhost");
   const dest = https.createServer(c, echo), fake = https.createServer(local, echo);
   const [dport, fport] = [await listen(dest), await listen(fake)];

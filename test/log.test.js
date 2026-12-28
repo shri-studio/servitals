@@ -3,8 +3,8 @@
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
+const { tmp } = require("./helpers/tmp");
 const { createLogger } = require("../hub/lib/log");
 
 const fixedNow = () => new Date("2026-09-24T12:00:00.000Z");
@@ -65,20 +65,16 @@ test("secret-looking field names are redacted", () => {
 });
 
 test("audit writes JSON lines to the audit file with mode 0600 and rotates", () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sv-log-"));
+  const dir = tmp("sv-log-");
   const file = path.join(dir, "audit.log");
-  try {
-    const { log, lines } = capture({ auditFile: file, auditMaxBytes: 200 });
-    log.audit("auth.login_ok", { ip: "192.0.2.1", password: "nope" });
-    assert.strictEqual(lines.length, 1, "audit events also go to the normal log");
-    const first = JSON.parse(fs.readFileSync(file, "utf8").trim());
-    assert.strictEqual(first.event, "auth.login_ok");
-    assert.strictEqual(first.password, "[redacted]");
-    assert.strictEqual(fs.statSync(file).mode & 0o777, 0o600);
-    for (let i = 0; i < 5; i++) log.audit("auth.login_fail", { ip: "192.0.2.1", n: i });
-    assert.ok(fs.existsSync(file + ".1"), "rotated file exists");
-    assert.ok(fs.statSync(file).size <= 200);
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
+  const { log, lines } = capture({ auditFile: file, auditMaxBytes: 200 });
+  log.audit("auth.login_ok", { ip: "192.0.2.1", password: "nope" });
+  assert.strictEqual(lines.length, 1, "audit events also go to the normal log");
+  const first = JSON.parse(fs.readFileSync(file, "utf8").trim());
+  assert.strictEqual(first.event, "auth.login_ok");
+  assert.strictEqual(first.password, "[redacted]");
+  assert.strictEqual(fs.statSync(file).mode & 0o777, 0o600);
+  for (let i = 0; i < 5; i++) log.audit("auth.login_fail", { ip: "192.0.2.1", n: i });
+  assert.ok(fs.existsSync(file + ".1"), "rotated file exists");
+  assert.ok(fs.statSync(file).size <= 200);
 });

@@ -5,7 +5,7 @@ const { spawn } = require("node:child_process");
 const http = require("node:http");
 const net = require("node:net");
 const fs = require("node:fs");
-const os = require("node:os");
+const { tmp } = require("./tmp");
 const path = require("node:path");
 
 const SERVER = path.join(__dirname, "..", "..", "hub", "server.js");
@@ -76,7 +76,7 @@ function baseEnv(port, dataDir, upstreamPort) {
 async function startHub(env = {}, { dataDir: keepDir, port: fixedPort } = {}) {
   // the upstream first: a port freePort() just released can go to the next listen(0)
   const upstream = await startUpstream();
-  const dataDir = keepDir || fs.mkdtempSync(path.join(os.tmpdir(), "sv-hub-"));
+  const dataDir = keepDir || tmp("sv-hub-");
   // another process can still take the port between freePort() and the hub's listen:
   // the hub then exits with EADDRINUSE, and it gets another port
   const launch = async () => {
@@ -131,7 +131,7 @@ async function startHub(env = {}, { dataDir: keepDir, port: fixedPort } = {}) {
 // Run a gateway that is expected to exit on its own (bad configuration).
 async function runHubUntilExit(env = {}, timeoutMs = 5000) {
   const port = await freePort();
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "sv-hub-"));
+  const dataDir = tmp("sv-hub-");
   const child = spawn(process.execPath, [SERVER], {
     env: { ...baseEnv(port, dataDir, 9), ...env },
     stdio: ["ignore", "pipe", "pipe"],

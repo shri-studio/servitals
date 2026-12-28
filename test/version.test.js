@@ -3,8 +3,8 @@
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
+const { tmp } = require("./helpers/tmp");
 const { VERSION, readVersion } = require("../hub/lib/version");
 const { startHub, request, login, cookieFrom } = require("./helpers/hub");
 
@@ -22,13 +22,12 @@ test("hub reads the same version", () => {
 });
 
 test("readVersion ignores missing or malformed files", () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sv-ver-"));
+  const dir = tmp("sv-ver-");
   const bad = path.join(dir, "VERSION");
   fs.writeFileSync(bad, "not a version\n");
   assert.strictEqual(readVersion([path.join(dir, "missing"), bad]), "unknown");
   fs.writeFileSync(bad, "2.3.4\n");
   assert.strictEqual(readVersion([path.join(dir, "missing"), bad]), "2.3.4");
-  fs.rmSync(dir, { recursive: true, force: true });
 });
 
 test("CHANGELOG has a section for this version", () => {

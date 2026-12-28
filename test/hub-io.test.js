@@ -3,14 +3,14 @@
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
+const { tmp } = require("./helpers/tmp");
 const net = require("node:net");
 const http = require("node:http");
 const { startHub, login, cookieFrom, ctlPost, request } = require("./helpers/hub");
 
 test("bad weather places and clocks are dropped on save and from a file saved before", async () => {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "sv-cfg-"));
+  const dataDir = tmp("sv-cfg-");
   const good = { name: "Muscat", latitude: 23.58, longitude: 58.41 }, utc = { label: "UTC", tz: "UTC" };
   fs.writeFileSync(path.join(dataDir, "config.json"), JSON.stringify({ title: "lab", weather: [null, good], clocks: [{ label: "x" }, utc] }));
   const hub = await startHub({}, { dataDir });
@@ -25,11 +25,11 @@ test("bad weather places and clocks are dropped on save and from a file saved be
     assert.strictEqual(r.status, 200, "a save always goes through");
     c = await get();
     assert.deepStrictEqual([c.title, c.weather, c.clocks], ["lab 2", [good], [utc]]);
-  } finally { await hub.stop(); fs.rmSync(dataDir, { recursive: true, force: true }); }
+  } finally { await hub.stop(); }
 });
 
 test("a docker answer cut off mid-body still answers the page", async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sv-dock-"));
+  const dir = tmp("sv-dock-");
   const sock = path.join(dir, "docker.sock");
   // headers say 1000 bytes, then the daemon goes away after 10
   const fake = net.createServer((c) => c.once("data", () => {
@@ -45,7 +45,7 @@ test("a docker answer cut off mid-body still answers the page", async () => {
       new Promise((res) => setTimeout(() => res({ status: "hung" }), 3000)),
     ]);
     assert.notStrictEqual(r.status, "hung");
-  } finally { await hub.stop(); fake.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { await hub.stop(); fake.close(); }
 });
 
 test("an upstream answer cut off after its headers ends the page request and leaves the hub healthy", async () => {

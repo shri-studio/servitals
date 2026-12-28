@@ -6,13 +6,14 @@ const http = require("node:http");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { tmp: tempDir } = require("./helpers/tmp");
 const { createStatic } = require("../hub/lib/static");
 const { request } = require("./helpers/hub");
 
 const INDEX = "<title>servitals</title>";
 
 async function withStatic(fn) {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sv-static-"));
+  const tmp = tempDir("sv-static-");
   const root = path.join(tmp, "www");
   fs.mkdirSync(path.join(root, "fonts"), { recursive: true });
   fs.writeFileSync(path.join(root, "index.html"), INDEX);
@@ -22,10 +23,7 @@ async function withStatic(fn) {
   fs.symlinkSync(path.join(tmp, "secret.txt"), path.join(root, "leak.txt"));
   const srv = http.createServer(createStatic(root));
   await new Promise((r) => srv.listen(0, "127.0.0.1", r));
-  try { await fn(srv.address().port); } finally {
-    srv.close();
-    fs.rmSync(tmp, { recursive: true, force: true });
-  }
+  try { await fn(srv.address().port); } finally { srv.close(); }
 }
 
 test("serves index.html for / with type and validators", async () => {

@@ -521,7 +521,7 @@ test("Matrix: every message has its own transaction id, alerts and tests alike, 
   for (const t of txns) assert.match(t, /^[A-Za-z0-9]+$/, "safe in a URL path as it is");
 });
 
-test("a channel id saved again with another type is a new channel: its secrets must be typed, the old type's settings are not kept", () => {
+test("a channel id saved again with another type is a new channel: its secrets must be typed, the old type's settings are not kept", async () => {
   const was = { channels: [ntfy({ id: "ch_x" })] };
   const gotify = (token) => ({ id: "ch_x", type: "gotify", name: "phone", min: "warning", on: true, config: { server: "https://g.test", token, topic: "sv-home" } });
   assert.throws(() => checkChannels({ channels: [gotify(SECRET)] }, was), /phone: token: type it again/, "ntfy's token never goes to gotify");
@@ -530,7 +530,8 @@ test("a channel id saved again with another type is a new channel: its secrets m
   const s = setup({ channels: [ntfy({ id: "ch_x" })] });
   s.n.setConfig({ channels: [gotify("gtk")] });
   s.n.onEvent(ev("firing", "warning"));
-  return s.n.flush().then(() => assert.deepStrictEqual(s.sent.map((r) => r.url), ["https://g.test/message"]));
+  await s.n.flush();
+  assert.deepStrictEqual(s.sent.map((r) => r.url), ["https://g.test/message"]);
 });
 
 test("adding a channel keeps the saved ones as they were (their secrets sent back masked); the new one needs its secrets typed", () => {
@@ -540,7 +541,7 @@ test("adding a channel keeps the saved ones as they were (their secrets sent bac
   assert.throws(() => s.n.setConfig({ channels: [...page, hook({ config: { url: "https://hooks.test/new", secret: SECRET } })] }), /pager: secret: type it again/);
   assert.deepStrictEqual(s.n.view().channels.map((c) => c.id), ["ch_n"], "a refused save changes nothing");
   s.n.setConfig({ channels: [...page, hook()] });
-  const saved = JSON.parse(fs.readFileSync(path.join(s.dir, fs.readdirSync(s.dir).find((f) => /channels/.test(f))), "utf8"));
+  const saved = JSON.parse(fs.readFileSync(path.join(s.dir, "channels.json"), "utf8"));
   assert.deepStrictEqual(saved.channels, [ntfy(), hook()]);
 });
 

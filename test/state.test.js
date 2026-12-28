@@ -3,8 +3,8 @@
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
+const { tmp } = require("./helpers/tmp");
 const { startHub, runHubUntilExit, request, login, cookieFrom, ctlPost } = require("./helpers/hub");
 const { writeFileAtomic } = require("../hub/lib/fsutil");
 
@@ -12,7 +12,7 @@ async function withHub(env, fn) {
   const hub = await startHub(env);
   try { await fn(hub); } finally { await hub.stop(); }
 }
-const tmpdir = () => fs.mkdtempSync(path.join(os.tmpdir(), "sv-state-"));
+const tmpdir = () => tmp("sv-state-");
 
 test("writeFileAtomic replaces the file whole and sets the mode", () => {
   const d = tmpdir();
@@ -22,7 +22,6 @@ test("writeFileAtomic replaces the file whole and sets the mode", () => {
   assert.strictEqual(fs.readFileSync(f, "utf8"), "two");
   assert.strictEqual(fs.statSync(f).mode & 0o777, 0o600);
   assert.deepStrictEqual(fs.readdirSync(d), ["x.json"]);
-  fs.rmSync(d, { recursive: true, force: true });
 });
 
 test("STATE_DIR wins over DATA_DIR", async () => {
@@ -30,7 +29,6 @@ test("STATE_DIR wins over DATA_DIR", async () => {
   await withHub({ STATE_DIR: state }, async () => {
     assert.ok(fs.existsSync(path.join(state, "secret")));
   });
-  fs.rmSync(state, { recursive: true, force: true });
 });
 
 test("config.json lives in the state dir and needs a session", async () => {
@@ -60,7 +58,6 @@ test("an old www/config.json is copied to the state dir once", async () => {
     assert.ok(fs.existsSync(path.join(www, "config.json")), "the original stays");
     assert.match(await hub.waitLog(/config\.migrated/), /config\.migrated/);
   });
-  fs.rmSync(www, { recursive: true, force: true });
 });
 
 test("the gateway creates the local node and its agent credentials", async () => {
@@ -82,7 +79,6 @@ test("the gateway creates the local node and its agent credentials", async () =>
     assert.strictEqual(again.split("\n")[1], text.split("\n")[1], "same node id after a restart");
     assert.match(again, /^HUB_URL=http:\/\/gateway:8080$/m);
   } finally { await second.stop(); }
-  fs.rmSync(dir, { recursive: true, force: true });
 });
 
 test("a broken nodes.json stops the gateway instead of replacing the nodes", async () => {
@@ -92,5 +88,4 @@ test("a broken nodes.json stops the gateway instead of replacing the nodes", asy
   assert.strictEqual(r.code, 1);
   assert.match(r.logs, /nodes\.unreadable/);
   assert.strictEqual(fs.readFileSync(path.join(dir, "nodes.json"), "utf8"), "{ not json");
-  fs.rmSync(dir, { recursive: true, force: true });
 });
