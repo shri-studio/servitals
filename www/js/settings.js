@@ -160,7 +160,8 @@ function showSettings() {
   $("#cfg-name").value = cfg.title || "";
   $("#fav-preview").src = cfg.favicon || $("#favicon").href;
   $("#fav-emoji").value = "";
-  $("#cfg-refresh").value = cfg.refreshSec;
+  // a time out of range (a hand-edited config.json) shows as it would be saved, so it never blocks a save
+  $("#cfg-refresh").value = clamp(Math.round(+cfg.refreshSec || 60), 5, 900);
   $("#acct-user").value = whoUser;
   // each list starts with the hub's default, chosen while this browser has no look of its own
   const look = (sel, key, hubWord, current, options) => {
@@ -178,15 +179,20 @@ function showSettings() {
     DENSITIES.map(n => `<option value="${n}">${esc(tr("density." + n))}</option>`).join(""));
   for (const k of Object.keys(LOOK_NOW)) $("#cfg-def-" + k).checked = false;
   $("#cfg-kiosk").checked = !!cfg.kiosk;
-  $("#cfg-kiosksec").value = cfg.kioskSec || 20;
+  $("#cfg-kiosksec").value = clamp(Math.round(+cfg.kioskSec || 20), 5, 600);
   for (const [k, v] of Object.entries(units())) $("#cfg-u-" + k).value = v;
   renderServers();
   const opening = !isOpen("#overlay");
   loadNodes().then(() => {
-    // the servers drawn again are no change of the person's
-    const changed = settingsChanged();
     renderServers({ keep: true });
-    if (!changed) settingsForm = JSON.stringify(formSettings());
+    // the servers drawn are no change of the person's: what was saved reads as the rows show it
+    // (in their order, without a server that is gone)
+    if (!settingsSaved || !$$("#cfg-servers .srv").length) return;
+    const base = JSON.parse(settingsForm), saved = settingsSaved.fleet || {}, ids = fleetNodes.map(n => n.id);
+    const rows = l => ids.filter(id => (Array.isArray(l) ? l : []).includes(id));
+    base.fleet = { ...base.fleet, pinned: rows(saved.pinned), hidden: rows(saved.hidden) };
+    settingsForm = JSON.stringify(base);
+    drawDirty();
   });
   markManaged();
   $("#acct-msg").textContent = "";
@@ -550,7 +556,7 @@ function initSettings() {
   $("#cfg-export").onclick = exportSettings;
   $("#cfg-f-card").onchange = capCards;
   // the save bar follows every edit (after the control's own handler has changed cfg)
-  for (const ev of ["input", "change", "click"]) $("#overlay").addEventListener(ev, drawDirty);
+  for (const ev of ["input", "change", "click", "drop"]) $("#overlay").addEventListener(ev, drawDirty);
 
   // import: fills the form; nothing is saved until the person presses save
   $("#cfg-import").onclick = () => $("#cfg-import-file").click();

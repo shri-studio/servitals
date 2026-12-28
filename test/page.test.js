@@ -1999,7 +1999,7 @@ test("first run: settings closed without saving put back what was saved, after a
   assert.deepStrictEqual(marks.slice(0, 2), [["#cfg-dirty", "hidden", true], ["#cfg-save", "primary", false]]);
   // the backdrop and Escape go through closeSettings; the save bar follows every edit and stays in sight
   assert.match(JS, /\$\("#overlay"\)\.onclick = e => \{ if \(e\.target === \$\("#overlay"\)\) closeSettings\(\); \};/);
-  assert.match(pageSrc("initSettings"), /for \(const ev of \["input", "change", "click"\]\) \$\("#overlay"\)\.addEventListener\(ev, drawDirty\);/);
+  assert.match(pageSrc("initSettings"), /for \(const ev of \["input", "change", "click", "drop"\]\) \$\("#overlay"\)\.addEventListener\(ev, drawDirty\);/);
   assert.ok(HTML.includes('<span class="dirty hidden" id="cfg-dirty" role="status" data-i18n="set.unsaved">'));
   assert.match(CSS, /\.modal \.btns \{[^}]*position: sticky; bottom: 0;/);
 });
@@ -2139,6 +2139,9 @@ test("first run: why a rule or channel save failed stays beside the form, the bo
   assert.strictEqual(s.errorRow(s.chState, (r) => r.name), 1);
   s.chState.error.at = "channel 1";
   assert.strictEqual(s.errorRow(s.chState, (r) => r.name), 0);
+  s.chState.rows.push({ id: "ch_c", name: "mail", type: "email", config: {} });
+  s.chState.error.at = "mail";
+  assert.strictEqual(s.errorRow(s.chState, (r) => r.name), -1, "two of that name: none marked rather than the wrong one");
   assert.match(s.chHtml(), /<p class="warn" role="alert">not saved: mail: host: needed<\/p>/);
   s.forgetAlertEdits();
   assert.doesNotMatch(s.chHtml(), /role="alert"/);

@@ -229,7 +229,10 @@ function errorRow(st, name) {
   const at = st.error && st.error.at;
   if (!at) return -1;
   const n = /^(rule|channel) (\d+)$/.exec(at);
-  return n ? Number(n[2]) - 1 : st.rows.findIndex(r => name(r) === at);
+  if (n) return Number(n[2]) - 1;
+  // two rows of that name: which one is not known, so none is marked
+  const named = st.rows.flatMap((r, i) => (name(r) === at ? [i] : []));
+  return named.length === 1 ? named[0] : -1;
 }
 // after a draw: the box the hub named, in the row it named, is marked until the next save (and gets
 // the focus on the draw that tells the refusal)
