@@ -202,3 +202,49 @@ test("a sweep carries on past a file or a node it cannot read", () => {
   assert.doesNotThrow(() => h.sweep());
   assert.ok(!h.series("nodeaaaaaaaa").includes("disk./old.used"), "the silent series still goes");
 });
+
+test("a restart within a minute keeps that minute's samples from before it, merged with those after", () => {
+  const d = dir(), c = clock();
+  const a = createHistory(d, { now: c.now });
+  c.at(0); a.add("nodeaaaaaaaa", { cpu: 10 }); c.at(0.25); a.add("nodeaaaaaaaa", { cpu: 20 });
+  c.at(0.5); a.flush();                                             // SIGTERM half way through the minute
+  const b = createHistory(d, { now: c.now });
+  b.add("nodeaaaaaaaa", { cpu: 40 });
+  assert.deepStrictEqual(pts(b.query("nodeaaaaaaaa", "cpu", "1h")).at(-1), [27.5, 10, 40], "the minute in progress, merged");
+  c.at(0.75); b.add("nodeaaaaaaaa", { cpu: 60 }); b.flush(); b.flush();   // flushed twice: counted once
+  assert.deepStrictEqual(pts(b.query("nodeaaaaaaaa", "cpu", "1h")).at(-1), [32.5, 10, 60], "half the minute each side");
+  c.at(1); b.add("nodeaaaaaaaa", { cpu: 1 }); b.flush();
+  assert.deepStrictEqual(pts(b.query("nodeaaaaaaaa", "cpu", "1h")).slice(-2), [[32.5, 10, 60], [1, 1, 1]], "the next minute is its own");
+  assert.deepStrictEqual(pts(b.query("nodeaaaaaaaa", "cpu", "7d")).at(-1), [16.75, 1, 60], "the 10-minute point from the merged minute");
+});
+
+test("mounts cut to the same 128 characters keep a series each; shorter mounts keep their names", () => {
+  const cut = "/srv/" + "x".repeat(123);                           // what the snapshot keeps of two longer mounts
+  const s = seriesOf({ disks: [
+    { mount: cut, source: "/dev/sdb1", device: "sdb1", pct: 10 }, { mount: cut, source: "/dev/sdc1", device: "sdc1", pct: 20 },
+    { mount: "/", source: "/dev/sda1", pct: 30 },
+  ] });
+  const names = Object.keys(s);
+  assert.strictEqual(names.length, 3);
+  assert.strictEqual(s["disk./.used"], 30);
+  const long = names.filter((n) => n !== "disk./.used");
+  assert.notStrictEqual(long[0], long[1]);
+  for (const n of long) assert.match(n, /^disk\.\/srv\/x+~[0-9a-f]{8}\.used$/);
+  assert.deepStrictEqual(long.map((n) => s[n]).sort(), [10, 20]);
+  assert.deepStrictEqual(Object.keys(seriesOf({ disks: [{ mount: cut, source: "/dev/sdb1", device: "sdb1", pct: 1 }] })), [long[0]], "the same name every time");
+});
+
+test("a query reads the points it answers with, not the whole file", () => {
+  const c = clock(), h = createHistory(dir(), { now: c.now });
+  for (let m = 0; m < 120; m++) { c.at(m); h.add("nodeaaaaaaaa", { cpu: m }); }
+  h.flush();
+  let bytes = 0;
+  const [rf, rs] = [fs.readFileSync, fs.readSync];
+  fs.readFileSync = (...a) => { const b = rf.apply(fs, a); bytes += b.length; return b; };
+  fs.readSync = (...a) => { const n = rs.apply(fs, a); bytes += n; return n; };
+  let r;
+  try { r = h.query("nodeaaaaaaaa", "cpu", "1h"); } finally { [fs.readFileSync, fs.readSync] = [rf, rs]; }
+  assert.deepStrictEqual(pts(r).at(-1), [119, 119, 119]);
+  assert.deepStrictEqual(pts(r)[0], [60, 60, 60]);
+  assert.ok(bytes <= 32 + 60 * 12, `${bytes} bytes read for an hour`);
+});

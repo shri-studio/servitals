@@ -168,6 +168,15 @@ All notable changes to this project are documented here. The format follows
   changes: a save made from a copy that another tab has saved over since is
   refused (409), and the page says so and offers to reload the current
   version. A save without a revision (an older page, a script) still works.
+- History: a hub restart within a minute kept only that minute's samples
+  from after the restart; the ones written before it are now merged in, each
+  side weighted by its part of the minute.
+- History: two disks whose mounts the hub cut to the same 128 characters
+  shared one series. A cut mount's series now carries a short hash of the
+  disk's source and device (`disk.<mount>~1a2b3c4d.used`); shorter mounts keep
+  their names and their history.
+- History: a query read the series' whole file (55 KB) each time; it now
+  reads the header and the points it answers with (under 1 KB for an hour).
 - Alerts: a rule waiting out its time (for example 15 minutes of high CPU)
   counted the time across a gap in the pushes, so a server back after being
   off fired at once on a condition nobody saw hold. The wait now runs only over
