@@ -28,10 +28,9 @@ async function importFile(f) {
   if (f.size > 512 * 1024) return toast(tr("set.importBig"), true);
   const r = importSettings(await f.text().catch(() => ""), fleetNodes);
   if (!r.ok) return toast(r.error, true);
-  if (!beforeImport) beforeImport = cfg;
   cfg = deepMerge(structuredClone(DEFAULTS), r.cfg);
   applyManaged(); fixPanelOrder();
-  openSettings();
+  showSettings();
   toast(r.skipped.length ? tr("set.importedSkipped", { keys: r.skipped.join(", ") }) : tr("set.imported"));
 }
 
@@ -182,11 +181,42 @@ function showSettings() {
   $("#cfg-kiosksec").value = cfg.kioskSec || 20;
   for (const [k, v] of Object.entries(units())) $("#cfg-u-" + k).value = v;
   renderServers();
-  loadNodes().then(() => renderServers({ keep: true }));
+  const opening = !isOpen("#overlay");
+  loadNodes().then(() => {
+    // the servers drawn again are no change of the person's
+    const changed = settingsChanged();
+    renderServers({ keep: true });
+    if (!changed) settingsForm = JSON.stringify(formSettings());
+  });
   markManaged();
   $("#acct-msg").textContent = "";
   drawPush();
-  $("#overlay").classList.add("open");
+  // drawn again while open (an import): what to go back to stays what was saved
+  if (opening) markSettingsSaved(); else drawDirty();
+  openDialog("#overlay");
+}
+
+/* unsaved changes: settings remember cfg as it was saved (when they opened, or at a save) and the
+   form as it then read; closing without saving puts cfg back (app.js: closeSettings) */
+let settingsSaved = null, settingsForm = "";
+function markSettingsSaved() {
+  settingsSaved = structuredClone(cfg);
+  settingsForm = JSON.stringify(formSettings());
+  drawDirty();
+}
+function settingsChanged() { return !!settingsSaved && JSON.stringify(formSettings()) !== settingsForm; }
+function restoreSettings() {
+  if (!settingsSaved) return;
+  const places = JSON.stringify(cfg.weather);
+  cfg = settingsSaved;
+  settingsSaved = null;
+  applyConfig(JSON.stringify(cfg.weather) !== places);
+}
+// the save bar says when something is not saved yet
+function drawDirty() {
+  const on = settingsChanged();
+  $("#cfg-dirty").classList.toggle("hidden", !on);
+  $("#cfg-save").classList.toggle("primary", on);
 }
 
 // the parts of a look, each with what this browser shows now; each can become everyone's default
@@ -294,6 +324,9 @@ async function saveAccount() {
   const msg = $("#acct-msg");
   const user = $("#acct-user").value.trim();
   const password = $("#acct-new").value;
+  // what is missing, before the hub would only say the password is wrong
+  if (!password && (!user || user === whoUser)) { msg.textContent = tr("set.loginNothing"); return; }
+  if (!$("#acct-current").value) { msg.textContent = tr("set.loginNeedCurrent"); $("#acct-current").focus(); return; }
   if (password !== $("#acct-new2").value) { msg.textContent = tr("set.loginDiffer"); return; }
   let r, d;
   try { ({ r, j: d } = await postJson("/__ctl/account", { current: $("#acct-current").value, user, password })); }
@@ -421,54 +454,61 @@ async function wxSearch() {
   } catch (e) { $("#wx-results").textContent = tr("set.wxFailed"); }
 }
 
-async function saveSettings() {
-  beforeImport = null;   // an import is kept once saved
-  cfg.title = $("#cfg-name").value.trim() || "servitals";
-  cfg.refreshSec = clamp(+$("#cfg-refresh").value || 60, 5, 900);
+// the settings the form holds now: cfg (the panels, places, clocks and icon change it as they are
+// edited) with the fields read at save
+function formSettings() {
+  const c = structuredClone(cfg);
+  c.title = $("#cfg-name").value.trim() || "servitals";
+  c.refreshSec = clamp(+$("#cfg-refresh").value || 60, 5, 900);
   // this browser's look becomes everyone's default only when asked, each part on its own
   for (const [k, now] of Object.entries(LOOK_NOW)) {
-    if ($("#cfg-def-" + k).checked) cfg[k] = now();
+    if ($("#cfg-def-" + k).checked) c[k] = now();
   }
-  const was = !!cfg.kiosk, wasSec = cfg.kioskSec;
-  cfg.kiosk = $("#cfg-kiosk").checked;
-  // whoever turns kiosk on for everyone keeps the controls in this browser
-  if (cfg.kiosk && !was && lsGet("kiosk") === null) lsSet("kiosk", "0");
-  cfg.kioskSec = clamp(+$("#cfg-kiosksec").value || 20, 5, 600);
-  const kioskChanged = cfg.kiosk !== was || cfg.kioskSec !== wasSec;
-  cfg.units = Object.fromEntries(Object.keys(UNIT_CHOICES).map((k) => [k, $("#cfg-u-" + k).value]));
+  c.kiosk = $("#cfg-kiosk").checked;
+  c.kioskSec = clamp(+$("#cfg-kiosksec").value || 20, 5, 600);
+  c.units = Object.fromEntries(Object.keys(UNIT_CHOICES).map((k) => [k, $("#cfg-u-" + k).value]));
   const form = readServersForm(), drawn = $$("#cfg-servers .srv").length > 0, prev = cfg.fleet || {};
-  cfg.fleet = {
+  c.fleet = {
     sort: form.sort, group: form.group, card: form.card.slice(0, 4),
     // without the server list (the hub did not answer) keep what was saved
     pinned: drawn ? form.pinned : prev.pinned || [],
     hidden: drawn ? form.hidden : prev.hidden || [],
   };
-  // panels/order/size/favicon are already updated live by the settings widgets
-
-  applyConfig();
-  if (kioskChanged) startKiosk();
-  startLoop();
-  closeSettings();
-
-  // persist: server-side (all viewers) if we can, else per-browser
-  const { favicon, ...rest } = cfg;   // put favicon last so config.json stays readable
-  const payload = { ...rest, favicon };
-  try {
-    const { r, j } = await postJson("/__ctl/config", payload);
-    if (r.ok) { lsDel("cfg"); toast(tr("set.saved")); return; }
-    saveConfig(); toast(j.error ? tr("set.savedLocalWhy", { error: j.error }) : tr("set.savedLocal"));
-  } catch (e) {
-    saveConfig(); toast(tr("set.savedLocal"));
-  }
+  return c;
 }
 
-// back to the hub's defaults; an import not saved is dropped too, so closing keeps the reset
-function resetSettings() {
+async function saveSettings() {
+  // a number out of its range is not quietly changed: the field says so, and nothing is saved
+  for (const el of [$("#cfg-refresh"), $("#cfg-kiosksec")]) {
+    if (el.checkValidity()) continue;
+    el.focus();
+    toast(tr("set.range", { field: el.closest(".field").querySelector("span").textContent, min: el.min, max: el.max }), true);
+    return;
+  }
+  const was = !!cfg.kiosk, wasSec = cfg.kioskSec;
+  cfg = formSettings();
+  // whoever turns kiosk on for everyone keeps the controls in this browser
+  if (cfg.kiosk && !was && lsGet("kiosk") === null) lsSet("kiosk", "0");
+  markSettingsSaved();
+  applyConfig();
+  if (cfg.kiosk !== was || cfg.kioskSec !== wasSec) startKiosk();
+  startLoop();
+  closeSettings();
+  // for everyone when the hub takes it, else in this browser
+  await persistConfig();
+}
+
+// back to the hub's settings, after asking: this browser's own copy is gone at once, so there is
+// nothing left to save and closing keeps the reset
+async function resetSettings() {
+  if (!await confirmDialog(tr("set.resetQ"), { title: tr("set.resetTitle"), yes: tr("set.reset"), danger: true, note: tr("set.resetNote") })) return;
   lsDel("cfg");
-  beforeImport = null;
   cfg = structuredClone(DEFAULTS);
   applyManaged(); fixPanelOrder();
-  applyConfig(); openSettings(); startLoop();
+  applyConfig(); startKiosk(); startLoop();
+  showSettings();
+  markSettingsSaved();
+  toast(tr("set.resetDone"));
 }
 
 // wiring for the settings controls, once, when this file has loaded
@@ -502,6 +542,8 @@ function initSettings() {
   $("#cfg-reset").onclick = resetSettings;
   $("#cfg-export").onclick = exportSettings;
   $("#cfg-f-card").onchange = capCards;
+  // the save bar follows every edit (after the control's own handler has changed cfg)
+  for (const ev of ["input", "change", "click"]) $("#overlay").addEventListener(ev, drawDirty);
 
   // import: fills the form; nothing is saved until the person presses save
   $("#cfg-import").onclick = () => $("#cfg-import-file").click();
@@ -516,7 +558,7 @@ function initSettings() {
     const f = e.target.files[0]; if (!f) return;
     if (f.size > 200 * 1024) { toast(tr("set.iconTooBig"), true); return; }
     const rd = new FileReader();
-    rd.onload = () => { cfg.favicon = rd.result; $("#fav-preview").src = rd.result; };
+    rd.onload = () => { cfg.favicon = rd.result; $("#fav-preview").src = rd.result; drawDirty(); };
     rd.readAsDataURL(f);
   };
   $("#fav-emoji").oninput = e => {

@@ -33,7 +33,7 @@
     <div class="right">
       <div class="hclock" id="headclock">--:--:--</div>
       <div class="hdate" id="headdate">&mdash;</div>
-      <div class="keyhint"><button type="button" class="key" id="btn-reload" data-i18n="key.reload" hidden>[reload]</button><button type="button" class="key" id="btn-refresh" data-i18n="key.refresh">[r] refresh</button> &nbsp; <button type="button" class="key" id="btn-settings" data-i18n="key.settings">[s] settings</button> &nbsp; <button type="button" class="key" id="btn-alerts"><span data-i18n="key.alerts">[a] alerts</span> <span id="alerts-count" class="abadge hidden"></span></button> &nbsp; <button type="button" class="key" id="btn-theme" data-i18n="key.theme">[t] theme</button> &nbsp; <button type="button" class="key" id="btn-style" data-i18n="key.style">[y] style</button> &nbsp; <form method="post" action="/__auth/logout" class="logout-form"><button type="submit" class="linkbtn" data-i18n="key.logout">[logout]</button></form></div>
+      <div class="keyhint"><button type="button" class="key" id="btn-reload" data-i18n="key.reload" hidden>[reload]</button><button type="button" class="key" id="btn-refresh" data-key="r" data-i18n="key.refresh">refresh</button> &nbsp; <button type="button" class="key" id="btn-settings" data-key="s" data-i18n="key.settings">settings</button> &nbsp; <button type="button" class="key" id="btn-alerts" data-key="a"><span data-i18n="key.alerts">alerts</span> <span id="alerts-count" class="abadge hidden"></span></button> &nbsp; <button type="button" class="key" id="btn-theme" data-key="t" data-i18n="key.theme">mode</button> &nbsp; <button type="button" class="key" id="btn-style" data-key="y" data-i18n="key.style">style</button> &nbsp; <form method="post" action="/__auth/logout" class="logout-form"><button type="submit" class="linkbtn" data-i18n="key.logout">[logout]</button></form></div>
     </div>
   </div>
 
@@ -67,7 +67,7 @@
     </div>
 
     <div class="panel" data-panel="temp">
-      <h2 data-i18n="panel.temp">thermal</h2>
+      <h2><span data-i18n="panel.temp">thermal</span></h2>
       <div class="big"><span id="temp-pkg">--</span><span class="unit" id="temp-unit"></span></div>
       <div id="temp-bar"></div>
       <div class="sparkmini" id="temp-spark"></div>
@@ -91,7 +91,7 @@
     </div>
 
     <div class="panel" data-panel="storage">
-      <h2 data-i18n="panel.storage">storage</h2>
+      <h2><span data-i18n="panel.storage">storage</span></h2>
       <div id="disks"></div>
     </div>
 
@@ -114,8 +114,8 @@
       </table>
       <div class="netest" id="net-est"></div>
       <div class="netbars-lbl">
-        <span class="nvtoggle" data-v="30d" data-i18n="net.30d">30d</span>
-        <span class="nvtoggle" data-v="24h" data-i18n="net.24h">24h</span>
+        <button type="button" class="nvtoggle" data-v="30d" data-i18n="net.30d">30d</button>
+        <button type="button" class="nvtoggle" data-v="24h" data-i18n="net.24h">24h</button>
         <span id="net-days-range" class="muted"></span></div>
       <div class="netbars" id="net-bars"></div>
     </div>
@@ -124,17 +124,17 @@
       <h2><span data-i18n="panel.docker">services</span>
         <span class="h2note">
           <span class="dim" data-i18n="svc.sort">sort</span>
-          <span class="svsort" data-s="mem" data-i18n="svc.byMem">mem</span>
-          <span class="svsort" data-s="cpu" data-i18n="svc.byCpu">cpu</span>
+          <button type="button" class="svsort" data-s="mem" data-i18n="svc.byMem">mem</button>
+          <button type="button" class="svsort" data-s="cpu" data-i18n="svc.byCpu">cpu</button>
           &nbsp; <span id="docker-note"></span>
         </span>
       </h2>
       <div class="svclist" id="docker-list"></div>
-      <span class="svmore hidden" id="svc-more"></span>
+      <button type="button" class="svmore hidden" id="svc-more"></button>
     </div>
 
     <div class="panel" data-panel="procs">
-      <h2 data-i18n="panel.procs">processes</h2>
+      <h2><span data-i18n="panel.procs">processes</span></h2>
       <div class="procs">
         <div><div class="plbl" data-i18n="procs.byCpu">by cpu</div><div id="procs-cpu"></div></div>
         <div><div class="plbl" data-i18n="procs.byMem">by memory</div><div id="procs-mem"></div></div>
@@ -142,7 +142,7 @@
     </div>
 
     <div class="panel" data-panel="system">
-      <h2 data-i18n="panel.system">system</h2>
+      <h2><span data-i18n="panel.system">system</span></h2>
       <div class="row"><span class="k" data-i18n="sys.updates">updates</span><span class="v" id="sys-updates">--</span></div>
       <div class="row"><span class="k" data-i18n="sys.reboot">reboot</span><span class="v" id="sys-reboot">--</span></div>
       <div class="row"><span class="k" data-i18n="sys.failed">failed units</span><span class="v" id="sys-failed">--</span></div>
@@ -150,17 +150,17 @@
     </div>
 
     <div class="panel" data-panel="hw">
-      <h2 data-i18n="panel.hw">hardware</h2>
+      <h2><span data-i18n="panel.hw">hardware</span></h2>
       <div id="hw-body"></div>
     </div>
 
     <div class="panel" data-panel="clocks">
-      <h2 data-i18n="panel.clocks">world clocks</h2>
+      <h2><span data-i18n="panel.clocks">world clocks</span></h2>
       <div class="clocks" id="clocks"></div>
     </div>
 
     <div class="panel" data-panel="weather">
-      <h2 data-i18n="panel.weather">weather</h2>
+      <h2><span data-i18n="panel.weather">weather</span></h2>
       <div class="wx" id="weather"></div>
     </div>
   </div>
@@ -176,18 +176,19 @@
     <a href="https://github.com/shri-studio/servitals/blob/main/CHANGELOG.md" target="_blank" rel="noopener" data-i18n="foot.whatsNew">what's new</a>
     <a href="https://github.com/shri-studio/servitals/blob/main/LICENSE" target="_blank" rel="noopener">AGPL-3.0</a>
   </footer>
+  <button type="button" class="kiosk-exit" id="kiosk-exit" data-i18n="kiosk.leave">leave kiosk</button>
 </div>
 
 <!-- settings -->
 <div class="overlay" id="overlay">
-  <div class="modal">
-    <h3><span data-i18n="set.title">config</span> <button type="button" class="x" id="settings-close" data-i18n="dlg.close">[esc]</button></h3>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="set-title" tabindex="-1">
+    <h3><span id="set-title" data-i18n="set.title">config</span> <button type="button" class="x" id="settings-close" data-key="esc" data-i18n="dlg.close">close</button></h3>
     <div class="body">
       <section>
         <label data-i18n="set.dashboard">dashboard</label>
         <div class="fields">
           <label class="field"><span data-i18n="set.name">name</span><input type="text" id="cfg-name" placeholder="shown in the browser tab" data-i18n-placeholder="set.namePh"></label>
-          <label class="field"><span data-i18n="set.refresh">refresh every (seconds)</span><input type="number" id="cfg-refresh" min="3" max="600"></label>
+          <label class="field"><span data-i18n="set.refresh">refresh every (5 to 900 seconds)</span><input type="number" id="cfg-refresh" min="5" max="900" step="1"></label>
         </div>
         <div class="favrow">
           <span class="hint" data-i18n="set.icon">icon</span>
@@ -272,7 +273,7 @@
         </div>
         <label class="check"><input type="checkbox" id="cfg-kiosk"> <span data-i18n="set.kiosk">kiosk on every screen: big type, no controls</span></label>
         <div class="fields indent">
-          <label class="field"><span data-i18n="set.kioskSec">next node every (seconds)</span><input type="number" id="cfg-kiosksec" min="5" max="600"></label>
+          <label class="field"><span data-i18n="set.kioskSec">next node every (5 to 600 seconds)</span><input type="number" id="cfg-kiosksec" min="5" max="600" step="1"></label>
         </div>
         <p class="hint indent"><span data-i18n="set.kioskOptOut">a screen opts out at</span> <code>/?kiosk=0</code></p>
       </section>
@@ -303,6 +304,7 @@
       </section>
     </div>
     <div class="btns">
+      <span class="dirty hidden" id="cfg-dirty" role="status" data-i18n="set.unsaved">unsaved changes</span>
       <button id="cfg-save" data-i18n="set.save">save</button>
       <button id="cfg-reset" data-i18n="set.reset">reset to defaults</button>
       <button id="cfg-export" data-i18n="set.export">export json</button>
@@ -314,16 +316,16 @@
 
 <!-- container logs -->
 <div class="overlay" id="logs-overlay">
-  <div class="modal m860">
-    <h3><span id="logs-title" data-i18n="logs.title">logs</span> <button type="button" class="x" id="logs-close" data-i18n="dlg.close">[esc]</button></h3>
+  <div class="modal m860" role="dialog" aria-modal="true" aria-labelledby="logs-title" tabindex="-1">
+    <h3><span id="logs-title" data-i18n="logs.title">logs</span> <button type="button" class="x" id="logs-close" data-key="esc" data-i18n="dlg.close">close</button></h3>
     <pre id="logs-body" data-i18n="logs.loading">loading&hellip;</pre>
   </div>
 </div>
 
 <!-- alerts -->
 <div class="overlay" id="alerts-overlay">
-  <div class="modal m860">
-    <h3><span data-i18n="alerts.title">alerts</span> <button type="button" class="x" id="alerts-close" data-i18n="dlg.close">[esc]</button></h3>
+  <div class="modal m860" role="dialog" aria-modal="true" aria-labelledby="alerts-title" tabindex="-1">
+    <h3><span id="alerts-title" data-i18n="alerts.title">alerts</span> <button type="button" class="x" id="alerts-close" data-key="esc" data-i18n="dlg.close">close</button></h3>
     <div class="body">
       <div class="atabs"><button id="alerts-tab-list" class="on" data-i18n="alerts.tabList">alerts</button><button id="alerts-tab-rules" data-i18n="alerts.tabRules">rules</button><button id="alerts-tab-channels" data-i18n="alerts.tabChannels">channels</button></div>
       <div id="alerts-list">
@@ -343,8 +345,8 @@
 
 <!-- confirm -->
 <div class="overlay mid" id="confirm-overlay">
-  <div class="modal m400">
-    <h3><span id="confirm-title" data-i18n="dlg.confirm">confirm</span> <button type="button" class="x" id="confirm-x" data-i18n="dlg.close">[esc]</button></h3>
+  <div class="modal m400" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-msg" tabindex="-1">
+    <h3><span id="confirm-title" data-i18n="dlg.confirm">confirm</span> <button type="button" class="x" id="confirm-x" data-key="esc" data-i18n="dlg.close">close</button></h3>
     <div id="confirm-msg"></div>
     <div class="cbtns">
       <button id="confirm-no" data-i18n="dlg.cancel">cancel</button>

@@ -128,6 +128,11 @@ const inF = m => m === "temp" && units().temp === "f";
 const shown = (m, v) => (v === null || v === undefined || !inF(m) ? v : Math.round((v * 9 / 5 + 32) * 10) / 10);
 const typed = (m, v) => (v === null || Number.isNaN(v) || !inF(m) ? v : Math.round((v - 32) * 50 / 9) / 10);
 const OP_SIGN = { ">=": "≥", "<=": "≤", "==": "=" };
+// what a metric's threshold can be (as the hub checks it), in the page's unit: min and max for its boxes
+function rangeAttrs(m) {
+  const r = /^(disk\.used|mem|cpu)$/.test(m) ? [0, 100] : m === "temp" ? [shown(m, -50), shown(m, 150)] : /^(failed_units|security_updates)$/.test(m) ? [0, null] : null;
+  return r ? ` min="${r[0]}"` + (r[1] === null ? "" : ` max="${r[1]}"`) : "";
+}
 
 // the saved file and the defaults, as rows
 function rulesRows(saved, defaults) {
@@ -208,19 +213,49 @@ function refusedText(e, label = at => at) {
   const n = /^(rule|channel) (\d+)$/.exec(j.at);
   return tr("save.at", { at: n ? tr("save.item." + n[1], { n: n[2] }) : label(j.at), what });
 }
-// a failed save: the edits stay, still to save; a conflict is drawn until a reload
+// a failed save: the edits stay, still to save; a conflict is drawn until a reload. Why it failed
+// stays beside the form (not only in the toast), with the box the hub named marked
 function saveFailed(st, e, failed, draw) {
   st.dirty = true;
-  if (!e.conflict) { toast(failed, true); return; }
-  st.conflict = true;
+  if (e.conflict) st.conflict = true;
+  else { const j = e.refused || {}; st.error = { text: failed, at: typeof j.at === "string" ? j.at : "", field: typeof j.field === "string" ? j.field : j.code || "", fresh: true }; }
   draw();
-  toast(e.message, true);
+  toast(e.conflict ? e.message : failed, true);
+}
+const errorHtml = st => (st.error ? `<p class="warn" role="alert">${esc(st.error.text)}</p>` : "");
+// the row a refusal names: "rule 2" or "channel 2" by place, else by its name (or a default rule's id)
+function errorRow(st, name) {
+  const at = st.error && st.error.at;
+  if (!at) return -1;
+  const n = /^(rule|channel) (\d+)$/.exec(at);
+  return n ? Number(n[2]) - 1 : st.rows.findIndex(r => name(r) === at);
+}
+// after a draw: the box the hub named, in the row it named, is marked until the next save (and gets
+// the focus on the draw that tells the refusal)
+function markError(st, host, name) {
+  const row = $$(".rule", host)[errorRow(st, name)], f = st.error && st.error.field;
+  const el = row && f && (row.querySelector(`[data-f="${f}"], [data-k="${f}"]`));
+  if (!el) return;
+  el.classList.add("bad");
+  el.setAttribute("aria-invalid", "true");
+  if (st.error.fresh) el.focus();
+  st.error.fresh = false;
+}
+// unsaved rule or channel edits (app.js asks before closing the view on them)
+function alertsChanged() { return rulesState.dirty || chState.dirty; }
+// closed without saving: the forms load what the hub keeps again (a save reads the form, so it
+// must not hold the dropped edits)
+function forgetAlertEdits() {
+  const rules = rulesState.dirty, channels = chState.dirty;
+  for (const st of [rulesState, chState]) Object.assign(st, { dirty: false, error: null });
+  if (rules) loadRules(true);
+  if (channels) loadChannels(true);
 }
 
 function rulesHtml(rows) {
   const targets = rulesTargets();
   const known = w => targets.some(([v]) => v === w) ? targets : [...targets, [w, w.replace(/^(node|tag):/, "")]];
-  let h = conflictHtml(rulesState) + (rulesState.ignored ? `<p class="warn">${esc(tr("rules.ignored", { error: rulesState.ignored }))}</p>` : "")
+  let h = conflictHtml(rulesState) + errorHtml(rulesState) + (rulesState.ignored ? `<p class="warn">${esc(tr("rules.ignored", { error: rulesState.ignored }))}</p>` : "")
     + `<p class="hint">${esc(tr("rules.intro"))}</p>`;
   h += rows.map((r, i) => {
     const yesno = YESNO.includes(r.metric), offline = r.metric === "offline";
@@ -232,12 +267,13 @@ function rulesHtml(rows) {
         + (yesno ? "" : `<select data-f="op" aria-label="${esc(tr("rules.op"))}">${opts(Object.entries(OP_SIGN), r.op)}</select>`)
       : `<span class="rname">${esc(ruleLabel(r.id))}</span>` + (yesno || offline ? "" : `<span class="rop">${esc(OP_SIGN[r.op] || r.op)}</span>`);
     if (!yesno && !offline) {
-      row += `<input type="number" step="any" class="rnum" data-f="threshold" value="${numVal(shown(r.metric, r.threshold))}" aria-label="${esc(tr("rules.threshold"))}">`
+      row += `<input type="number" step="any"${rangeAttrs(r.metric)} class="rnum" data-f="threshold" value="${numVal(shown(r.metric, r.threshold))}" aria-label="${esc(tr("rules.threshold"))}">`
         + `<span class="unit">${esc(metricUnit(r.metric))}</span>`;
     }
     if (!offline) {
       row += `<label>${esc(tr("rules.for"))} <input type="number" min="0" step="1" class="rnum" data-f="for" value="${numVal(r.for)}"> ${esc(tr("rules.min"))}</label>`;
-      if (!yesno && r.op !== "==") row += `<label>${esc(tr("rules.clear"))} <input type="number" step="any" class="rnum" data-f="clear" value="${numVal(shown(r.metric, r.clear))}"></label>`;
+      // blank: it clears at the threshold itself, shown greyed as the placeholder
+      if (!yesno && r.op !== "==") row += `<label title="${esc(tr("rules.clearBlank"))}">${esc(tr("rules.clear"))} <input type="number" step="any"${rangeAttrs(r.metric)} class="rnum" data-f="clear" value="${numVal(shown(r.metric, r.clear))}" placeholder="${numVal(shown(r.metric, r.threshold))}"></label>`;
     }
     row += `<select data-f="severity" aria-label="${esc(tr("rules.severity"))}">${opts(SEV_OPTS, r.severity)}</select>`;
     if (r.own) {
@@ -250,7 +286,7 @@ function rulesHtml(rows) {
     row += "</div>";
     row += r.overrides.map((o, j) => `<div class="rov" data-o="${j}"><span>${esc(tr("rules.overrideFor"))}</span>`
       + `<select data-of="who" aria-label="${esc(tr("rules.overrideWho"))}">${opts(known(o.who), o.who)}</select>`
-      + (offline || yesno ? "" : `<input type="number" step="any" class="rnum" data-of="threshold" value="${numVal(shown(r.metric, o.threshold))}"${o.off ? " disabled" : ""} aria-label="${esc(tr("rules.threshold"))}">`)
+      + (offline || yesno ? "" : `<input type="number" step="any"${rangeAttrs(r.metric)} class="rnum" data-of="threshold" value="${numVal(shown(r.metric, o.threshold))}"${o.off ? " disabled" : ""} aria-label="${esc(tr("rules.threshold"))}">`)
       + `<label><input type="checkbox" data-of="off"${o.off || offline || yesno ? " checked" : ""}${offline || yesno ? " disabled" : ""}> ${esc(tr("rules.off"))}</label>`
       + `<button data-act="rmov">${esc(tr("rules.remove"))}</button></div>`).join("");
     if (targets.length) row += `<div class="rov"><button data-act="addov">${esc(tr("rules.addOverride"))}</button></div>`;
@@ -285,7 +321,11 @@ function readRules() {
     if (r.op === "==") r.clear = null;
   }
 }
-function drawRules() { $("#rules-body").innerHTML = rulesHtml(rulesState.rows); }
+const ruleName = r => (r.own ? String(r.name || "").trim() : r.id);
+function drawRules() {
+  $("#rules-body").innerHTML = rulesHtml(rulesState.rows);
+  markError(rulesState, $("#rules-body"), ruleName);
+}
 
 // a load never draws over a newer one, nor over edits made while it was on its way
 async function loadRules(force) {
@@ -300,6 +340,7 @@ async function loadRules(force) {
   rulesState.ignored = typeof d.ignored === "string" ? d.ignored : "";
   rulesState.rev = typeof d.rev === "string" ? d.rev : "";
   rulesState.dirty = rulesState.conflict = false;
+  rulesState.error = null;
   drawRules();
 }
 
@@ -316,6 +357,7 @@ async function saveRulesNow() {
   readRules();
   rulesState.dirty = false;   // set again by any change made while it saves
   rulesState.saving = true;
+  rulesState.error = null;
   try {
     const { r, j } = await postJson("/__ctl/alerts/rules", withRev(rulesFile(rulesState.rows, rulesState.defaults), rulesState))
       .finally(() => { rulesState.saving = false; });
@@ -369,7 +411,8 @@ function chStatus(s) {
 function chHtml() {
   const q = chState.quiet;
   let h = conflictHtml(chState) + (chState.ignored ? `<p class="warn">${esc(tr("ch.ignored", { error: chState.ignored }))}</p>` : "")
-    + `<p class="hint">${esc(tr("ch.intro"))}</p><div class="rline cglobal">`
+    + errorHtml(chState) + `<p class="hint">${esc(tr("ch.intro"))}</p>`
+    + (chState.rows.length ? "" : `<p class="warn">${esc(tr("ch.none"))}</p>`) + `<div class="rline cglobal">`
     + `<label><input type="checkbox" data-q="on"${q ? " checked" : ""}> ${esc(tr("ch.quiet"))}</label>`
     + `<label>${esc(tr("ch.quietFrom"))} <input type="time" data-q="from" value="${esc((q || chState.lastQuiet || {}).from || "23:00")}"${q ? "" : " disabled"}></label>`
     + `<label>${esc(tr("ch.quietTo"))} <input type="time" data-q="to" value="${esc((q || chState.lastQuiet || {}).to || "07:00")}"${q ? "" : " disabled"}></label>`
@@ -400,7 +443,10 @@ function chHtml() {
     + `<button data-act="revert">${esc(tr("rules.revert"))}</button><button data-act="save" class="primary">${esc(tr("rules.save"))}</button></div>`;
   return h;
 }
-function drawChannels() { $("#channels-body").innerHTML = chHtml(); }
+function drawChannels() {
+  $("#channels-body").innerHTML = chHtml();
+  markError(chState, $("#channels-body"), r => String(r.name || "").trim());
+}
 
 // what the form says now, into the rows and the quiet hours
 function readChannels() {
@@ -430,7 +476,7 @@ async function loadChannels(force) {
   if (seq !== chState.seq || chState.dirty) return;
   if (!d || !Array.isArray(d.channels)) { $("#channels-body").innerHTML = `<div class="muted">${esc(tr("ch.loadFailed"))}</div>`; return; }
   Object.assign(chState, { types: d.types || {}, status: d.status || {}, rows: chRows(d), quiet: d.quiet || null, digestAt: d.digestAt || "07:00", dirty: false,
-    ignored: typeof d.ignored === "string" ? d.ignored : "", rev: typeof d.rev === "string" ? d.rev : "", conflict: false });
+    ignored: typeof d.ignored === "string" ? d.ignored : "", rev: typeof d.rev === "string" ? d.rev : "", conflict: false, error: null });
   drawChannels();
 }
 
@@ -438,6 +484,7 @@ async function saveChannelsNow() {
   readChannels();
   chState.dirty = false;   // set again by any change made while it saves
   chState.saving = true;
+  chState.error = null;
   try {
     const { r, j } = await postJson("/__ctl/alerts/channels", withRev(chFile(chState.rows, chState.quiet, chState.digestAt), chState))
       .finally(() => { chState.saving = false; });

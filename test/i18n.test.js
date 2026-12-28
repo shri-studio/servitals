@@ -16,8 +16,8 @@ const ENTITIES = { hellip: "…", nbsp: " ", darr: "↓", uarr: "↑", mdash: "
 const decode = (s) => s.replace(/&(#\d+|\w+);/g, (m, e) => (e[0] === "#" ? String.fromCodePoint(+e.slice(1)) : ENTITIES[e] ?? m));
 
 test("tr() fills {names} and shows an unknown key as itself", () => {
-  assert.strictEqual(tr("svc.up", { running: 3, total: 5 }), "3/5 up");
-  assert.strictEqual(tr("svc.up", { running: 3 }), "3/{total} up", "a missing value stays visible");
+  assert.strictEqual(tr("svc.up", { running: 3, total: 5 }), "3/5 containers up");
+  assert.strictEqual(tr("svc.up", { running: 3 }), "3/{total} containers up", "a missing value stays visible");
   assert.strictEqual(tr("no.such.key"), "no.such.key");
   assert.strictEqual(tr("__proto__"), "__proto__", "never a property of Object.prototype");
   assert.strictEqual(tr("set.revokeQ", { name: "$& {name}" }), 'revoke "$& {name}"?', "values are inserted as they are");

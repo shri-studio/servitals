@@ -190,6 +190,33 @@ All notable changes to this project are documented here. The format follows
   `ALLOWED_HOSTS` line which names need one (a Tailscale `*.ts.net` name,
   for example); IP addresses, local names, PUBLIC_URL and a tunnel on the
   host work as before.
+- Hiding a panel now sticks: closing settings without saving (Escape, close,
+  a tap beside the panel) puts back what was saved instead of keeping the
+  unsaved layout until a reload, and asks first when something changed. The
+  save bar stays in sight at the bottom of settings and says when changes are
+  not saved yet. Each panel also has its own small hide button, which saves at
+  once; settings → panels shows it again.
+- Closing the alerts view with a rule or a new channel not saved asks first.
+- An alert threshold its metric can never reach (disk full at 150 %) is
+  refused when saved, with the range in words; the boxes carry it too.
+- A kiosk screen on a phone or the installed app has a way out: a tap shows a
+  small "leave kiosk" button for a few seconds.
+- The installed app opened offline on a server's view says the hub is
+  unreachable, not "connecting…" for ever.
+- Dialogs keep the keyboard: the focus moves into one when it opens, Tab stays
+  inside, and the focus goes back to what opened it. The services sort and
+  "more", the network's 30d / 24h and the fleet cards answer Enter and Space.
+- Reset to defaults asks first and says that nothing more needs saving.
+- Why a channel or rule save failed stays beside the form, with the box the
+  hub named marked; "change login" with nothing typed says what is missing.
+- Empty world clocks and weather panels say how to add one and open settings
+  there; with no channels the alerts view says alerts are sent nowhere yet.
+- Clearer words: the mode key reads "system mode", containers read "3/3
+  containers up", the container controls note is in plain words, a blank
+  "clears at" says what it means, and the [r]-style key hints are left out on
+  touch screens.
+- Settings refuse a refresh or kiosk time out of its range (a kiosk every 1 s)
+  instead of saving it changed; the fields say their range.
 - An alert rules or channels file edited by hand while the hub runs is no
   longer overwritten by the next save from the page: the hub reads it again
   and the page is told it changed since it was loaded.

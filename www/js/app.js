@@ -379,6 +379,26 @@ function deepMerge(a, b) {
   return a;
 }
 function saveConfig() { lsSet("cfg", JSON.stringify(cfg)); }
+// cfg kept for everyone when the hub takes it, else in this browser; the toast says which
+async function persistConfig(saved = tr("set.saved")) {
+  const { favicon, ...rest } = cfg;   // favicon last, so config.json stays readable
+  try {
+    const { r, j } = await postJson("/__ctl/config", { ...rest, favicon });
+    if (r.ok) { lsDel("cfg"); toast(saved); return; }
+    saveConfig(); toast(j.error ? tr("set.savedLocalWhy", { error: j.error }) : tr("set.savedLocal"));
+  } catch (e) {
+    saveConfig(); toast(tr("set.savedLocal"));
+  }
+}
+// a panel's hide button: gone from this server's view (from its own set when it has one, else
+// from the shared one) and saved at once; settings → panels shows it again
+function hidePanel(p) {
+  const set = panelSet(currentNode || localNode);
+  if (set.panels === cfg.panels && managedPaths().includes("panels." + p)) { toast(tr("set.managed"), true); return; }
+  set.panels[p] = false;
+  applyLayout();
+  persistConfig(tr("panel.hidden", { panel: tr("panel." + p) }));
+}
 
 /* ------------------------------------------------------------------ version */
 // Footer shows the running version; after an update, a one-time note says so.
@@ -477,6 +497,27 @@ function startKiosk() {
     const now = view === "fleet" ? -1 : ids.indexOf(currentNode || localNode);
     location.hash = "#node=" + ids[(now + 1) % ids.length];
   }, clamp(+cfg.kioskSec || 20, 5, 600) * 1000);
+}
+// a phone or the installed app has no keyboard or address bar to leave kiosk with: a tap (or the
+// mouse moving) shows a small button for a few seconds; this screen remembers the choice, as with ?kiosk=0
+let pokeTimer = null;
+function pokeKiosk() {
+  if (!document.documentElement.hasAttribute("data-kiosk")) return;
+  document.documentElement.classList.add("poke");
+  clearTimeout(pokeTimer);
+  pokeTimer = setTimeout(() => document.documentElement.classList.remove("poke"), 4000);
+}
+function leaveKiosk() {
+  lsSet("kiosk", "0");
+  document.documentElement.removeAttribute("data-kiosk");
+  document.documentElement.classList.remove("poke");
+  if (/[?&]kiosk/.test(location.search)) {
+    const u = new URL(location.href);
+    u.searchParams.delete("kiosk");
+    history.replaceState(null, "", u);
+  }
+  startKiosk();
+  toast(tr("kiosk.left"));
 }
 
 /* ------------------------------------------------------------------ render: metrics */
@@ -705,7 +746,8 @@ function fleetCard(n) {
     ? (disk ? `${esc(tr("fleet.disk", { mount: disk.mount }))} <span class="${dcls}">${disk.pct}%</span>` : esc(s.host && s.host.distro || ""))
     : n.status === "waiting" ? esc(tr("fleet.waiting")) : `${esc(tr("fleet.state." + n.status))} · ${esc(ago)}`;
   const cont = s.containers ? esc(tr("svc.up", { running: s.running, total: s.containers })) : "";
-  return `<div class="panel ncard ${esc(n.status)}" data-node="${esc(n.id)}">`
+  // a link to the server's view that the keyboard reaches (Enter or Space opens it)
+  return `<div class="panel ncard ${esc(n.status)}" data-node="${esc(n.id)}" role="link" tabindex="0">`
     + `<div class="nhead" data-state="${esc(tr("fleet.state." + n.status))}"><span class="lamp ${esc(n.status)}"></span>${esc(n.name)}${alertBadge(n.alerts)}</div>`
     + `<div class="kv">${cardNumbers().map(k => `<span><small>${esc(tr("card." + k))}</small>${cardValue(k, s)}</span>`).join("")}</div>`
     + `<div class="sparkmini">${sparkSvg(s.trend || [])}</div>`
@@ -766,6 +808,8 @@ function setStatus(ts, hardFail) {
   else if (hardFail && !ts) { dot.classList.add("down"); label = tr("status.agentDown"); }
   else if (age > budget) { dot.classList.add("stale"); label = tr("status.stale", { age: fmtDur(age) }); }
   else { label = tr("status.online"); }
+  // nothing drawn yet (the app opened offline from its copy): the header says why, not "connecting…"
+  if (hardFail && !lastData) $("#hostmeta").textContent = label;
   // no snapshot ever: no time to give (not 1970)
   $("#lastupdate").textContent = ts ? label + " · " + fmtTime(new Date(ts)) : label;
   offerReload();
@@ -954,7 +998,7 @@ let netView = "30d";            // "30d" | "24h"
 function renderNetBars() {
   const n = netData;
   if (!n) return;
-  $$(".nvtoggle").forEach(s => s.classList.toggle("on", s.dataset.v === netView));
+  $$(".nvtoggle").forEach(s => { s.classList.toggle("on", s.dataset.v === netView); s.setAttribute("aria-pressed", String(s.dataset.v === netView)); });
   // vnStat's fields, each optional: a bar without them is empty, not "undefined"
   const rows = ((netView === "24h" ? n.hours : n.days) || []).map(x => ({
     title: String(x.title ?? ""), label: String(x.label ?? ""), rx: Number(x.rx) || 0, tx: Number(x.tx) || 0 }));
@@ -1022,7 +1066,7 @@ function renderDocker() {
   $("#docker-note").textContent = tr("svc.up", { running: up.length, total: list.length })
     + (haveStats ? ` · ${fmtBytes(totMem)} · ${tr("svc.cpu", { pct: totCpu.toFixed(0) })}` : "")
     + (!isLocalView() ? " · " + tr("svc.hubOnly") : ctlAllowed ? "" : " · " + tr("svc.lanOnly"));
-  $$(".svsort").forEach(s => s.classList.toggle("on", s.dataset.s === svcSort));
+  $$(".svsort").forEach(s => { s.classList.toggle("on", s.dataset.s === svcSort); s.setAttribute("aria-pressed", String(s.dataset.s === svcSort)); });
   const ctl = ctlAllowed && isLocalView();
   $("#docker-list").classList.toggle("ctl", ctl);
   const openNames = new Set($$(".svc.open", $("#docker-list")).map(el => el.dataset.name));
@@ -1076,6 +1120,41 @@ function renderDocker() {
   }
 }
 
+/* ------------------------------------------------------------------ dialogs
+   keyboard-modal: the focus moves in when one opens, Tab stays inside the one on top, and the
+   focus goes back to what opened it when it closes */
+const DIALOGS = ["#confirm-overlay", "#logs-overlay", "#alerts-overlay", "#overlay"];   // the one on top first
+const dlgOpener = {};
+const isOpen = sel => $(sel).classList.contains("open");
+// focus: what gets the focus (else the dialog itself, so a phone's keyboard stays down)
+function openDialog(sel, focus) {
+  const ov = $(sel);
+  if (!ov.classList.contains("open")) dlgOpener[sel] = document.activeElement;
+  ov.classList.add("open");
+  if (focus || !ov.contains(document.activeElement)) (focus || $(".modal", ov)).focus();
+}
+function closeDialog(sel) {
+  if (!isOpen(sel)) return;
+  $(sel).classList.remove("open");
+  const back = dlgOpener[sel];
+  delete dlgOpener[sel];
+  if (back && back.isConnected && typeof back.focus === "function") back.focus();
+}
+const FOCUSABLE = "button, [href], input, select, textarea, [tabindex]:not([tabindex='-1'])";
+// Tab in an open dialog: from its last control to its first, and back with Shift
+function trapTab(e) {
+  const sel = DIALOGS.find(isOpen);
+  if (!sel) return;
+  const modal = $(sel + " .modal"), at = document.activeElement;
+  const els = $$(FOCUSABLE, modal).filter(el => !el.disabled && el.getClientRects().length);
+  const first = els[0], last = els[els.length - 1];
+  if (!first) { e.preventDefault(); modal.focus(); }
+  else if (!modal.contains(at) || (e.shiftKey ? at === first || at === modal : at === last)) {
+    e.preventDefault();
+    (e.shiftKey ? last : first).focus();
+  }
+}
+
 /* container actions */
 function toast(msg, isErr) {
   const t = $("#toast");
@@ -1091,12 +1170,11 @@ function confirmDialog(msg, { title = tr("dlg.confirm"), note = "", yes = tr("dl
   const y = $("#confirm-yes");
   y.textContent = yes;
   y.classList.toggle("danger", danger);
-  $("#confirm-overlay").classList.add("open");
-  y.focus();
+  openDialog("#confirm-overlay", y);
   return new Promise(res => { confirmResolve = res; });
 }
 function closeConfirm(v) {
-  $("#confirm-overlay").classList.remove("open");
+  closeDialog("#confirm-overlay");
   const r = confirmResolve; confirmResolve = null;
   if (r) r(v);
 }
@@ -1121,7 +1199,7 @@ async function containerAction(name, action, btn) {
 async function showLogs(name) {
   $("#logs-title").textContent = tr("logs.of", { name });
   $("#logs-body").textContent = tr("logs.loading");
-  $("#logs-overlay").classList.add("open");
+  openDialog("#logs-overlay");
   try {
     const r = await fetch(`/__ctl/container/${encodeURIComponent(name)}/logs${nodeQuery()}`);
     const txt = await r.text();
@@ -1133,12 +1211,24 @@ async function showLogs(name) {
 }
 
 /* ------------------------------------------------------------------ render: clocks */
+// an empty clocks or weather panel says what it is for, with the way to settings
+const addInSettings = (none, section) => `<p class="empty muted">${esc(none)} `
+  + `<button type="button" class="linkbtn addset" data-goto="${section}">${esc(tr("panel.addInSettings"))}</button></p>`;
 function renderClocks() {
   const host = $("#clocks");
   host.innerHTML = (cfg.clocks || []).map((c, i) =>
     `<div class="clock" data-i="${i}"><div class="cl">${esc(c.label)}</div>
-     <div class="ct">--:--:--</div><div class="cdte"></div></div>`).join("");
+     <div class="ct">--:--:--</div><div class="cdte"></div></div>`).join("") || addInSettings(tr("clock.none"), "clocks");
   tickClocks();
+}
+// settings, opened at one section, its first field focused
+function openSettingsAt(section) {
+  openSettings().then(() => {
+    const first = section === "clocks" ? $("#clk-label") : $("#wx-search");
+    if (!isOpen("#overlay")) return;
+    first.scrollIntoView({ block: "center" });
+    first.focus();
+  });
 }
 function tickClocks() {
   const now = new Date();
@@ -1177,7 +1267,7 @@ async function renderWeather(force) {
   const host = $("#weather");
   const locs = cfg.weather || [];
   const seq = ++wxSeq, places = JSON.stringify(locs);
-  if (!locs.length) { host.innerHTML = `<span class="muted">${esc(tr("wx.none"))}</span>`; return; }
+  if (!locs.length) { host.innerHTML = addInSettings(tr("wx.none"), "weather"); return; }
   if (!force && Date.now() - wxCache.at < 10 * 60 * 1000 && wxCache.html && wxCache.places === places) { host.innerHTML = wxCache.html; return; }
   try {
     const parts = await Promise.all(locs.map(async l => {
@@ -1280,15 +1370,16 @@ document.addEventListener("visibilitychange", onVisibility);
 /* ------------------------------------------------------------------ settings, loaded on first use (spec 10.5) */
 let whoUser = "";
 let panelFor = "all";   // "all" or a node id
-// an import not saved is undone when settings close
-let beforeImport = null;
 // a load still under way when settings are closed (esc, [s]) opens nothing
 let settingsSeq = 0;
-function closeSettings() {
+// closing without saving puts back what was saved (an import, the panels shown), after asking
+// when something was changed (settings.js: settingsChanged, restoreSettings)
+async function closeSettings() {
   settingsSeq++;
-  if (beforeImport) { cfg = beforeImport; beforeImport = null; }
-  applyLayout();
-  $("#overlay").classList.remove("open");
+  if (!isOpen("#overlay")) return;
+  if (settingsChanged() && !await confirmDialog(tr("dlg.discardQ"), { title: tr("dlg.discardTitle"), yes: tr("dlg.discard"), danger: true })) return;
+  restoreSettings();
+  closeDialog("#overlay");
 }
 /* ------------------------------------------------------------------ files loaded on first use (spec 10.5)
    One promise per file; a failure forgets it, so the next use tries again. A file that ran
@@ -1319,12 +1410,20 @@ function showHistory() {
 }
 
 function openAlerts() {
-  $("#alerts-overlay").classList.add("open");
+  openDialog("#alerts-overlay");
   alertsAt = Date.now();   // loaded here: the next tick need not ask again
   return lazyScript("js/alerts.js", "initAlerts").then(() => loadAlerts(),
     () => { $("#alerts-body").textContent = tr("alerts.openFailed"); toast(tr("alerts.openFailed"), true); });
 }
-function closeAlerts() { $("#alerts-overlay").classList.remove("open"); }
+// edits not saved (rules, a new channel) are dropped only when the person says so
+async function closeAlerts() {
+  if (!isOpen("#alerts-overlay")) return;
+  if (typeof alertsChanged === "function" && alertsChanged()) {
+    if (!await confirmDialog(tr("dlg.discardQ"), { title: tr("dlg.discardTitle"), yes: tr("dlg.discard"), danger: true })) return;
+    forgetAlertEdits();
+  }
+  closeDialog("#alerts-overlay");
+}
 /* the refresh ticks (up to 15 a refresh) ask an open alerts view again at most every 30 s:
    a redraw each tick would cost a fetch each and take the focus off its buttons */
 let alertsAt = 0;
@@ -1345,6 +1444,7 @@ function openSettings() {
 function onKey(e) {
   // in a field keys are typing; only Escape still closes what is open (not one ending an input method's composition)
   if (e.isComposing) return;
+  if (e.key === "Tab") { trapTab(e); return; }
   if (["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName) && e.key !== "Escape") return;
   if ($("#confirm-overlay").classList.contains("open")) {
     if (e.key === "Escape") closeConfirm(false);
@@ -1362,7 +1462,7 @@ function onKey(e) {
   if (e.key === "r") { e.preventDefault(); refreshNow(); }
   if (e.key === "f" && fleetNodes.length > 1) location.hash = "#fleet";
   if (e.key === "a") { e.preventDefault(); $("#alerts-overlay").classList.contains("open") ? closeAlerts() : openAlerts(); }
-  if (e.key === "Escape") { closeSettings(); closeAlerts(); $("#logs-overlay").classList.remove("open"); }
+  if (e.key === "Escape") { closeSettings(); closeAlerts(); closeDialog("#logs-overlay"); }
 }
 
 /* ------------------------------------------------------------------ boot */
@@ -1385,6 +1485,25 @@ function onKey(e) {
     const c = e.target.closest(".ncard[data-node]");
     if (c) location.hash = "#node=" + c.dataset.node;
   };
+  $("#fleet").onkeydown = e => {
+    const c = e.target.closest(".ncard[data-node]");
+    if (c && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); location.hash = "#node=" + c.dataset.node; }
+  };
+  // each panel's hide button, after its title (the dictionary's words are in by now)
+  for (const panel of $$("#grid > .panel[data-panel]")) {
+    const name = tr("panel." + panel.dataset.panel), b = document.createElement("button");
+    Object.assign(b, { type: "button", className: "phide", textContent: tr("panel.hide"), title: tr("panel.hideLabel", { panel: name }) });
+    b.dataset.hide = panel.dataset.panel;
+    b.setAttribute("aria-label", b.title);
+    $("h2", panel).appendChild(b);
+  }
+  $("#grid").addEventListener("click", e => {
+    const hide = e.target.closest("button[data-hide]"), go = e.target.closest("button[data-goto]");
+    if (hide) hidePanel(hide.dataset.hide);
+    if (go) openSettingsAt(go.dataset.goto);
+  });
+  $("#kiosk-exit").onclick = leaveKiosk;
+  for (const ev of ["pointerdown", "pointermove", "keydown"]) document.addEventListener(ev, pokeKiosk, { passive: true });
   startTimers();
   refreshNow(true);       // a fresh sample for the first view, not a stale data.json
 
@@ -1432,8 +1551,8 @@ function onKey(e) {
       }
     }
   });
-  $("#logs-close").onclick = () => $("#logs-overlay").classList.remove("open");
-  $("#logs-overlay").onclick = e => { if (e.target === $("#logs-overlay")) $("#logs-overlay").classList.remove("open"); };
+  $("#logs-close").onclick = () => closeDialog("#logs-overlay");
+  $("#logs-overlay").onclick = e => { if (e.target === $("#logs-overlay")) closeDialog("#logs-overlay"); };
   $("#confirm-yes").onclick = () => closeConfirm(true);
   $("#confirm-no").onclick = () => closeConfirm(false);
   $("#confirm-x").onclick = () => closeConfirm(false);

@@ -103,7 +103,7 @@ test("the settings panel sets style, mode, density and kiosk", () => {
   for (const id of ["cfg-style", "cfg-mode", "cfg-density", "cfg-kiosk", "cfg-kiosksec"]) {
     assert.ok(HTML.includes(`id="${id}"`), `missing #${id}`);
   }
-  assert.match(HTML, /if \(\$\("#cfg-def-" \+ k\)\.checked\) cfg\[k\] = now\(\);/);
+  assert.match(HTML, /if \(\$\("#cfg-def-" \+ k\)\.checked\) c\[k\] = now\(\);/);
   assert.match(HTML, /applyStyle\(lsGet\("style"\) \|\| cfg\.style \|\| "classic"\)/);
   assert.match(HTML, /\.modal input\[type=password\]/, "password fields look like the other fields");
 });
@@ -514,13 +514,16 @@ test("review: revoking the shown server moves the page on; settings rows keep wh
   const state = pageFn("readServersForm", { $, $$ })();
   assert.deepStrictEqual(state, { sort: "cpu", group: true, card: ["disk"], pinned: ["aaaaaaaaaaaa"], hidden: ["bbbbbbbbbbbb"],
     names: { aaaaaaaaaaaa: { name: "nas2", tags: "x" }, bbbbbbbbbbbb: { name: "b", tags: "" } } });
-  assert.match(fn("showSettings"), /loadNodes\(\)\.then\(\(\) => renderServers\(\{ keep: true \}\)\)/);
+  assert.match(fn("showSettings"), /loadNodes\(\)\.then\(\(\) => \{[^}]*renderServers\(\{ keep: true \}\);/);
 });
 
 test("review: a cancelled import changes nothing; zone clocks stay 24 hour unless asked", () => {
   const fn = (name) => HTML.slice(HTML.indexOf(`function ${name}(`), HTML.indexOf("\n}\n", HTML.indexOf(`function ${name}(`)));
-  assert.match(fn("closeSettings"), /if \(beforeImport\) \{ cfg = beforeImport; beforeImport = null; \}/);
-  assert.match(fn("saveSettings"), /beforeImport = null;/);
+  // what settings go back to when closed unsaved is taken when they open, not when an import redraws them
+  assert.match(pageSrc("closeSettings"), /restoreSettings\(\);/);
+  assert.match(pageSrc("restoreSettings"), /cfg = settingsSaved;/);
+  assert.match(pageSrc("showSettings"), /if \(opening\) markSettingsSaved\(\); else drawDirty\(\);/);
+  assert.doesNotMatch(JS, /beforeImport/);
   const seen = [];
   const D = class { toLocaleTimeString(loc, o) { seen.push([loc, o.hour12]); return ""; } };
   const u = (clock) => () => ({ clock });
@@ -861,7 +864,7 @@ function rulesScope(extra = {}) {
   Object.assign(env, appLib(env), extra);
   const src = fs.readFileSync(path.join(__dirname, "..", "www", "js", "alerts.js"), "utf8");
   const api = new Function(...Object.keys(env), "tr", `${src}; return { rulesRows, rulesFile, rulesHtml, readRules, saveRules, rulesAction, rulesState, shown, typed, initAlerts,
-    chState, chRows, chFile, chHtml, readChannels, testChannel, saveChannels, chAction, loadRules, loadChannels,
+    chState, chRows, chFile, chHtml, readChannels, testChannel, saveChannels, chAction, loadRules, loadChannels, alertsChanged, forgetAlertEdits, errorRow, saveFailed,
     alertsHtmlWith: (info, d) => { alertRuleInfo = info; return alertsHtml(d, {}); } };`)(...Object.values(env), tr);
   api.rulesState.defaults = JSON.parse(JSON.stringify(defaultsForPage()));
   api.rulesState.metrics = require("../hub/lib/alertrules").METRICS;
@@ -1397,8 +1400,7 @@ test("review: a page file that loaded without its setup (the login page came bac
 });
 
 test("review: kiosk turned on or off, or its time changed, in settings takes effect at once", () => {
-  assert.match(pageSrc("saveSettings"), /const kioskChanged = cfg\.kiosk !== was \|\| cfg\.kioskSec !== wasSec;/);
-  assert.match(pageSrc("saveSettings"), /applyConfig\(\);\n  if \(kioskChanged\) startKiosk\(\);/, "the look (and so data-kiosk) first, then the rotation");
+  assert.match(pageSrc("saveSettings"), /applyConfig\(\);\n  if \(cfg\.kiosk !== was \|\| cfg\.kioskSec !== wasSec\) startKiosk\(\);/, "the look (and so data-kiosk) first, then the rotation");
 });
 
 test("review: one server reads '1 node', not '1 nodes'", () => {
@@ -1759,10 +1761,9 @@ test("a slow settings load never opens the panel after it was closed", async () 
   const src = ["openSettings", "closeSettings"].map(pageSrc).join("\n");
   const shown = [];
   let done;
-  const run = new Function("lazyScript", "showSettings", "toast", "applyLayout", "$",
-    `let settingsSeq = 0, beforeImport = null, cfg = {}; ${src}\nreturn { openSettings, closeSettings };`);
-  const page = run(() => new Promise((ok) => { done = ok; }), () => shown.push("shown"), () => {}, () => {},
-    () => ({ classList: { remove() {} } }));
+  const run = new Function("lazyScript", "showSettings", "toast", "isOpen",
+    `let settingsSeq = 0; ${src}\nreturn { openSettings, closeSettings };`);
+  const page = run(() => new Promise((ok) => { done = ok; }), () => shown.push("shown"), () => {}, () => false);
   let p = page.openSettings(); page.closeSettings(); done(); await p;
   assert.deepStrictEqual(shown, [], "closed while loading");
   p = page.openSettings(); done(); await p;
@@ -1816,7 +1817,8 @@ test("each part of this browser's look becomes everyone's default on its own", (
   assert.deepStrictEqual(["style", "mode", "density"].map(sel), ["#cfg-def-style", "#cfg-def-mode", "#cfg-def-density"],
     "a file that sets only the style leaves mode and density free");
   assert.match(HTML, /const LOOK_NOW = \{ style: currentStyle, mode: currentMode, density: currentDensity \};/);
-  assert.match(pageSrc("saveSettings"), /for \(const \[k, now\] of Object\.entries\(LOOK_NOW\)\) \{\n    if \(\$\("#cfg-def-" \+ k\)\.checked\) cfg\[k\] = now\(\);/);
+  assert.match(pageSrc("formSettings"), /for \(const \[k, now\] of Object\.entries\(LOOK_NOW\)\) \{\n    if \(\$\("#cfg-def-" \+ k\)\.checked\) c\[k\] = now\(\);/);
+  assert.match(pageSrc("saveSettings"), /cfg = formSettings\(\);/);
 });
 
 test("a setting a conf.d file stopped managing is free again in settings", () => {
@@ -1915,12 +1917,19 @@ test("review 2: a panel a conf.d file manages says so after its name", () => {
   assert.match(CSS, /\.modal \.pcf\.managed \.pn::after/);
 });
 
-test("review 2: settings reset forgets an import not saved, so closing keeps the reset", () => {
-  let state;
-  const run = new Function("lsDel", "structuredClone", "applyManaged", "fixPanelOrder", "applyConfig", "openSettings", "startLoop", "DEFAULTS",
-    `let cfg = { title: "imported" }, beforeImport = { title: "before" }; ${pageSrc("resetSettings")}\nreturn () => { resetSettings(); return { cfg, beforeImport }; };`);
-  state = run(() => {}, (x) => ({ ...x }), () => {}, () => {}, () => {}, () => {}, () => {}, { title: "default" })();
-  assert.deepStrictEqual(state, { cfg: { title: "default" }, beforeImport: null });
+test("review 2: settings reset asks first, forgets an import not saved, and says it needs no save; closing keeps the reset", async () => {
+  const run = (yes) => {
+    const calls = [];
+    const page = new Function("lsDel", "structuredClone", "applyManaged", "fixPanelOrder", "applyConfig", "startKiosk", "startLoop", "showSettings",
+      "markSettingsSaved", "toast", "confirmDialog", "tr", "DEFAULTS",
+      `let cfg = { title: "imported" }; ${pageSrc("resetSettings")}\nreturn async () => { await resetSettings(); return cfg; };`)(
+      () => calls.push("forget"), (x) => ({ ...x }), () => {}, () => {}, () => {}, () => {}, () => {}, () => calls.push("show"),
+      () => calls.push("saved"), (m) => calls.push(m), async (q, o) => { calls.push(o.title); return yes; }, tr, { title: "default" });
+    return page().then((cfg) => ({ cfg, calls }));
+  };
+  assert.deepStrictEqual(await run(false), { cfg: { title: "imported" }, calls: [tr("set.resetTitle")] }, "cancelled: nothing changes");
+  assert.deepStrictEqual(await run(true), { cfg: { title: "default" }, calls: [tr("set.resetTitle"), "forget", "show", "saved", tr("set.resetDone")] });
+  assert.match(tr("set.resetDone"), /nothing more to save/);
   assert.match(pageSrc("initSettings"), /\$\("#cfg-reset"\)\.onclick = resetSettings;/);
 });
 
@@ -1929,7 +1938,8 @@ test("review 2: Escape closes settings or alerts from a field too; other keys in
   const open = new Set(["#overlay"]);
   const $ = (s) => ({ classList: { contains: (c) => c === "open" && open.has(s), remove() {} } });
   const onKey = pageFn("onKey", { $, closeSettings: () => calls.push("settings"), closeAlerts: () => calls.push("alerts"),
-    openSettings: () => calls.push("open"), toggleTheme: () => calls.push("theme"), closeConfirm: () => calls.push("confirm") });
+    openSettings: () => calls.push("open"), toggleTheme: () => calls.push("theme"), closeConfirm: () => calls.push("confirm"),
+    closeDialog: () => {}, trapTab: () => calls.push("tab") });
   const key = (k, tagName) => onKey({ key: k, target: { tagName }, preventDefault() {} });
   key("s", "INPUT"); key("t", "SELECT");
   assert.deepStrictEqual(calls, []);
@@ -1941,6 +1951,8 @@ test("review 2: Escape closes settings or alerts from a field too; other keys in
   calls.length = 0;
   onKey({ key: "Escape", isComposing: true, target: { tagName: "INPUT" }, preventDefault() {} });
   assert.deepStrictEqual(calls, [], "Escape that ends an input method's composition is the input method's");
+  key("Tab", "INPUT");
+  assert.deepStrictEqual(calls, ["tab"], "Tab from a field too stays in the dialog");
 });
 
 test("review 2: the toast is read out; each dialog's close is a button", () => {
@@ -1956,4 +1968,206 @@ test("review 2: export lets the download start before it drops the file", () => 
   pageFn("exportSettings", { cfg: {}, Blob: class {}, URL: { createObjectURL: () => "blob:x", revokeObjectURL() {} },
     document: { createElement: () => ({ click() {} }) }, setTimeout: (f, ms) => delays.push(ms), toast() {} })();
   assert.ok(delays[0] >= 1000, String(delays));
+});
+
+/* first-run review: what a new user tripped over */
+test("first run: settings closed without saving put back what was saved, after asking when something changed", async () => {
+  const run = (changed, yes) => {
+    const calls = [];
+    const close = pageFn("closeSettings", { settingsSeq: 0, isOpen: () => true, settingsChanged: () => changed, restoreSettings: () => calls.push("restore"),
+      closeDialog: () => calls.push("closed"), confirmDialog: async (q, o) => { calls.push(o.yes); return yes; } });
+    return close().then(() => calls);
+  };
+  assert.deepStrictEqual(await run(false), ["restore", "closed"], "nothing changed: no question");
+  assert.deepStrictEqual(await run(true, false), [tr("dlg.discard")], "kept open");
+  assert.deepStrictEqual(await run(true, true), [tr("dlg.discard"), "restore", "closed"]);
+  // the form against what it read when settings opened; cfg back as it was saved
+  let cfg = { panels: { mem: false } };
+  const lib = new Function("structuredClone", "applyConfig", "formSettings", "$",
+    `let cfg = arguments[4].cfg; ${["markSettingsSaved", "settingsChanged", "restoreSettings", "drawDirty"].map(pageSrc).join("\n")}
+     return { markSettingsSaved, settingsChanged, restoreSettings, get: () => cfg, set: (c) => { cfg = c; } };`);
+  const marks = [];
+  const el = (id) => ({ classList: { toggle: (c, on) => marks.push([id, c, on]) } });
+  const s = lib(structuredClone, () => {}, () => ({ ...s.get() }), el, { cfg });
+  s.markSettingsSaved();
+  assert.strictEqual(s.settingsChanged(), false);
+  s.get().panels.mem = true;   // the show box ticked: cfg changes as it is edited
+  assert.strictEqual(s.settingsChanged(), true);
+  s.restoreSettings();
+  assert.deepStrictEqual(s.get(), { panels: { mem: false } }, "the panel stays hidden, as saved");
+  assert.deepStrictEqual(marks.slice(0, 2), [["#cfg-dirty", "hidden", true], ["#cfg-save", "primary", false]]);
+  // the backdrop and Escape go through closeSettings; the save bar follows every edit and stays in sight
+  assert.match(JS, /\$\("#overlay"\)\.onclick = e => \{ if \(e\.target === \$\("#overlay"\)\) closeSettings\(\); \};/);
+  assert.match(pageSrc("initSettings"), /for \(const ev of \["input", "change", "click"\]\) \$\("#overlay"\)\.addEventListener\(ev, drawDirty\);/);
+  assert.ok(HTML.includes('<span class="dirty hidden" id="cfg-dirty" role="status" data-i18n="set.unsaved">'));
+  assert.match(CSS, /\.modal \.btns \{[^}]*position: sticky; bottom: 0;/);
+});
+
+test("first run: closing alerts with a rule or channel not saved asks first; discarding loads the hub's copy next time", async () => {
+  const s = rulesScope();
+  assert.strictEqual(s.alertsChanged(), false);
+  s.chState.dirty = true;
+  assert.strictEqual(s.alertsChanged(), true);
+  s.forgetAlertEdits();
+  assert.deepStrictEqual([s.rulesState.dirty, s.chState.dirty, s.alertsChanged()], [false, false, false]);
+  const run = (changed, yes) => {
+    const calls = [];
+    return pageFn("closeAlerts", { isOpen: () => true, alertsChanged: () => changed, forgetAlertEdits: () => calls.push("forget"),
+      closeDialog: () => calls.push("closed"), confirmDialog: async () => yes })().then(() => calls);
+  };
+  assert.deepStrictEqual(await run(false), ["closed"]);
+  assert.deepStrictEqual(await run(true, false), []);
+  assert.deepStrictEqual(await run(true, true), ["forget", "closed"]);
+});
+
+test("first run: a panel's own hide button hides it at once and saves; settings show it again; a panel a file manages stays", () => {
+  const calls = [];
+  const cfg = { panels: { mem: true, cpu: true }, nodePanels: { nodeaaaaaaaa: { panels: { mem: true } } } };
+  const hide = (node, managed = []) => pageFn("hidePanel", { cfg, currentNode: node, localNode: null, managedPaths: () => managed,
+    panelSet: pageFn("panelSet", { cfg }), applyLayout: () => calls.push("layout"), persistConfig: (m) => calls.push(m), toast: (m) => calls.push("toast " + m) });
+  hide(null)("mem");
+  assert.deepStrictEqual([cfg.panels.mem, calls], [false, ["layout", tr("panel.hidden", { panel: "memory" })]]);
+  hide("nodeaaaaaaaa")("mem");
+  assert.strictEqual(cfg.nodePanels.nodeaaaaaaaa.panels.mem, false, "a server with its own set: its own");
+  calls.length = 0;
+  hide(null, ["panels.cpu"])("cpu");
+  assert.deepStrictEqual([cfg.panels.cpu, calls], [true, ["toast " + tr("set.managed")]]);
+  assert.match(tr("panel.hidden", { panel: "memory" }), /settings → panels/);
+  // one per panel, after the title, reached by the keyboard; never on a kiosk
+  assert.match(JS, /\$\("h2", panel\)\.appendChild\(b\);/);
+  assert.match(JS, /if \(hide\) hidePanel\(hide\.dataset\.hide\);/);
+  assert.match(CSS, /\.panel:hover \.phide, \.phide:focus-visible \{ opacity: 1; \}/);
+  assert.match(CSS, /:root\[data-kiosk\] \.phide/);
+  for (const m of HTML.matchAll(/<h2([^>]*)>/g)) assert.doesNotMatch(m[1], /data-i18n/, "a title in its own span: the button is not wiped by the words");
+});
+
+test("first run: dialogs keep the keyboard: focus in on open, Tab wraps inside the one on top, focus back to the opener", () => {
+  const focused = [];
+  const el = (name) => ({ name, disabled: false, getClientRects: () => [1], focus() { focused.push(name); } });
+  const first = el("first"), last = el("last"), modal = { ...el("modal"), contains: (x) => [first, last, modal].includes(x) };
+  const run = (active, shift) => {
+    let prevented = false;
+    pageFn("trapTab", { DIALOGS: ["#a", "#b"], isOpen: (s) => s === "#b", FOCUSABLE: "x", document: { activeElement: active },
+      $: () => modal, $$: () => [first, el("mid"), last] })({ shiftKey: shift, preventDefault: () => { prevented = true; } });
+    return prevented;
+  };
+  assert.strictEqual(run(last, false), true);
+  assert.strictEqual(run(first, true), true);
+  assert.strictEqual(run({ outside: true }, false), true);
+  assert.strictEqual(run(first, false), false, "inside: the browser moves on");
+  assert.deepStrictEqual(focused, ["first", "last", "first"]);
+  const opener = { ...el("opener"), isConnected: true };
+  const ov = { classList: { open: false, contains: () => ov.classList.open, add: () => { ov.classList.open = true; }, remove: () => { ov.classList.open = false; } }, contains: () => false };
+  const env = { $: (s) => (s === ".modal" || s.endsWith(".modal") ? modal : ov), isOpen: () => ov.classList.open, dlgOpener: {}, document: { activeElement: opener } };
+  focused.length = 0;
+  pageFn("openDialog", env)("#overlay");
+  pageFn("closeDialog", env)("#overlay");
+  assert.deepStrictEqual(focused, ["modal", "opener"]);
+  for (const id of ["overlay", "logs-overlay", "alerts-overlay", "confirm-overlay"]) {
+    assert.match(HTML, new RegExp(`id="${id}">\\n  <div class="modal[^"]*" role="(alert)?dialog" aria-modal="true" aria-labelledby="[a-z-]+"[^>]* tabindex="-1">`), id);
+  }
+  assert.doesNotMatch(JS, /overlay"\)\.classList\.(add|remove)\("open"\)/, "every dialog opens and closes through openDialog and closeDialog");
+});
+
+test("first run: services sort, more, the network's 30d / 24h and the fleet cards answer the keyboard", () => {
+  for (const re of [/<button type="button" class="svsort" data-s="mem"/, /<button type="button" class="svsort" data-s="cpu"/,
+    /<button type="button" class="svmore hidden" id="svc-more"><\/button>/, /<button type="button" class="nvtoggle" data-v="30d"/, /<button type="button" class="nvtoggle" data-v="24h"/]) assert.match(HTML, re);
+  const card = pageFn("fleetCard", { esc: escA, tr, HCLS: {}, health: () => "ok", fmtDur: String, cardNumbers: () => [], cardValue: () => "", sparkSvg: () => "", meter: () => "", alertBadge: () => "" });
+  assert.match(card({ id: "nodeaaaaaaaa", name: "a", status: "online" }), /^<div class="panel ncard online" data-node="nodeaaaaaaaa" role="link" tabindex="0">/);
+  assert.match(JS, /if \(c && \(e\.key === "Enter" \|\| e\.key === " "\)\) \{ e\.preventDefault\(\); location\.hash = "#node=" \+ c\.dataset\.node; \}/);
+  assert.match(CSS, /\.ncard:focus-visible \{/);
+});
+
+test("first run: a kiosk screen shows a small way out after a tap or a mouse move; leaving is remembered for this screen", () => {
+  const attrs = new Set(["data-kiosk"]), cls = new Set(), stored = {}, calls = [];
+  const documentElement = { hasAttribute: (a) => attrs.has(a), removeAttribute: (a) => attrs.delete(a), classList: { add: (c) => cls.add(c), remove: (c) => cls.delete(c) } };
+  const timers = [];
+  pageFn("pokeKiosk", { document: { documentElement }, setTimeout: (f) => timers.push(f), clearTimeout() {}, pokeTimer: null })();
+  assert.ok(cls.has("poke"));
+  timers[0]();
+  assert.ok(!cls.has("poke"), "hidden again after a while");
+  let replaced = null;
+  pageFn("leaveKiosk", { document: { documentElement }, lsSet: (k, v) => { stored[k] = v; }, location: { search: "?kiosk&shot=1", href: "http://h/?kiosk&shot=1#fleet" },
+    URL, history: { replaceState: (a, b, u) => { replaced = String(u); } }, startKiosk: () => calls.push("kiosk"), toast: (m) => calls.push(m) })();
+  assert.deepStrictEqual([attrs.has("data-kiosk"), stored.kiosk, replaced, calls], [false, "0", "http://h/?shot=1#fleet", ["kiosk", tr("kiosk.left")]]);
+  assert.match(HTML, /<button type="button" class="kiosk-exit" id="kiosk-exit" data-i18n="kiosk.leave">/);
+  assert.match(CSS, /:root\[data-kiosk\]\.poke \.kiosk-exit, :root\[data-kiosk\] \.kiosk-exit:focus-visible \{ opacity: 1; pointer-events: auto; \}/);
+});
+
+test("first run: the app opened offline from its copy says the hub is unreachable, not connecting… forever", () => {
+  const els = {};
+  const $ = (s) => (els[s] = els[s] || { textContent: "", classList: { add() {}, remove() {} } });
+  pageFn("setStatus", { $, lastData: null, cfg: {}, hubState: "down", hubText: () => "hub unreachable (this device is offline)", fmtDur: String, fmtTime: String, offerReload() {} })(0, true);
+  assert.strictEqual(els["#hostmeta"].textContent, "hub unreachable (this device is offline)");
+  els["#hostmeta"].textContent = "ubuntu · kernel 6";
+  pageFn("setStatus", { $, lastData: { ts: 1 }, cfg: {}, hubState: "down", hubText: () => "hub unreachable", fmtDur: String, fmtTime: String, offerReload() {} })(1, true);
+  assert.strictEqual(els["#hostmeta"].textContent, "ubuntu · kernel 6", "what was drawn stays; the status line says the hub is gone");
+});
+
+test("first run: settings refuse a number out of its range instead of quietly changing it; the boxes say the range", async () => {
+  const toasts = [];
+  const bad = { min: "5", max: "600", checkValidity: () => false, focus() { toasts.push("focus"); }, closest: () => ({ querySelector: () => ({ textContent: "next node every (5 to 600 seconds)" }) }) };
+  const ok = { checkValidity: () => true };
+  await pageFn("saveSettings", { $: (s) => (s === "#cfg-kiosksec" ? bad : ok), toast: (m, e) => toasts.push([m, e]),
+    formSettings: () => assert.fail("nothing saved") })();
+  assert.deepStrictEqual(toasts, ["focus", [tr("set.range", { field: "next node every (5 to 600 seconds)", min: "5", max: "600" }), true]]);
+  assert.match(HTML, /<input type="number" id="cfg-kiosksec" min="5" max="600" step="1">/);
+  assert.match(HTML, /<input type="number" id="cfg-refresh" min="5" max="900" step="1">/);
+  assert.match(CSS, /\.modal input:invalid/);
+});
+
+test("first run: change login with nothing typed says what is missing, before asking the hub", async () => {
+  const run = async (vals) => {
+    const msg = { textContent: "" };
+    const $ = (s) => (s === "#acct-msg" ? msg : { value: vals[s] || "", focus() {} });
+    await pageFn("saveAccount", { $, whoUser: "admin", postJson: () => assert.fail("not asked") })();
+    return msg.textContent;
+  };
+  assert.strictEqual(await run({ "#acct-user": "admin" }), tr("set.loginNothing"));
+  assert.strictEqual(await run({ "#acct-user": "admin", "#acct-new": "x", "#acct-new2": "x" }), tr("set.loginNeedCurrent"));
+  assert.strictEqual(await run({ "#acct-user": "root" }), tr("set.loginNeedCurrent"));
+});
+
+test("first run: why a rule or channel save failed stays beside the form, the box the hub named marked", () => {
+  const s = rulesScope();
+  s.chState.rows = [{ id: "ch_a", name: "phone", type: "ntfy", config: {} }, { id: "ch_b", name: "mail", type: "email", config: {} }];
+  const e = Object.assign(new Error("x"), { refused: { code: "needed", at: "mail", field: "host" } });
+  let drawn = 0;
+  s.saveFailed(s.chState, e, "not saved: mail: host: needed", () => drawn++);
+  assert.deepStrictEqual([drawn, s.chState.dirty, s.chState.error.text, s.chState.error.field], [1, true, "not saved: mail: host: needed", "host"]);
+  assert.strictEqual(s.errorRow(s.chState, (r) => r.name), 1);
+  s.chState.error.at = "channel 1";
+  assert.strictEqual(s.errorRow(s.chState, (r) => r.name), 0);
+  assert.match(s.chHtml(), /<p class="warn" role="alert">not saved: mail: host: needed<\/p>/);
+  s.forgetAlertEdits();
+  assert.doesNotMatch(s.chHtml(), /role="alert"/);
+  s.chState.rows = [];
+  assert.match(s.chHtml(), new RegExp(`<p class="warn">${escA(tr("ch.none"))}</p>`), "no channels: alerts go nowhere yet");
+  assert.match(tr("ch.none"), /sent nowhere/);
+});
+
+test("first run: rule thresholds carry the range the hub takes; a blank clears at says what blank means", () => {
+  const s = rulesScope();
+  const html = s.rulesHtml(s.rulesRows({ rules: [] }, s.rulesState.defaults));
+  const row = (label) => html.split('<div class="rule').find((x) => x.includes(`>${label}<`));
+  assert.match(row(tr("alert.rule.diskFull")), /step="any" min="0" max="100" class="rnum" data-f="threshold"/);
+  assert.match(row(tr("alert.rule.temperature")), /min="-50" max="150" class="rnum" data-f="threshold"/);
+  assert.match(row(tr("alert.rule.failedUnits")), /min="0" class="rnum" data-f="threshold"/);
+  assert.match(row(tr("alert.rule.cpu")), new RegExp(`<label title="${escA(tr("rules.clearBlank"))}">clears at <input [^>]*data-f="clear" value="" placeholder="95">`));
+  const f = rulesScope({ units: () => ({ temp: "f" }), tempUnit: () => "°F" });
+  assert.match(f.rulesHtml(f.rulesRows({ rules: [] }, f.rulesState.defaults)), /min="-58" max="302" class="rnum" data-f="threshold"/);
+});
+
+test("first run: empty clocks and weather say how to add one and open settings there; labels say what they mean", () => {
+  const host = { innerHTML: "" };
+  pageFn("renderClocks", { $: () => host, cfg: { clocks: [] }, esc: escA, tickClocks() {}, addInSettings: (t, s) => `${t}|${s}` })();
+  assert.strictEqual(host.innerHTML, `${tr("clock.none")}|clocks`);
+  assert.match(JS, /if \(go\) openSettingsAt\(go\.dataset\.goto\);/);
+  assert.strictEqual(tr("key.themeNow", { mode: tr("mode.system") }), "system mode");
+  assert.strictEqual(tr("svc.up", { running: 3, total: 3 }), "3/3 containers up");
+  assert.doesNotMatch(tr("svc.hubOnly") + tr("svc.lanOnly"), /controls:/);
+  // the [r]-style keys come from data-key, and a touch screen without a keyboard leaves them out
+  assert.match(HTML, /id="btn-refresh" data-key="r" data-i18n="key.refresh">refresh</);
+  assert.match(CSS, /\[data-key\]::before \{ content: "\[" attr\(data-key\) "\] "; \}/);
+  assert.match(CSS, /@media \(hover: none\) and \(pointer: coarse\) \{ \[data-key\]::before \{ content: ""; \} \}/);
 });

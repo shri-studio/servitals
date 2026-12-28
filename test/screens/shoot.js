@@ -69,6 +69,13 @@ const STYLES = ["classic", "8bit", "phosphor", "eink", "contrast", "nord", "gruv
   await page.goto(`${base}/?kiosk#fleet`);
   await page.waitForTimeout(1500);
   await page.screenshot({ path: `${out}/kiosk.png` });
+  // a tap (here the mouse) shows the way out of kiosk; it leaves kiosk on this screen
+  await page.mouse.move(640, 400);
+  await page.mouse.move(650, 410);
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: `${out}/kiosk-exit.png` });
+  await page.click("#kiosk-exit");
+  if (await page.evaluate(() => document.documentElement.hasAttribute("data-kiosk"))) errors.push("kiosk: leave kiosk did not leave it");
   await page.evaluate(() => localStorage.clear());   // ?kiosk is remembered
 
   // a customized fleet: grouped by tag, °F, bits, other card numbers (spec 10.4)
@@ -166,6 +173,35 @@ const STYLES = ["classic", "8bit", "phosphor", "eink", "contrast", "nord", "gruv
     });
     if (bad.length) errors.push(`settings-${width}: ${bad.join("; ")}`);
   }
+  // on a phone the save bar stays in sight; a panel unticked and the dialog closed unsaved asks,
+  // and discarding keeps the panel shown
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${base}/?shot=settings-discard#node=${local}`);
+  await page.waitForTimeout(1200);
+  await page.click("#btn-settings");
+  await page.waitForSelector("#overlay.open");
+  await page.click('#cfg-panels [data-p="mem"] [data-vis]');
+  const bar = await page.evaluate(() => ({ save: document.querySelector("#cfg-save").getBoundingClientRect().bottom <= innerHeight,
+    dirty: !document.querySelector("#cfg-dirty").classList.contains("hidden"), focus: !!document.activeElement.closest("#overlay") }));
+  if (!bar.save || !bar.dirty || !bar.focus) errors.push(`settings on a phone: save in sight ${bar.save}, unsaved shown ${bar.dirty}, focus inside ${bar.focus}`);
+  await page.screenshot({ path: `${out}/settings-unsaved-390.png` });
+  await page.keyboard.press("Escape");
+  await page.waitForSelector("#confirm-overlay.open");
+  await page.screenshot({ path: `${out}/settings-discard-390.png` });
+  await page.click("#confirm-yes");
+  await page.waitForTimeout(300);
+  const after = await page.evaluate(() => [document.querySelector("#overlay").classList.contains("open"), document.querySelector('[data-panel="mem"]').classList.contains("hidden")]);
+  if (after[0] || after[1]) errors.push(`settings discarded: still open ${after[0]}, memory hidden ${after[1]}`);
+  // a panel's own hide button hides it and saves; put back after
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.hover('[data-panel="mem"]');
+  await page.screenshot({ path: `${out}/node-hide-button.png` });
+  await page.click('[data-panel="mem"] .phide');
+  await page.waitForTimeout(600);
+  await page.reload();
+  await page.waitForTimeout(1200);
+  if (!(await page.evaluate(() => document.querySelector('[data-panel="mem"]').classList.contains("hidden")))) errors.push("hide: the memory panel came back after a reload");
+  await page.evaluate(() => { cfg.panels.mem = true; return persistConfig(); });
   await page.setViewportSize({ width: 1280, height: 800 });
 
   // a phone and a desktop in every density and in kiosk: nothing cut off, in the classic style
@@ -205,6 +241,14 @@ const STYLES = ["classic", "8bit", "phosphor", "eink", "contrast", "nord", "gruv
   errors.splice(seen);   // offline, the data requests fail by design
   if (!shell) errors.push("offline: the page did not open from the worker's copy");
   if (!/unreachable/.test(says)) errors.push(`offline: the page does not say the hub is unreachable (${says})`);
+  // the node view too (one server, or the app last left on one)
+  const seenNode = errors.length;
+  await page.goto(`${base}/?shot=offline-node`).catch((e) => errors.push(`offline node: ${e.message}`));
+  await page.waitForTimeout(1500);
+  await page.screenshot({ path: `${out}/offline-node.png` });
+  const nodeSays = await page.evaluate(() => document.querySelector("#hostmeta").textContent);
+  errors.splice(seenNode);
+  if (!/unreachable/.test(nodeSays)) errors.push(`offline node view: the header does not say the hub is unreachable (${nodeSays})`);
   await ctx.setOffline(false);
 
   const sheet = await ctx.newPage();
