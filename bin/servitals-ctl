@@ -100,12 +100,14 @@ cmd_bans() {
 }
 
 # the hub's ban key for an address (hub/lib/clientip.js addressKey): IPv4 as is, IPv6
-# by its /64 as "2001:db8:1:2::/64"; an address or /64 that is neither prints nothing
+# by its /64 as "2001:db8:1:2::/64" (link-local and unique local ones as they are); an
+# address or /64 that is neither prints nothing
 ban_key() {
   local a=${1,,} head tail i n
   local -a h=() t=() g=()
   [[ $a =~ ^(::ffff:)?([0-9]{1,3}(\.[0-9]{1,3}){3})$ ]] && { echo "${BASH_REMATCH[2]}"; return; }
   [[ $a == */64 || $a == */128 ]] && a=${a%/*}
+  [[ $a =~ ^(f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]): ]] && { echo "$a"; return; }   # link-local, unique local: as is
   [[ $a =~ ^[0-9a-f:.]+$ && $a == *:* ]] || return 0   # dots: an IPv4 tail, past the /64
   if [[ $a == *::* ]]; then head=${a%%::*}; tail=${a#*::}; else head=$a; tail=""; fi
   [ -z "$head" ] || IFS=: read -ra h <<<"$head"
@@ -148,7 +150,10 @@ cmd_whitelist() {
     atomic_write "$WL" whitelist_with "$1"
     echo "whitelisted $1"
   fi
-  (cmd_unban "$1") >/dev/null 2>&1 || true   # a subshell: its die must not end the whitelist
+  # the exact address only: an IPv6 ban of its /64 stays for the rest of the /64 (the
+  # whitelist exempts this address from it)
+  # shellcheck disable=SC2016  # $ip is jq's
+  [ ! -f "$BANS" ] || atomic_write "$BANS" jq --arg ip "$1" 'del(.[$ip], .[$ip | ascii_downcase])' "$BANS" 2>/dev/null || true
 }
 
 cmd_hash_password() {

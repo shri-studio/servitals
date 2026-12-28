@@ -10,9 +10,10 @@
  *
  * Old files keyed by an exact IPv6 address are read as their /64.
  *
- * Slow-down: once SLOW_FAILS counted failures (all addresses together) fall within
- * SLOW_WINDOW_MS, counted guesses are refused unchecked ({ slow }) until the oldest of
- * them ages out. Not counted guesses (whitelisted LAN clients) are never refused.
+ * Slow-down: once slowFails counted failures (all addresses together; LOGIN_SLOWDOWN,
+ * 0: off) fall within SLOW_WINDOW_MS, counted guesses are refused unchecked ({ slow })
+ * until the oldest of them ages out. A steady attacker keeps remote logins refused this
+ * way: the price of a global cap. Not counted guesses (whitelisted LAN clients) never are.
  */
 const fs = require("fs");
 const { addressKey } = require("./clientip");
@@ -49,13 +50,15 @@ function createLoginGuard({
   wrongDelayMs = WRONG_DELAY_MS,
 }) {
   // a JSON object file held as a Map of address key -> entry, parsed again only when it
-  // changed on disk (a file that does not parse keeps the last good copy). Over the cap,
+  // changed on disk (a file that does not parse keeps the last good copy, and is not
+  // written over until it parses again). Over the cap,
   // expired entries go, then the oldest, down to 90% (not one at every write). A file
   // read with old keys or over the cap is written back.
   function store(file, { merge, expired, age, name }) {
-    let sig = null, data = new Map();
+    let sig = null, data = new Map(), broken = false;
     const stat = () => { try { const s = fs.statSync(file); return `${s.ino}:${s.size}:${s.mtimeMs}`; } catch { return "-"; } };
     function save() {
+      if (broken) return;   // a hand edit that does not parse is left for its author to fix
       writeFileAtomic(file, JSON.stringify(Object.fromEntries(data)) + "\n");
       sig = stat();
     }
@@ -75,7 +78,13 @@ function createLoginGuard({
       if (s === sig) return data;
       sig = s;
       let raw;
-      try { raw = s === "-" ? {} : JSON.parse(fs.readFileSync(file, "utf8")); } catch { return data; }
+      try { raw = s === "-" ? {} : JSON.parse(fs.readFileSync(file, "utf8")); }
+      catch (e) {
+        if (!broken) log.warn("auth.state_unreadable", { file: name, error: e.message.slice(0, 100), hint: "fix it: until then changes are kept in memory only" });
+        broken = true;
+        return data;
+      }
+      broken = false;
       const r = rekeyed(raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {}, merge);
       data = r.map;
       if (trim() || r.changed) save();
@@ -89,7 +98,10 @@ function createLoginGuard({
   }
   const banExpired = (b, t) => !!b.until && t > b.until;
   const failExpired = (f, t) => !(t - (f.last || 0) < FAIL_WINDOW_MS);
-  const bansF = store(bansFile, { merge: mergeBans, expired: banExpired, age: (b) => b.at || 0, name: "bans" });
+  // over the cap timed bans go before permanent ones, each oldest first: filling the file
+  // with fresh bans frees the earliest permanent ones last
+  const banAge = (b) => (b.until ? 0 : 2 ** 50) + (b.at || 0);
+  const bansF = store(bansFile, { merge: mergeBans, expired: banExpired, age: banAge, name: "bans" });
   const failsF = store(failsFile, { merge: mergeFails, expired: failExpired, age: (f) => f.last || 0, name: "fails" });
   const checking = new Map();   // key -> guesses still being checked: a burst counts them up front
   const recent = [];            // times of the last slowFails counted failures
@@ -109,7 +121,7 @@ function createLoginGuard({
     return f && !failExpired(f, now()) ? f.n || 0 : 0;
   }
 
-  const slowedDown = () => recent.length >= slowFails && now() - recent[0] < slowWindowMs;
+  const slowedDown = () => slowFails > 0 && recent.length >= slowFails && now() - recent[0] < slowWindowMs;
 
   function recordFail(key) {
     const t = now();

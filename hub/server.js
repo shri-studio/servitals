@@ -56,6 +56,9 @@ const PASS_HASH = process.env.AUTH_PASS_HASH || "";           // scrypt:… (or 
 const MAX_FAILS_SET = String(process.env.MAX_FAILS || "3").trim();
 const MAX_FAILS_OK = /^[1-9]\d{0,5}$/.test(MAX_FAILS_SET);
 const MAX_FAILS = MAX_FAILS_OK ? Number(MAX_FAILS_SET) : 3;   // warned about below
+const SLOWDOWN_SET = String(process.env.LOGIN_SLOWDOWN ?? "30").trim();
+const SLOWDOWN_OK = /^\d{1,6}$/.test(SLOWDOWN_SET);
+const LOGIN_SLOWDOWN = SLOWDOWN_OK ? Number(SLOWDOWN_SET) : 30;   // warned about below
 const BAN_HOURS = parseFloat(process.env.BAN_HOURS || "0");   // 0 => permanent
 const SESSION_HOURS = parseFloat(process.env.SESSION_HOURS || "720");
 const PUBLIC_URL = process.env.PUBLIC_URL || "";
@@ -78,6 +81,7 @@ const log = createLogger({
   auditFile: path.join(DATA, "audit.log"),
 });
 // a typo must not switch login limits off: NaN would never ban
+if (!SLOWDOWN_OK) log.warn("config.bad_login_slowdown", { login_slowdown: SLOWDOWN_SET.slice(0, 20), using: LOGIN_SLOWDOWN, hint: "a whole number, 0 for off" });
 if (!MAX_FAILS_OK) log.warn("config.bad_max_fails", { max_fails: MAX_FAILS_SET.slice(0, 20), using: MAX_FAILS, hint: "a whole number from 1" });
 let serveStatic = null;
 let BUILD = "";   // the page's build id (native installs; Docker's nginx serves the files as they are)
@@ -381,7 +385,8 @@ const trHtml = (key, html = {}) => escHtml(tr(key))
 function whitelisted(client) { return isWhitelisted(client, parseCidrList(readWL())); }
 
 /* ---------- ban / fail tracking (lib/loginguard.js) ---------- */
-const guard = createLoginGuard({ bansFile: BANS_F, failsFile: FAILS_F, maxFails: MAX_FAILS, banMs: BAN_HOURS * 3600e3, log });
+const guard = createLoginGuard({ bansFile: BANS_F, failsFile: FAILS_F, maxFails: MAX_FAILS,
+  banMs: BAN_HOURS * 3600e3, slowFails: LOGIN_SLOWDOWN, log });
 
 /* ---------- constant-time compare ---------- */
 const sha256 = (s) => crypto.createHash("sha256").update(s || "").digest();

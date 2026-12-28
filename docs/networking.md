@@ -105,12 +105,17 @@ LAN reaches the hub through it. From such a proxy both the `Host` it passes on
 be names of the hub.
 
 Failed logins are counted by the address the hub sees: an IPv4 address on its
-own, an IPv6 address by its /64, since one line or VPS usually has a whole /64.
+own, an IPv6 address by its /64, since one line or VPS usually has a whole /64
+(a link-local or unique local address, `fe80::` or `fd..`, on its own: those are
+the LAN's devices).
 `MAX_FAILS` wrong passwords from a /64 block all of it (`servitals-ctl bans`
-lists it as `2001:db8:1:2::/64`; `servitals-ctl unban` takes any address in it).
-When 30 logins from anywhere fail within a minute, the hub answers every
+lists it as `2001:db8:1:2::/64`; `servitals-ctl unban` takes any address in it;
+`servitals-ctl whitelist` of one address exempts that address only).
+When 30 logins from anywhere fail within a minute (`LOGIN_SLOWDOWN`), the hub answers every
 further remote login with 429 until the oldest of them is a minute old;
-whitelisted LAN clients log in as usual. Behind a proxy whose address is not
+whitelisted LAN clients log in as usual. Someone failing 30 logins a minute
+can keep remote logins refused that way for as long as they keep at it: set
+`LOGIN_SLOWDOWN` higher, or `0` for off, if that matters more than the cap. Behind a proxy whose address is not
 in `TRUSTED_PROXIES`, every client looks like the proxy and shares its count.
 
 A hub with a certificate from a

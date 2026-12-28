@@ -67,22 +67,22 @@ test("a big bans file is parsed once, and again only when it changes", async (t)
   assert.strictEqual(bansReads(), 2);
 });
 
-test("over the cap, expired bans go first, then the oldest, and it is logged", async () => {
+test("over the cap, expired bans go first, then timed ones, then the oldest permanent, and it is logged", async () => {
   const dir = tmp("sv-guard-");
   const t0 = Date.now();
   const bans = {
-    "192.0.2.1": { at: t0 - 50, until: t0 - 1, fails: 3 },   // expired
-    "192.0.2.2": { at: t0 - 40, until: 0, fails: 3 },        // oldest permanent
+    "192.0.2.1": { at: t0 - 50, until: t0 - 1, fails: 3 },      // expired
+    "192.0.2.2": { at: t0 - 40, until: 0, fails: 3 },           // oldest permanent
     "192.0.2.3": { at: t0 - 30, until: 0, fails: 3 },
     "192.0.2.4": { at: t0 - 20, until: 0, fails: 3 },
-    "192.0.2.5": { at: t0 - 10, until: 0, fails: 3 },
+    "192.0.2.5": { at: t0 - 10, until: t0 + 3600e3, fails: 3 }, // timed: before any permanent
   };
   fs.writeFileSync(path.join(dir, "bans.json"), JSON.stringify(bans));
   const { g, warnings } = guardIn(dir, { maxEntries: 5 });
   assert.ok(g.banInfo("192.0.2.2"));
   for (let i = 0; i < 3; i++) await wrong(g, "198.51.100.9");
   const kept = Object.keys(readBans(dir)).sort();
-  assert.deepStrictEqual(kept, ["192.0.2.3", "192.0.2.4", "192.0.2.5", "198.51.100.9"]);
+  assert.deepStrictEqual(kept, ["192.0.2.2", "192.0.2.3", "192.0.2.4", "198.51.100.9"]);
   assert.ok(warnings.some((w) => w.event === "auth.state_trimmed" && w.file === "bans" && w.dropped === 2), JSON.stringify(warnings));
 });
 
@@ -114,11 +114,14 @@ test("many failures across addresses slow every counted guess down, never a whit
 test("a bans file that does not parse keeps the bans read before, and is not overwritten", async () => {
   const dir = tmp("sv-guard-");
   fs.writeFileSync(path.join(dir, "bans.json"), JSON.stringify({ "192.0.2.7": { at: 1, until: 0, fails: 3 } }));
-  const { g } = guardIn(dir);
+  const { g, warnings } = guardIn(dir);
   assert.ok(g.banInfo("192.0.2.7"));
   fs.writeFileSync(path.join(dir, "bans.json"), "{ half an edit");
   assert.ok(g.banInfo("192.0.2.7"));
+  for (let i = 0; i < 3; i++) await wrong(g, "198.51.100.3");
+  assert.ok(g.banInfo("198.51.100.3"), "a new ban holds in memory");
   assert.strictEqual(fs.readFileSync(path.join(dir, "bans.json"), "utf8"), "{ half an edit");
+  assert.ok(warnings.some((w) => w.event === "auth.state_unreadable"));
 });
 
 test("servitals-ctl computes the same ban key as the hub", () => {
@@ -126,8 +129,24 @@ test("servitals-ctl computes the same ban key as the hub", () => {
   const { addressKey } = require("../hub/lib/clientip");
   const ctl = path.join(__dirname, "..", "bin", "servitals-ctl");
   const addrs = ["203.0.113.9", "::ffff:203.0.113.9", "::1", "2001:DB8:a:b::5", "2001:0db8:000a:00b0:1:2:3:4",
-    "1:2:3:4:5:6:7:8", "fe80::1", "64:ff9b::192.0.2.1", "2001:db8:a:b::/64", "::", "2001:db8::"];
+    "1:2:3:4:5:6:7:8", "fe80::1", "64:ff9b::192.0.2.1", "2001:db8:a:b::/64", "::", "2001:db8::",
+    "fe80::1:2", "FD12:3456::1", "fc::1", "fe8::1"];
   const script = `source <(sed -n '/^ban_key() {/,/^}/p' "$0"); for a in "$@"; do ban_key "$a"; done`;
   const got = execFileSync("bash", ["-c", script, ctl, ...addrs]).toString().trim().split("\n");
   assert.deepStrictEqual(got, addrs.map((a) => addressKey(a.replace(/\/64$/, ""))));
+});
+
+test("LAN IPv6 addresses (link-local, unique local) are tracked one by one", async () => {
+  const dir = tmp("sv-guard-");
+  const { g } = guardIn(dir);
+  for (let i = 0; i < 3; i++) await wrong(g, "fd00:1:2:3::10");
+  assert.ok(g.banInfo("fd00:1:2:3::10"));
+  assert.strictEqual(g.banInfo("fd00:1:2:3::11"), null);
+});
+
+test("slowFails 0 turns the slow-down off", async () => {
+  const dir = tmp("sv-guard-");
+  const { g } = guardIn(dir, { slowFails: 0 });
+  for (let i = 0; i < 5; i++) await wrong(g, "198.51.100." + i);
+  assert.deepStrictEqual(await g.guess("203.0.113.1", true, async () => true), { ok: true });
 });

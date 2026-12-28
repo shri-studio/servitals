@@ -46,6 +46,13 @@ test("unban of an IPv6 address removes its /64 ban, and an old exact-address one
   assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(d, "bans.json"), "utf8")), {});
 });
 
+test("whitelist of an IPv6 address keeps the ban of its /64 for the rest of it", () => {
+  const d = tmpData();
+  fs.writeFileSync(path.join(d, "bans.json"), JSON.stringify({ "2001:db8:a:b::/64": { at: 0, until: 0, fails: 3 } }));
+  ctl(d, ["whitelist", "2001:db8:a:b::5"]);
+  assert.deepStrictEqual(Object.keys(JSON.parse(fs.readFileSync(path.join(d, "bans.json"), "utf8"))), ["2001:db8:a:b::/64"]);
+});
+
 test("bans lists an IPv6 ban by its /64", () => {
   const d = tmpData();
   fs.writeFileSync(path.join(d, "bans.json"), JSON.stringify({ "2001:db8:a:b::/64": { at: 0, until: 0, fails: 3 } }));

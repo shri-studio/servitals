@@ -59,12 +59,14 @@ function forwardedIp(req, header) {
   return normalizeIp(parts[parts.length - 1]);
 }
 
-// the rate-limit key for an address: IPv4 as is, IPv6 by its /64 (one host usually has a whole /64)
+// the rate-limit key for an address: IPv4 as is, IPv6 by its /64 (one host usually has a
+// whole /64), but a link-local or unique local one (fe80::/10, fc00::/7) as is: those are
+// the LAN's own devices, and a /64 of them is the whole home
 function addressKey(ip) {
   const s = String(ip || "").toLowerCase();
   const v4 = /^(?:::ffff:)?(\d{1,3}(?:\.\d{1,3}){3})$/.exec(s);
   if (v4) return v4[1];
-  if (!s.includes(":")) return s || "?";
+  if (!s.includes(":") || /^(f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]):/.test(s)) return s || "?";
   const [head, tail = ""] = s.split("::");
   const a = head ? head.split(":") : [], b = tail ? tail.split(":") : [];
   const groups = [...a, ...Array(Math.max(0, 8 - a.length - b.length)).fill("0"), ...b];
