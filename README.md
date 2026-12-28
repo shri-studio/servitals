@@ -232,7 +232,7 @@ browser, without a key.
 | `PORT` | `20002` | the dashboard's port |
 | `BIND_ADDR` | all | `127.0.0.1` when only a local tunnel or proxy should connect |
 | `AUTH_USER`, `AUTH_PASS_HASH` | `admin`, — | the login (`servitals-ctl passwd` sets both); `AUTH_PASS` is a plain fallback |
-| `MAX_FAILS`, `BAN_HOURS` | `3`, `0` | failed logins before an address is blocked, and for how long (0: until `servitals-ctl unban`) |
+| `MAX_FAILS`, `BAN_HOURS` | `3`, `0` | failed logins before an address is blocked, and for how long (0: until `servitals-ctl unban`); IPv6 counts and blocks by /64 |
 | `SESSION_HOURS` | `720` | how long a login lasts |
 | `WHITELIST` | private ranges | addresses never blocked; LAN access can never be locked out |
 | `TRUSTED_PROXIES`, `PROXY_HEADER` | loopback, `x-forwarded-for` | the only peers whose forwarding headers count |

@@ -250,6 +250,16 @@ All notable changes to this project are documented here. The format follows
   switching the lockout off.
 
 ### Security
+- Failed logins and bans count an IPv6 address by its /64: a host with a whole
+  /64 got `MAX_FAILS` guesses per address before, so a ban never stopped it.
+  `servitals-ctl unban` takes any address of a banned /64 (or the /64); old
+  bans of an exact IPv6 address still hold and are lifted the same way. Bans
+  and failures are kept in memory (read again when `bans.json` or
+  `fails.json` changes), at most 10,000 of each (expired, then oldest,
+  dropped first; logged as `auth.state_trimmed`): a huge `bans.json` no
+  longer slowed every request. 30 failed logins across all addresses within
+  a minute pause remote logins (429) for up to a minute (`auth.slowdown`);
+  whitelisted LAN clients are not affected.
 - Host check against DNS rebinding: a login or save must use one of the
   hub's names: PUBLIC_URL's, one in the new `ALLOWED_HOSTS` (comma or space
   separated, a port or brackets allowed), an IP address, localhost or a local

@@ -59,6 +59,18 @@ function forwardedIp(req, header) {
   return normalizeIp(parts[parts.length - 1]);
 }
 
+// the rate-limit key for an address: IPv4 as is, IPv6 by its /64 (one host usually has a whole /64)
+function addressKey(ip) {
+  const s = String(ip || "").toLowerCase();
+  const v4 = /^(?:::ffff:)?(\d{1,3}(?:\.\d{1,3}){3})$/.exec(s);
+  if (v4) return v4[1];
+  if (!s.includes(":")) return s || "?";
+  const [head, tail = ""] = s.split("::");
+  const a = head ? head.split(":") : [], b = tail ? tail.split(":") : [];
+  const groups = [...a, ...Array(Math.max(0, 8 - a.length - b.length)).fill("0"), ...b];
+  return groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, "")).join(":") + "::/64";
+}
+
 function createClientResolver({ trustedProxies = "127.0.0.1,::1", proxyHeader = "x-forwarded-for" } = {}) {
   const trusted = parseCidrList(trustedProxies);
   const header = proxyHeader === "cf-connecting-ip" ? "cf-connecting-ip" : "x-forwarded-for";
@@ -80,4 +92,4 @@ function isWhitelisted(client, entries) {
   return !!client && !client.proxyOnly && matchesAny(client.ip, entries);
 }
 
-module.exports = { normalizeIp, isLoopback, parseCidrList, matchesAny, createClientResolver, isWhitelisted };
+module.exports = { normalizeIp, addressKey, isLoopback, parseCidrList, matchesAny, createClientResolver, isWhitelisted };

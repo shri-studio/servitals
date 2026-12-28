@@ -102,7 +102,18 @@ banned, and container controls are refused (a page in a browser on the hub's
 host could otherwise claim a LAN address). Name it in `ALLOWED_HOSTS` when the
 LAN reaches the hub through it. From such a proxy both the `Host` it passes on
 (nginx's default, `127.0.0.1:20002`, is fine) and any `X-Forwarded-Host` must
-be names of the hub. A hub with a certificate from a
+be names of the hub.
+
+Failed logins are counted by the address the hub sees: an IPv4 address on its
+own, an IPv6 address by its /64, since one line or VPS usually has a whole /64.
+`MAX_FAILS` wrong passwords from a /64 block all of it (`servitals-ctl bans`
+lists it as `2001:db8:1:2::/64`; `servitals-ctl unban` takes any address in it).
+When 30 logins from anywhere fail within a minute, the hub answers every
+further remote login with 429 until the oldest of them is a minute old;
+whitelisted LAN clients log in as usual. Behind a proxy whose address is not
+in `TRUSTED_PROXIES`, every client looks like the proxy and shares its count.
+
+A hub with a certificate from a
 private CA: give agents that CA in `HUB_CA_FILE=/etc/servitals/hub-ca.pem`.
 
 ### Outbound HTTP proxy

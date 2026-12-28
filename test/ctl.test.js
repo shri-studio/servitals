@@ -33,6 +33,25 @@ test("unban removes the entry", () => {
   assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(d, "bans.json"), "utf8")), {});
 });
 
+test("unban of an IPv6 address removes its /64 ban, and an old exact-address one", () => {
+  const d = tmpData();
+  fs.writeFileSync(path.join(d, "bans.json"), JSON.stringify({
+    "2001:db8:a:b::/64": { at: 0, until: 0, fails: 3 },
+    "2001:db8:a:b::5": { at: 0, until: 0, fails: 3 },
+    "2001:db8:a:c::/64": { at: 0, until: 0, fails: 3 },
+  }));
+  assert.match(ctl(d, ["unban", "2001:DB8:A:B::5"]), /2001:db8:a:b::\/64/);
+  assert.deepStrictEqual(Object.keys(JSON.parse(fs.readFileSync(path.join(d, "bans.json"), "utf8"))), ["2001:db8:a:c::/64"]);
+  ctl(d, ["unban", "2001:0db8:000a:000c:0:0:0:0/64"]);
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(d, "bans.json"), "utf8")), {});
+});
+
+test("bans lists an IPv6 ban by its /64", () => {
+  const d = tmpData();
+  fs.writeFileSync(path.join(d, "bans.json"), JSON.stringify({ "2001:db8:a:b::/64": { at: 0, until: 0, fails: 3 } }));
+  assert.match(ctl(d, ["bans"]), /2001:db8:a:b::\/64 +since/);
+});
+
 test("whitelist appends once and unbans", () => {
   const d = tmpData();
   ctl(d, ["whitelist", "203.0.113.9"]);

@@ -12,6 +12,7 @@
  */
 const crypto = require("crypto");
 const { NAME } = require("./nodes");
+const { addressKey } = require("./clientip");
 
 const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";   // no 0/O, 1/I/L look-alikes
 const TTL_MS = 600e3;
@@ -33,18 +34,6 @@ const hash = (s) => crypto.createHash("sha256").update(String(s)).digest("hex");
 const normalizeCode = (s) => String(s == null ? "" : s).toUpperCase().replace(/[^A-Z0-9]/g, "");
 const showCode = (c) => `${c.slice(0, 4)}-${c.slice(4)}`;
 const newUserCode = () => [...crypto.randomBytes(8)].map((b) => ALPHABET[b & 31]).join("");
-
-// the rate-limit key for an address: IPv4 as is, IPv6 by its /64 (one host usually has a whole /64)
-function addressKey(ip) {
-  const s = String(ip || "").toLowerCase();
-  const v4 = /^(?:::ffff:)?(\d{1,3}(?:\.\d{1,3}){3})$/.exec(s);
-  if (v4) return v4[1];
-  if (!s.includes(":")) return s || "?";
-  const [head, tail = ""] = s.split("::");
-  const a = head ? head.split(":") : [], b = tail ? tail.split(":") : [];
-  const groups = [...a, ...Array(Math.max(0, 8 - a.length - b.length)).fill("0"), ...b];
-  return groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, "")).join(":") + "::/64";
-}
 
 function createLinks({ now = Date.now } = {}) {
   const byDevice = new Map();   // hash(device code) -> request

@@ -33,7 +33,9 @@ Refuse a server's agent from now on.
 List blocked addresses and the whitelist.
 .TP
 .BI unban " ip"
-Remove a block.
+Remove a block. An IPv6 address (or its
+.IR prefix /64)
+lifts the block on its /64: the hub counts and blocks IPv6 by /64.
 .TP
 .BI whitelist " ip|cidr"
 Never block this address again; also unbans it.

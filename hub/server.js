@@ -4,7 +4,8 @@
  * servitals gateway — zero dependencies.
  *
  * - login form + HMAC-signed session cookie (sv_session)
- * - after MAX_FAILS failed logins an IP is banned (BAN_HOURS=0 => until unbanned)
+ * - after MAX_FAILS failed logins an address is banned (BAN_HOURS=0 => until unbanned);
+ *   IPv6 counts by /64, and many failures across addresses slow every remote login down
  * - whitelisted IPs / CIDRs can never be banned and skip login-count tracking
  * - client IPs from proxy headers only when the peer is in TRUSTED_PROXIES
  * - state-changing requests need a same-origin Origin header
@@ -41,6 +42,7 @@ const webpush = require("./lib/webpush");
 const fleet = require("./lib/fleet");
 const { createAdminStore, USER_RE } = require("./lib/admin");
 const { createLinks } = require("./lib/link");
+const { createLoginGuard } = require("./lib/loginguard");
 const { createConfd } = require("./lib/confd");
 
 const UP        = process.env.UPSTREAM     || "";   // unset: serve WWW_DIR directly (native install)
@@ -358,7 +360,6 @@ function wakeNode(id) {
   return { fresh, woke: !fresh && !pending && agentApi.wake(id) };
 }
 
-const readJSON = (f) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return {}; } };
 const writeJSON = (f, o) => writeFileAtomic(f, JSON.stringify(o, null, 2) + "\n");
 const readWL = () => { try {
   return fs.readFileSync(WL_F, "utf8").split("\n")
@@ -379,77 +380,8 @@ const trHtml = (key, html = {}) => escHtml(tr(key))
 /* ---------- client identity ---------- */
 function whitelisted(client) { return isWhitelisted(client, parseCidrList(readWL())); }
 
-/* ---------- ban / fail tracking ----------
-   ip is null when the address didn't parse (only possible from a forged proxy
-   header). Such a request has no trackable identity, so it is never banned and
-   never recorded — otherwise every unparseable client would share one bucket
-   and could lock each other out. */
-function banInfo(ip) {
-  if (!ip) return null;
-  const bans = readJSON(BANS_F);
-  const b = bans[ip];
-  if (!b) return null;
-  if (b.until && Date.now() > b.until) { delete bans[ip]; writeJSON(BANS_F, bans); return null; }
-  return b;
-}
-// failures count for a day; older ones are ignored, and dropped at the next write
-const FAIL_WINDOW = 24 * 3600e3;
-function currentFails() {
-  const fails = readJSON(FAILS_F), now = Date.now();
-  for (const k of Object.keys(fails)) if (!(now - (fails[k].last || 0) < FAIL_WINDOW)) delete fails[k];
-  return fails;
-}
-// login checks still running per address: a burst of guesses counts them up front
-const checking = new Map();
-function triesLeft(ip) {
-  return MAX_FAILS - (currentFails()[ip]?.n || 0) - (checking.get(ip) || 0);
-}
-// one password guess (login, or the current password on /__ctl/account). A counted one
-// (counted: not whitelisted, with an address) is refused once the address has no tries
-// left, guesses still being checked included, so a burst gets no more than MAX_FAILS; a
-// wrong one waits 800 ms (slow brute force), then counts toward a ban.
-// { limited } | { busy } | { ok: true } | { ok: false, remaining } | { ok: false, ban: "now" | "earlier", info }
-async function passwordGuess(ip, counted, check) {
-  if (counted && triesLeft(ip) <= 0) return { limited: true };
-  if (counted) checking.set(ip, (checking.get(ip) || 0) + 1);
-  try {
-    const ok = await check();
-    if (ok === null) return { busy: true };
-    // another guess of the same burst may have banned this address meanwhile
-    const bannedNow = counted && banInfo(ip);
-    if (ok && !bannedNow) { clearFails(ip); return { ok: true }; }
-    await new Promise((r) => setTimeout(r, 800));
-    if (!counted) return { ok: false };
-    if (bannedNow) return { ok: false, ban: "earlier", info: bannedNow };
-    const r = recordFail(ip);
-    return r.banned ? { ok: false, ban: "now", info: banInfo(ip) || {} } : { ok: false, remaining: r.remaining };
-  } finally {
-    if (counted) {
-      const n = checking.get(ip) - 1;
-      if (n > 0) checking.set(ip, n); else checking.delete(ip);
-    }
-  }
-}
-function recordFail(ip) {
-  if (!ip) return { banned: false, remaining: MAX_FAILS };
-  const fails = currentFails();
-  const n = (fails[ip]?.n || 0) + 1;
-  if (n >= MAX_FAILS) {
-    const bans = readJSON(BANS_F);
-    bans[ip] = { at: Date.now(), until: BAN_HOURS > 0 ? Date.now() + BAN_HOURS * 3600e3 : 0, fails: n };
-    writeJSON(BANS_F, bans);
-    delete fails[ip]; writeJSON(FAILS_F, fails);
-    return { banned: true, remaining: 0 };
-  }
-  fails[ip] = { n, last: Date.now() };
-  writeJSON(FAILS_F, fails);
-  return { banned: false, remaining: MAX_FAILS - n };
-}
-function clearFails(ip) {
-  if (!ip) return;
-  const fails = currentFails();
-  if (fails[ip]) { delete fails[ip]; writeJSON(FAILS_F, fails); }
-}
+/* ---------- ban / fail tracking (lib/loginguard.js) ---------- */
+const guard = createLoginGuard({ bansFile: BANS_F, failsFile: FAILS_F, maxFails: MAX_FAILS, banMs: BAN_HOURS * 3600e3, log });
 
 /* ---------- constant-time compare ---------- */
 const sha256 = (s) => crypto.createHash("sha256").update(s || "").digest();
@@ -796,7 +728,7 @@ async function handle(req, res) {
   const wl = host !== "localProxy" && whitelisted(client);
 
   if (!wl) {
-    const b = banInfo(ip);
+    const b = guard.banInfo(ip);
     if (b) return sendHtml(403, bannedPage(ip, b));
   }
 
@@ -826,8 +758,8 @@ async function handle(req, res) {
     const busy = (code) => sendHtml(code, loginPage({ cls: "warn", html: trHtml("hub.loginBusy") }, kiosk, next));
     // no address at all (the socket's did not parse) cannot be counted or banned: no check
     if (!wl && !ip) return sendHtml(400, loginPage({ cls: "err", html: trHtml("hub.loginWrong") }, kiosk, next));
-    const g = await passwordGuess(ip, !wl, () => checkPass(user, params.get("password") || ""));
-    if (g.limited) return busy(429);
+    const g = await guard.guess(ip, !wl, () => checkPass(user, params.get("password") || ""));
+    if (g.limited || g.slow) return busy(429);
     if (g.busy) return busy(503);
     if (g.ok) {
       log.audit("auth.login_ok", { ip, user });
@@ -1094,8 +1026,8 @@ async function handle(req, res) {
       if (!USER_RE.test(user)) return json(400, { error: "name: 1-64 letters, digits, dot, dash or underscore" });
       if (password !== "" && password.length < 8) return json(400, { error: "password: at least 8 characters" });
       // counted like a login guess; an address that did not parse cannot be (it holds a session)
-      const g = await passwordGuess(ip, !wl && !!ip, () => checkPass(current.user, body && typeof body.current === "string" ? body.current : ""));
-      if (g.limited) return json(429, { error: "too many wrong passwords at once: try again shortly" });
+      const g = await guard.guess(ip, !wl && !!ip, () => checkPass(current.user, body && typeof body.current === "string" ? body.current : ""));
+      if (g.limited || g.slow) return json(429, { error: "too many wrong passwords at once: try again shortly" });
       if (g.busy) return json(503, { error: "busy: try again" });
       if (!g.ok) {
         log.audit("auth.account_denied", { ip });
