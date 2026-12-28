@@ -149,10 +149,11 @@ io_json() {  # [list] [disks]: bytes read and written by the devices the reporte
   if [ $# -ge 2 ]; then disks=$2; else disks=$(disks_json "${1-$DISKS}"); fi
   # diskstats: major minor name, then $6 sectors read and $10 sectors written, of 512 bytes
   # a disks group that failed (not a list) leaves io unknown too: null
-  jq -R -s -c --arg disks "$disks" '
+  # the disks list on stdin, not as an argument: it can be larger than one may be (128 KiB)
+  jq -R -s -c --rawfile disks /dev/stdin '
     ($disks | try fromjson catch null) as $d
     | if ($d | type) != "array" then null else
     (reduce ($d[] | objects | .device | strings) as $n ({}; .[$n] = true)) as $want
     | [split("\n")[] | [splits(" +") | select(length > 0)] | select(length >= 10 and $want[.[2]])
-      | {device: .[2], readBytes: (.[5] | tonumber * 512), writeBytes: (.[9] | tonumber * 512)}] end' "$HOST/proc/diskstats" 2>/dev/null
+      | {device: .[2], readBytes: (.[5] | tonumber * 512), writeBytes: (.[9] | tonumber * 512)}] end' "$HOST/proc/diskstats" 2>/dev/null <<< "$disks"
 }

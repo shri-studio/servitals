@@ -70,10 +70,14 @@ collect() {  # $1 = destination file
   if on "${COLLECT_UBUNTU:-1}"; then group ubuntu ubuntu_json; fi
   if on "${COLLECT_HARDWARE:-1}"; then group hardware hardware_json; fi
 
-  jq -cn \
-    --argjson host "$host" --arg mem "$mem" --arg cpu "$cpu" \
-    --arg temp "$temp" --arg disks "$disks" --arg io "$io" --arg net "$net" \
-    --arg docker "$docker" --arg processes "$processes" --arg ubuntu "$ubuntu" --arg hardware "$hardware" --arg pressure "$pressure" --argjson interval "$INTERVAL" --arg agent "$AGENT_NAME" \
+  # each group reaches jq through a file, never as one argument: Linux takes at most
+  # 128 KiB in one (MAX_ARG_STRLEN), less than ~700 containers or hundreds of datasets
+  local g files=()
+  for g in mem cpu temp disks io net docker processes ubuntu hardware pressure; do
+    printf '%s' "${!g}" > "$STATE/group.$g" || return 1
+    files+=(--rawfile "$g" "$STATE/group.$g")
+  done
+  jq -cn "${files[@]}" --argjson host "$host" --argjson interval "$INTERVAL" --arg agent "$AGENT_NAME" \
     'def j: (if test("^\\s*$") then null else (try fromjson catch null) end) | if type == "object" or type == "array" then . else null end;
      {schema: 1, ts: (now * 1000 | floor), interval: $interval, agent: $agent,
       host: ($host + {os: "linux"}), mem: ($mem | j), cpu: ($cpu | j), pressure: ($pressure | j), temp: ($temp | j),

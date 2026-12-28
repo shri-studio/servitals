@@ -182,6 +182,10 @@ All notable changes to this project are documented here. The format follows
   muted the rule and ignored the server.
 - An email channel with a login and a password from `$SERVITALS_NOTIFY_*` is
   refused with `security: none` to another host, as a typed password is.
+- The agent no longer fails every tick on a host with ~700 containers or
+  hundreds of ZFS datasets: each group reached jq as one command-line
+  argument, and Linux takes at most 128 KiB in one. They now go through
+  files in the state directory.
 - A mount listed twice in an explicit `DISKS` list (`/srv,/srv`) is reported
   once, as `DISKS=auto` already did.
 - A refused save of the alert rules or channels is told in the page's own

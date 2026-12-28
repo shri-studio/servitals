@@ -76,6 +76,28 @@ test("a group whose output is not JSON becomes null alone; the rest of the tick 
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test("review: a group larger than one argument may be (128 KiB) still reaches the snapshot (700 containers, many ZFS datasets)", () => {
+  const dir = tmp("sv-agent-");
+  const agent = path.join(dir, "agent");
+  fs.cpSync(path.join(__dirname, "..", "agent"), agent, { recursive: true });
+  // ~200 KB each: docker as with ~700 containers, disks as with hundreds of datasets (io reads disks)
+  fs.writeFileSync(path.join(agent, "lib", "zz-big.sh"),
+    `docker_json() { jq -nc '[range(2000) | {name: "c\\(.)-${"x".repeat(60)}", state: "running"}]'; }
+disks_json() { jq -nc '[range(2000) | {mount: "/m/\\(.)-${"y".repeat(50)}", mounted: true, device: "zz\\(.)"}]'; }\n`);
+  const out = path.join(dir, "data.json");
+  const r = spawnSync("bash", [path.join(agent, "collect.sh")], {
+    env: { ...process.env, HOST_ROOT: "/", OUT_FILE: out, STATE_DIR: dir, ONCE: "1", DISKS: "/", COLLECT_UBUNTU: "0" },
+    timeout: 60000,
+  });
+  assert.strictEqual(r.status, 0, r.stderr.toString() + r.stdout.toString());
+  const d = JSON.parse(fs.readFileSync(out, "utf8"));
+  assert.strictEqual(d.docker.length, 2000);
+  assert.strictEqual(d.disks.length, 2000);
+  assert.ok(Array.isArray(d.io), "io gets the big disks list too");
+  assert.ok(d.mem.total > 0, "the other groups are kept");
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test("a host that denies the cpu and memory files still reports what it can (a phone under Termux)", () => {
   const root = tmp("sv-root-");
   for (const [f, text] of Object.entries({ "etc/hostname": "phone\n", "proc/uptime": "100.0 50.0\n",
