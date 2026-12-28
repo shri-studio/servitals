@@ -843,3 +843,46 @@ test("io_json: a disks group that failed (not a list) gives a null io, not an em
   const host = fakeHost({ ...BASE, "proc/diskstats": DISKSTATS });
   for (const bad of ["", "null", "[{\"mount\""]) assert.strictEqual(runGroup(host, `io_json / '${bad}'`).stdout.trim(), "null", JSON.stringify(bad));
 });
+
+const WHOLE_DISK = {   // a filesystem on the whole disk, no partition table: /dev/sdb itself
+  ...BASE, "proc/1/mountinfo": "36 25 8:16 / /srv rw - ext4 /dev/sdb rw\n",
+  "sys/class/block/sdb/device/model": "WDC WD40\n", "sys/class/block/sdb/queue/rotational": "1\n",
+  "proc/diskstats": "   8      16 sdb 10 0 200 0 5 0 100 0 0 0 0 0 0 0 0 0 0\n",
+};
+
+test("disks_json and io_json: a whole-disk source (no partition) reads its own model and kind, and is its own device", () => {
+  const host = fakeHost(WHOLE_DISK);
+  linkDevices(host, { "8:16": "../../block/sdb" });
+  const [d] = json(runGroup(host, "disks_json", { DISKS: "/srv" }));
+  assert.deepStrictEqual([d.source, d.model, d.rotational, d.device], ["/dev/sdb", "WDC WD40", true, "sdb"]);
+  assert.deepStrictEqual(json(runGroup(host, "io_json", { DISKS: "/srv" })), [{ device: "sdb", readBytes: 102400, writeBytes: 51200 }]);
+});
+
+test("disks_json: a disk without model or rotational files (virtio, some USB bridges) has an empty model and is not rotational", () => {
+  const host = fakeHost({ ...BASE, "sys/class/block/sdb/sdb1/partition": "1\n" });
+  fs.symlinkSync("sdb/sdb1", path.join(host, "sys/class/block/sdb1"));
+  const [d] = json(runGroup(host, "disks_json", { DISKS: "/srv" }));
+  assert.deepStrictEqual([d.mounted, d.source, d.model, d.rotational], [true, "/dev/sdb1", "", false]);
+  const none = json(runGroup(fakeHost(BASE), "disks_json", { DISKS: "/srv" }))[0];
+  assert.deepStrictEqual([none.model, none.rotational], ["", false], "no sysfs at all: the same");
+});
+
+test("disks_json: a mount listed twice in DISKS is reported once", { todo: "disks_json reports a repeated DISKS entry once per mention (DISKS=auto dedups; an explicit list does not)" }, () => {
+  const d = json(runGroup(fakeHost(BASE), "disks_json", { DISKS: "/srv,/srv, /srv" }));
+  assert.deepStrictEqual(d.map((x) => x.mount), ["/srv"]);
+});
+
+test("io_json: a mount listed twice in DISKS counts its device once", () => {
+  const host = fakeHost(WHOLE_DISK);
+  linkDevices(host, { "8:16": "../../block/sdb" });
+  assert.deepStrictEqual(json(runGroup(host, "io_json", { DISKS: "/srv,/srv, /srv" })).map((x) => x.device), ["sdb"]);
+});
+
+test("temp_json: a reading just below zero (-0, -400, -500 millidegrees) is 0 °C, never -0", () => {
+  const host = fakeHost({ ...BASE, "sys/class/hwmon/hwmon0/temp1_input": "-0\n",
+    "sys/class/hwmon/hwmon0/temp2_input": "-400\n", "sys/class/hwmon/hwmon0/temp3_input": "-500\n" });
+  const r = runGroup(host, "temp_json");
+  assert.doesNotMatch(r.stdout, /-0\b/, "no -0 in the JSON");
+  const d = json(r);
+  for (const v of [...d.sensors.map((s) => s.value), d.package, d.max]) assert.ok(Object.is(v, 0), `${v} is +0`);
+});
