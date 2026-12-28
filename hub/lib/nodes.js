@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 "use strict";
 /*
- * nodes.json: { "<node id>": { name, secret, local, created, tags?, revoked? } }, mode 0600.
+ * nodes.json: { "<node id>": { name, secret, local, created, tags?, revoked?, oldSecret?, oldUntil? } },
+ * mode 0600. oldSecret is the secret before a rotate, accepted until oldUntil (ms), then removed.
  * Re-read when its mtime changes, so servitals-ctl can edit it without a
  * restart. A file that does not parse keeps the last good copy in memory.
  */
@@ -18,6 +19,18 @@ const NAME = /^[^\u0000-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u202a-\u202e
 const TAG = /^[a-z0-9][a-z0-9._-]{0,31}$/;
 const newNodeId = () => [...crypto.randomBytes(12)].map((b) => B32[b & 31]).join("");
 
+// drop each old secret whose 24-hour window (rotate) is over; true when one was dropped
+function pruneOld(all) {
+  let dropped = false;
+  for (const n of Object.values(all)) {
+    if (!n || typeof n !== "object" || !("oldSecret" in n || "oldUntil" in n) || Number(n.oldUntil) > Date.now()) continue;
+    delete n.oldSecret;
+    delete n.oldUntil;
+    dropped = true;
+  }
+  return dropped;
+}
+
 function createNodeStore(file) {
   let nodes = {};
   let mtime = -1;
@@ -33,6 +46,11 @@ function createNodeStore(file) {
       nodes = parsed;
       mtime = st.mtimeMs;
       unreadable = false;
+      // an expired old secret leaves the file too, not just this copy; a file that cannot be
+      // written (read-only) keeps it there, harmless: it is never accepted
+      if (pruneOld(nodes)) {
+        try { writeFileAtomic(file, JSON.stringify(nodes, null, 2) + "\n", 0o600); mtime = fs.statSync(file).mtimeMs; } catch (_) { /* kept on disk */ }
+      }
     } catch (_) {
       // half-written or bad hand edit: keep the last good copy; with none, refuse to write
       if (mtime === -1) unreadable = true;
@@ -45,6 +63,7 @@ function createNodeStore(file) {
   function commit(fn) {
     const next = structuredClone(nodes);
     const out = fn(next);
+    pruneOld(next);
     writeFileAtomic(file, JSON.stringify(next, null, 2) + "\n", 0o600);
     nodes = next;
     mtime = fs.statSync(file).mtimeMs;

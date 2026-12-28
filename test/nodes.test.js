@@ -123,6 +123,30 @@ test("review: rotating twice within 24 hours keeps the original secret working",
   assert.deepStrictEqual([n.secret, n.oldSecret], [third, original], "the server still holds the original");
 });
 
+test("an old secret past its 24 hours is removed from nodes.json, when the file is read and when it is saved", () => {
+  const f = tmpfile();
+  const store = createNodeStore(f);
+  const { id: a } = store.add("nas");
+  const { id: b } = store.add("pi");
+  store.rotate(a);
+  store.rotate(b);
+  const raw = JSON.parse(fs.readFileSync(f, "utf8"));
+  raw[a].oldUntil = Date.now() - 1;   // a's window is over; b's is not
+  fs.writeFileSync(f, JSON.stringify(raw));
+  bumpMtime(f);
+  assert.deepStrictEqual([store.get(a).oldSecret, store.get(a).oldUntil], [undefined, undefined], "read: gone");
+  const disk = JSON.parse(fs.readFileSync(f, "utf8"));
+  assert.deepStrictEqual([disk[a].oldSecret, disk[a].oldUntil], [undefined, undefined], "and gone from the file");
+  assert.ok(disk[b].oldSecret, "one still in its window stays");
+  // a save drops one that expired while the file sat unchanged
+  const real = Date.now;
+  try {
+    Date.now = () => real() + 25 * 3600e3;
+    store.rename(a, "nas2");
+    assert.strictEqual(JSON.parse(fs.readFileSync(f, "utf8"))[b].oldSecret, undefined, "save: gone");
+  } finally { Date.now = real; }
+});
+
 test("add keeps each tag once, as setTags does", () => {
   const store = createNodeStore(tmpfile());
   const { id } = store.add("web1", ["web", "web", "eu"]);

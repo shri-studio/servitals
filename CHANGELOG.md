@@ -162,6 +162,9 @@ All notable changes to this project are documented here. The format follows
   resends a too-large snapshot without its lists.
 
 ### Fixed
+- A node's previous secret is removed from `nodes.json` once its 24 hours
+  after `servitals-ctl rotate` are over (when the file is read or saved); it
+  was already refused, but stayed in the file.
 - The alerts view counts how long an alert has fired from the hub's clock:
   `GET /__ctl/alerts` returns the hub's `now` (ms), so a browser whose clock
   is off no longer shows a wrong or negative "for <time>".
