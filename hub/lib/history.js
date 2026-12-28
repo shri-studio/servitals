@@ -153,12 +153,10 @@ function createHistory(dir, { now = Date.now, log = null, maxSeries = MAX_SERIES
     eachRun(TIERS[tier].len, from, to, (slot, run, i) => fs.readSync(fd, buf, (i - from) * f * 4, run * f * 4, off.at[tier] + slot * f * 4));
     return buf;
   }
-  // one point of a tier: [avg, min, max] (fields 1: [avg, avg, avg])
-  function readPoint(fd, shape, off, tier, idx) {
-    const f = shape.fields, b = Buffer.alloc(4 * f);
-    fs.readSync(fd, b, 0, b.length, off.at[tier] + ((idx % TIERS[tier].len) * f) * 4);
-    const p = [b.readFloatLE(0)];
-    return f === 3 ? [p[0], b.readFloatLE(4), b.readFloatLE(8)] : [p[0], p[0], p[0]];
+  // the point at byte at of buf: [avg, min, max] (fields 1 keep the average: [avg, avg, avg])
+  function decodePoint(buf, at, f) {
+    const a = buf.readFloatLE(at);
+    return f === 3 ? [a, buf.readFloatLE(at + 4), buf.readFloatLE(at + 8)] : [a, a, a];
   }
   function writePoint(fd, shape, off, tier, idx, p) {
     const f = shape.fields, b = Buffer.alloc(4 * f);
@@ -176,12 +174,13 @@ function createHistory(dir, { now = Date.now, log = null, maxSeries = MAX_SERIES
     writePoint(fd, shape, off, tier, idx, p);
     if (idx > last) { hdr.writeInt32LE(idx, 8 + 4 * tier); fs.writeSync(fd, hdr, 8 + 4 * tier, 4, 8 + 4 * tier); }
   }
-  // the T1 point a file already holds for a minute, or null (none, a gap, or out of the ring)
-  function heldPoint(fd, shape, off, hdr, minute) {
-    const last1 = hdr.readInt32LE(8);
-    if (minute > last1 || minute <= last1 - TIERS[0].len) return null;
-    const q = readPoint(fd, shape, off, 0, minute);
-    return Number.isNaN(q[0]) ? null : q;
+  // an open minute's prior, read once: the T1 point the file held for that minute before
+  // this process wrote it (a hub restart within the minute), or null
+  function seedPrior(fd, shape, off, hdr, cur) {
+    if (cur.prior !== undefined) return;
+    const last1 = hdr.readInt32LE(8), m = cur.minute;
+    const q = m <= last1 && m > last1 - TIERS[0].len ? decodePoint(readSpan(fd, shape, off, 0, m, m + 1), 0, shape.fields) : null;
+    cur.prior = q && !Number.isNaN(q[0]) ? q : null;
   }
   // an open minute's point: [avg, min, max]. What a file held for that minute before this
   // process first wrote it (written before a restart) counts for the part of the minute
@@ -205,15 +204,17 @@ function createHistory(dir, { now = Date.now, log = null, maxSeries = MAX_SERIES
       let hdr = header(fd, shape);
       if (!hdr) { fs.closeSync(fd); create(file, shape, name); fd = fs.openSync(file, "r+"); hdr = header(fd, shape); }
       namesOf(node).files.add(path.basename(file));
-      if (cur.prior === undefined) cur.prior = heldPoint(fd, shape, off, hdr, minute);
+      seedPrior(fd, shape, off, hdr, cur);
       put(fd, shape, off, hdr, 0, minute, pointOf(cur));
       const last1 = hdr.readInt32LE(8);
       for (let t = 1; t < shape.tiers; t++) {
         const step = TIERS[t].step, b = Math.floor(minute / step);
+        // the bucket's minutes T1 still holds, in at most two reads
+        const from = Math.max(b * step, last1 - TIERS[0].len + 1), to = Math.min((b + 1) * step, last1 + 1);
         let sum = 0, n = 0, lo = Infinity, hi = -Infinity;
-        for (let m = b * step; m < (b + 1) * step; m++) {
-          if (m > last1 || m <= last1 - TIERS[0].len) continue;
-          const q = readPoint(fd, shape, off, 0, m);
+        const span = from < to ? readSpan(fd, shape, off, 0, from, to) : null;
+        for (let j = 0; j < to - from; j++) {
+          const q = decodePoint(span, j * shape.fields * 4, shape.fields);
           if (Number.isNaN(q[0])) continue;
           sum += q[0]; n++; lo = Math.min(lo, q[1]); hi = Math.max(hi, q[2]);
         }
@@ -283,7 +284,7 @@ function createHistory(dir, { now = Date.now, log = null, maxSeries = MAX_SERIES
             const last = hdr.readInt32LE(8 + 4 * tier);
             if (last >= 0) { lo = Math.max(from, last - len + 1); hi = Math.min(end, last) + 1; }
             if (lo < hi) span = readSpan(fd, shape, off, tier, lo, hi);
-            if (cur && cur.prior === undefined) cur.prior = heldPoint(fd, shape, off, hdr, cur.minute);
+            if (cur) seedPrior(fd, shape, off, hdr, cur);
           }
         } finally { fs.closeSync(fd); }
       }
@@ -292,12 +293,12 @@ function createHistory(dir, { now = Date.now, log = null, maxSeries = MAX_SERIES
         let p = [null, null, null];
         // the minute in progress, from memory (1-minute ranges)
         if (tier === 0 && cur && cur.minute === i) {
-          const [avg, mn, mx] = pointOf(cur);
-          p = f === 3 ? [avg, mn, mx] : [avg, avg, avg];   // a container series keeps averages
+          p = pointOf(cur);
+          if (f === 1) p = [p[0], p[0], p[0]];   // a container series keeps averages
         }
         else if (span && i >= lo && i < hi) {
-          const at = (i - lo) * f * 4, a = span.readFloatLE(at);
-          if (!Number.isNaN(a)) p = f === 3 ? [a, span.readFloatLE(at + 4), span.readFloatLE(at + 8)] : [a, a, a];
+          const q = decodePoint(span, (i - lo) * f * 4, f);
+          if (!Number.isNaN(q[0])) p = q;
         }
         points.push([(i * step * MIN) / 1000, ...p.map((x) => (x === null ? null : Math.round(x * 1000) / 1000))]);
       }
