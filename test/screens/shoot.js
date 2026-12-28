@@ -2,7 +2,8 @@
 "use strict";
 /*
  * Screenshots of every style in dark and light, for the fleet and the node
- * view, plus kiosk and settings; contact sheets of them all. Exits 1 on any
+ * view, and in the system's dark mode on a phone and a desktop, plus kiosk
+ * and settings; contact sheets of them all. Exits 1 on any
  * page error or console error. Runs inside the Playwright image:
  *   node shoot.js <base-url> <out-dir>
  */
@@ -28,7 +29,11 @@ const STYLES = ["classic", "8bit", "phosphor", "eink", "contrast", "nord", "gruv
   const local = await page.evaluate(() => localNode);
   // the demo nas carries the panels the local agent cannot fake (processes with cpu figures)
   const nas = await page.evaluate(() => (fleetNodes.find((n) => n.name === "nas") || {}).id);
-  const shots = { fleet: [], node: [] };
+  const shots = { fleet: [], node: [], "system-dark": [] };
+  // the colours a look paints with: the page, its text, a panel
+  const colours = () => page.evaluate(() => [document.body, document.querySelector(".panel") || document.body]
+    .flatMap((el) => [getComputedStyle(el).backgroundColor, getComputedStyle(el).color]).join(" "));
+  const darkLook = {};
   for (const style of STYLES) for (const mode of ["dark", "light"]) {
     await page.evaluate(([s, m]) => { localStorage.setItem("servitals.style", s); localStorage.setItem("servitals.theme", m); }, [style, mode]);
     for (const view of ["fleet", "node"]) {
@@ -37,8 +42,29 @@ const STYLES = ["classic", "8bit", "phosphor", "eink", "contrast", "nord", "gruv
       const f = `${out}/${view}-${style}-${mode}.png`;
       await page.screenshot({ path: f });
       shots[view].push([`${style} · ${mode}`, fs.readFileSync(f).toString("base64")]);
+      if (mode === "dark") darkLook[`${style}-${view}`] = await colours();
     }
   }
+  // the system's dark mode, no mode chosen on the page: each style looks as its dark mode does,
+  // on a phone and a desktop
+  await page.emulateMedia({ colorScheme: "dark" });
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const style of STYLES) {
+      await page.evaluate((s) => { localStorage.clear(); localStorage.setItem("servitals.style", s); }, style);
+      for (const view of ["fleet", "node"]) {
+        await page.goto(`${base}/?shot=system-dark-${style}-${width}-${view}${view === "node" ? "#node=" + local : "#fleet"}`);
+        await page.waitForTimeout(1200);
+        const f = `${out}/system-dark-${width}-${view}-${style}.png`;
+        await page.screenshot({ path: f });
+        shots["system-dark"].push([`${style} · ${view} · ${width}`, fs.readFileSync(f).toString("base64")]);
+        const got = await colours(), want = darkLook[`${style}-${view}`];
+        if (got !== want) errors.push(`system-dark-${width}-${view}-${style}: not the style's dark look (${got}; dark: ${want})`);
+      }
+    }
+  }
+  await page.emulateMedia({ colorScheme: null });
+  await page.setViewportSize({ width: 1280, height: 800 });
   await page.evaluate(() => localStorage.clear());
   await page.goto(`${base}/?kiosk#fleet`);
   await page.waitForTimeout(1500);
@@ -142,12 +168,13 @@ const STYLES = ["classic", "8bit", "phosphor", "eink", "contrast", "nord", "gruv
   }
   await page.setViewportSize({ width: 1280, height: 800 });
 
-  // a phone and a desktop in every density and in kiosk: nothing cut off
-  for (const width of [390, 600, 768, 1024, 1280, 1920]) for (const [density, q] of [["compact", ""], ["comfortable", ""], ["large", ""], ["comfortable", "?kiosk"]]) {
+  // a phone and a desktop in every density and in kiosk: nothing cut off, in the classic style
+  // and, at a phone, tablet and desktop width, in 8bit (the widest letters)
+  for (const [style, widths] of [["classic", [390, 600, 768, 1024, 1280, 1920]], ["8bit", [390, 768, 1280]]]) for (const width of widths) for (const [density, q] of [["compact", ""], ["comfortable", ""], ["large", ""], ["comfortable", "?kiosk"]]) {
     for (const hash of ["#fleet", "#node=" + local, "#node=" + nas]) {
-      await page.evaluate((d) => { localStorage.clear(); localStorage.setItem("servitals.density", d); }, density);
+      await page.evaluate(([d, s]) => { localStorage.clear(); localStorage.setItem("servitals.density", d); localStorage.setItem("servitals.style", s); }, [density, style]);
       await page.setViewportSize({ width, height: 844 });
-      const name = `${width}-${q ? "kiosk" : density}-${hash === "#fleet" ? "fleet" : hash.endsWith(local) ? "node" : "nas"}`;
+      const name = `${style === "classic" ? "" : style + "-"}${width}-${q ? "kiosk" : density}-${hash === "#fleet" ? "fleet" : hash.endsWith(local) ? "node" : "nas"}`;
       await page.goto(`${base}/?shot=${name}${q ? "&kiosk" : ""}${hash}`);   // a new query: a real reload
       await page.waitForTimeout(1200);
       const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
