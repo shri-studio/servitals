@@ -15,13 +15,15 @@ const crypto = require("crypto");
 function filesUnder(dir, above = new Set()) {
   const here = fs.realpathSync(dir);
   if (above.has(here)) return [];
-  const inside = new Set(above).add(here);
-  return fs.readdirSync(dir).sort().flatMap((name) => {
+  above.add(here);
+  const out = fs.readdirSync(dir).sort().flatMap((name) => {
     const p = path.join(dir, name);
     let st;
     try { st = fs.statSync(p); } catch { return []; }   // a dangling link
-    return st.isDirectory() ? filesUnder(p, inside) : st.isFile() ? [p] : [];
+    return st.isDirectory() ? filesUnder(p, above) : st.isFile() ? [p] : [];
   });
+  above.delete(here);
+  return out;
 }
 
 // 10 hex characters over the contents of the www directory and any extra files

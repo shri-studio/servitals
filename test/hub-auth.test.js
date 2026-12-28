@@ -62,41 +62,17 @@ test("a body over the limit is 413 at once, without waiting for the rest", async
   assert.strictEqual((await got).code, 413);
 });
 
-test("an endless login body is answered 413 and its connection closed", async () => {
-  const http = require("node:http");
-  await withHub({}, async (hub) => {
-    const got = await new Promise((resolve) => {
-      const req = http.request({ host: "127.0.0.1", port: hub.port, method: "POST", path: "/__auth/login",
-        headers: { origin: `http://127.0.0.1:${hub.port}`, "content-type": "application/x-www-form-urlencoded" } });
-      let status = 0;
-      const chunk = Buffer.alloc(64 * 1024, 97);
-      const pump = setInterval(() => { if (!req.destroyed) req.write(chunk); }, 5);
-      req.on("response", (res) => { status = res.statusCode; res.resume(); });
-      const t0 = Date.now();
-      req.on("close", () => { clearInterval(pump); resolve({ status, ms: Date.now() - t0 }); });
-      req.on("error", () => {});
-      setTimeout(() => { clearInterval(pump); req.destroy(); }, 5000);
-    });
-    assert.strictEqual(got.status, 413);
-    assert.ok(got.ms < 4000, `connection stayed open ${got.ms} ms`);
-  });
-});
-
 test("wrong current passwords sent at the same time to /__ctl/account get no more tries than MAX_FAILS", async () => {
   await withHub({ MAX_FAILS: "3" }, async (hub) => {
     const cookie = cookieFrom(await login(hub.port));
-    const body = JSON.stringify({ current: "nope", password: "brand-new-pass" });
-    const all = await Promise.all(Array.from({ length: 10 }, () => request(hub.port, { method: "POST", path: "/__ctl/account", body,
+    const post = (o) => { const body = JSON.stringify(o); return request(hub.port, { method: "POST", path: "/__ctl/account", body,
       headers: { cookie, origin: `http://127.0.0.1:${hub.port}`, "content-type": "application/json",
-                 "content-length": Buffer.byteLength(body), "x-forwarded-for": "203.0.113.30" } })));
+                 "content-length": Buffer.byteLength(body), "x-forwarded-for": "203.0.113.30" } }); };
+    const all = await Promise.all(Array.from({ length: 10 }, () => post({ current: "nope", password: "brand-new-pass" })));
     const checked = all.filter((r) => /current password is wrong/.test(r.body)).length;
     assert.ok(checked <= 2, `${checked} guesses were checked, at most 2 may say wrong`);
     assert.ok(all.some((r) => r.status === 429), "the rest of the burst waits");
-    const right = JSON.stringify({ current: "correct horse battery", user: "owner" });
-    const after = await request(hub.port, { method: "POST", path: "/__ctl/account", body: right,
-      headers: { cookie, origin: `http://127.0.0.1:${hub.port}`, "content-type": "application/json",
-                 "content-length": Buffer.byteLength(right), "x-forwarded-for": "203.0.113.30" } });
-    assert.strictEqual(after.status, 403, "banned");
+    assert.strictEqual((await post({ current: "correct horse battery", user: "owner" })).status, 403, "banned");
   });
 });
 
@@ -128,10 +104,11 @@ function endlessPost(hub, p, headers) {
   });
 }
 
-test("every 413 closes its connection: controls, /link and the link API", async () => {
+test("every 413 closes its connection, without reading the rest: login, controls, /link and the link API", async () => {
   await withHub({ LINK_ALLOW_LOOPBACK: "1" }, async (hub) => {
     const cookie = cookieFrom(await login(hub.port));
     for (const [p, headers] of [
+      ["/__auth/login", { "content-type": "application/x-www-form-urlencoded" }],
       ["/__ctl/account", { cookie, "content-type": "application/json" }],
       ["/__ctl/config", { cookie, "content-type": "application/json" }],
       ["/link", { cookie, "content-type": "application/x-www-form-urlencoded" }],

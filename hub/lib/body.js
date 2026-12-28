@@ -3,9 +3,12 @@
 /*
  * Request bodies. Chunks are kept as Buffers and decoded once at the end, so
  * a multibyte character split across chunks arrives intact. A body over max
- * bytes answers 413 at once; the rest is discarded unread (node closes the
- * connection once the answer is sent).
+ * bytes answers 413 at once; the rest is never read: the answer must close the
+ * connection (closeIf413), or node would read it all to keep the connection alive.
  */
+// the headers that answer goes with
+const closeIf413 = (code) => (code === 413 ? { connection: "close" } : {});
+
 // the body as a Buffer, or null past max bytes (or when the client went away)
 function readLimited(req, max) {
   return new Promise((resolve) => {
@@ -36,4 +39,4 @@ async function readJson(req, max) {
   try { return { body: JSON.parse(got.text) }; } catch (_) { return { code: 400, error: "invalid json" }; }
 }
 
-module.exports = { readLimited, readText, readJson };
+module.exports = { readLimited, readText, readJson, closeIf413 };

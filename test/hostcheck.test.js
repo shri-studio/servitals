@@ -2,7 +2,8 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert");
-const { hostAllowed } = require("../hub/lib/origin");
+const { hostCheck } = require("../hub/lib/origin");
+const hostAllowed = (...a) => !!hostCheck(...a);
 const { startHub, login } = require("./helpers/hub");
 
 const direct = { peer: "192.168.1.20", peerTrusted: false };

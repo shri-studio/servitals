@@ -73,7 +73,7 @@ function createClientResolver({ trustedProxies = "127.0.0.1,::1", proxyHeader = 
   };
 }
 
-// a normalized address of this host
+// a normalized address of this host: all of 127/8 on purpose, as the kernel routes it
 const isLoopback = (ip) => typeof ip === "string" && (ip.startsWith("127.") || ip === "::1");
 
 function isWhitelisted(client, entries) {

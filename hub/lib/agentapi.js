@@ -13,7 +13,7 @@ const fs = require("fs");
 const { verifyRequest, signReply } = require("./agentsig");
 const { validate } = require("./snapshot");
 const { writeFileAtomic } = require("./fsutil");
-const { readLimited } = require("./body");
+const { readLimited, closeIf413 } = require("./body");
 const { NODE_ID } = require("./nodes");
 
 const MAX_SKEW_MS = 120000;
@@ -98,7 +98,7 @@ function createAgentApi({ nodes, log, onSnapshot, maxBody = 256 * 1024, now = Da
   const droppedSeen = new Map();   // node -> { paths, at }: the dropped set last logged, so a bad sensor logs once an hour
 
   function fail(res, code, error, { headers = {}, body = {} } = {}) {
-    res.writeHead(code, { "content-type": "application/json", ...headers });
+    res.writeHead(code, { "content-type": "application/json", ...closeIf413(code), ...headers });
     res.end(JSON.stringify({ error, message: MESSAGES[error] || error, ...body }));
   }
 
@@ -157,7 +157,7 @@ function createAgentApi({ nodes, log, onSnapshot, maxBody = 256 * 1024, now = Da
     }
     const key = `${id} ${endpoint}`;
     if (stale(key, ts)) return fail(res, 401, "replay");   // agents retry these; not a failure
-    const tooLarge = () => fail(res, 413, "too_large", { headers: { connection: "close" } });
+    const tooLarge = () => fail(res, 413, "too_large");
     if (Number(h["content-length"] || 0) > maxBody) { req.resume(); return tooLarge(); }
     const body = await readLimited(req, maxBody);
     if (body === null) return tooLarge();

@@ -59,13 +59,14 @@ function ourName(req, client, names = []) {
   const name = hostName((client.peerTrusted && lastHeaderValue(req.headers["x-forwarded-host"])) || req.headers.host);
   return !!name && !!(net.isIP(name) || name === "localhost" || LOCAL_NAME.test(name) || names.includes(name));
 }
-function hostAllowed(req, client, names = []) {
-  return loopbackProxy(client) || ourName(req, client, names);
+// "ours": sent to one of our names; "localProxy": not, but a proxy on this host sent it
+// (a tunnel, or a rebinding page in a browser on this host, which writes its own
+// X-Forwarded-For: server.js never whitelists such a request by its forwarded address);
+// false: refused
+function hostCheck(req, client, names = []) {
+  if (ourName(req, client, names)) return "ours";
+  return loopbackProxy(client) ? "localProxy" : false;
 }
-// passed only because a proxy on this host sent it: that may be a tunnel, or a rebinding
-// page in a browser on this host, which writes its own X-Forwarded-For. Such a request is
-// never whitelisted by its forwarded address (server.js)
-const onlyByLocalProxy = (req, client, names = []) => loopbackProxy(client) && !ourName(req, client, names);
 
 function requestIsHttps(req, { publicUrl, peerTrusted } = {}) {
   if (req.socket && req.socket.encrypted) return true;
@@ -73,4 +74,4 @@ function requestIsHttps(req, { publicUrl, peerTrusted } = {}) {
   return !!peerTrusted && lastHeaderValue(req.headers["x-forwarded-proto"]) === "https";
 }
 
-module.exports = { originAllowed, hostAllowed, onlyByLocalProxy, requestIsHttps, lastHeaderValue, parseHostNames };
+module.exports = { originAllowed, hostCheck, requestIsHttps, parseHostNames };
