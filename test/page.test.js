@@ -1592,3 +1592,15 @@ test("small page edges: shares round at their ends, a bad forecast date, the the
 test("the alerts view says when the hub refused this browser, as the status line does", () => {
   assert.match(pageSrc("loadAlerts"), /state === "refused" \? tr\("status\.refused"\)/);
 });
+
+test("a host with two batteries shows the combined charge and each battery by name", () => {
+  const esc = (x) => String(x).replace(/[&<>"']/g, (m) => "&#" + m.charCodeAt(0) + ";");
+  const { STRINGS } = require("../hub/lib/i18n");
+  const hardwareHtml = pageFn("hardwareHtml", { esc, STRINGS });
+  const html = hardwareHtml({ battery: { capacity: 60, status: "Discharging" },
+    batteries: [{ name: "BAT0", capacity: 90, status: "Full" }, { name: "BAT1", capacity: 15, status: "Discharging" }] });
+  assert.match(html, /battery<\/span><span class="v"><span class="">60%/);
+  assert.match(html, /BAT0<\/span><span class="v"><span class="">90%<\/span> · full/);
+  assert.match(html, /BAT1<\/span><span class="v"><span class="hl-red">15%<\/span> · discharging/);
+  assert.doesNotMatch(hardwareHtml({ battery: { capacity: 60 }, batteries: [{ name: "BAT0", capacity: 60 }] }), /BAT0/, "one battery: one row");
+});

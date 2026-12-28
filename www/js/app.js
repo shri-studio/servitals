@@ -137,15 +137,18 @@ function systemHtml(u) {
 function hardwareHtml(d) {
   const row = (k, v) => `<div class="row"><span class="k">${esc(k)}</span><span class="v">${v}</span></div>`;
   let h = "";
-  const b = d.battery;
-  if (b && (typeof b.capacity === "number" || b.status)) {
+  const bat = (label, b) => {
+    if (!b || (typeof b.capacity !== "number" && !b.status)) return;
     // the kernel's words (Charging, Not charging...) in the dictionary, in any case; others as sent
     const word = String(b.status || "").toLowerCase().replace(/ /g, "");
     const draining = word === "discharging", known = typeof b.capacity === "number";
     const cls = known && draining && b.capacity < 20 ? "hl-red" : known && draining && b.capacity < 40 ? "hl-amber" : "";
     const status = b.status ? " · " + esc(STRINGS["hw.bat." + word] ? tr("hw.bat." + word) : b.status) : "";
-    h += row(tr("hw.battery"), `<span class="${cls}">${known ? b.capacity + "%" : "–"}</span>${status}`);
-  }
+    h += row(label, `<span class="${cls}">${known ? b.capacity + "%" : "–"}</span>${status}`);
+  };
+  // all batteries as one, then each by name when there are several (a ThinkPad's BAT0 and BAT1)
+  bat(tr("hw.battery"), d.battery);
+  if (Array.isArray(d.batteries) && d.batteries.length > 1) for (const b of d.batteries) bat(b.name || "–", b);
   if (d.fans && d.fans.length) {
     h += `<div class="plbl">${esc(tr("hw.fans"))}</div>` + d.fans.map(f => {
       const rpm = esc(tr("hw.rpm", { n: Number(f.rpm) || 0 }));
