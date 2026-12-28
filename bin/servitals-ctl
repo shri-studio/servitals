@@ -457,17 +457,17 @@ copy_state_tree() {  # dest
       echo "servitals-ctl: skipped ${p//[[:cntrl:]]/?}: its name holds control characters" >&2
       continue
     fi
-    if [ -d "$DATA_DIR/$p" ] && [ ! -L "$DATA_DIR/$p" ]; then mkdir -p -- "$1/$p"; continue; fi
-    [ -f "$DATA_DIR/$p" ] && [ ! -L "$DATA_DIR/$p" ] || continue
+    [ ! -L "$DATA_DIR/$p" ] || continue
+    if [ -d "$DATA_DIR/$p" ]; then mkdir -p -- "$1/$p"; continue; fi
+    [ -f "$DATA_DIR/$p" ] || continue
     # in braces: a 2> on exec itself would stay for the rest of the script
     { exec {fd}< "$DATA_DIR/$p"; } 2>/dev/null || { [ ! -e "$DATA_DIR/$p" ] || die "could not copy $p"; continue; }
     # /proc/self/fd/N is the open file itself, whatever its name points at by now
-    if [ "$(readlink "/proc/self/fd/$fd")" != "$real/$p" ] || [ ! -f "/proc/self/fd/$fd" ]; then
-      exec {fd}<&-
+    if [ "$(readlink "/proc/self/fd/$fd")" = "$real/$p" ] && [ -f "/proc/self/fd/$fd" ]; then
+      cp --preserve=mode,timestamps -- "/proc/self/fd/$fd" "$1/$p" || die "could not copy $p"
+    else
       echo "servitals-ctl: skipped $p: it is not a file inside $DATA_DIR" >&2
-      continue
     fi
-    cp --preserve=mode,timestamps -- "/proc/self/fd/$fd" "$1/$p" || { exec {fd}<&-; die "could not copy $p"; }
     exec {fd}<&-
   done < <(cd "$DATA_DIR" && find . -mindepth 1 -path ./backups -prune -o -name '*.tmp' -o -name '*[[:cntrl:]]*' -prune -print0 -o \( -type d -o -type f \) -print0)
 }
