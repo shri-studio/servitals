@@ -194,8 +194,19 @@ const withRev = (file, st) => (st.rev ? { ...file, rev: st.rev } : file);
 // a save's answer: the new revision kept, a 409 marked as a conflict
 function savedRev(st, r, j) {
   if (r.status === 409) throw Object.assign(new Error(tr("edit.conflict")), { conflict: true });
-  if (!r.ok) throw new Error(j.error || String(r.status));
+  if (!r.ok) throw Object.assign(new Error(j.error || String(r.status)), { refused: j });
   if (typeof j.rev === "string") st.rev = j.rev;
+}
+// why a save was refused: the dictionary's words when the hub gave a code it knows, with the
+// rule or channel (named by label) and the channel's field; the hub's own words otherwise
+function refusedText(e, label) {
+  const j = e.refused || {};
+  if (typeof j.code !== "string" || !STRINGS["save.err." + j.code]) return e.message;
+  const f = typeof j.field === "string" ? j.field : "";
+  const what = tr("save.err." + j.code, { field: STRINGS["ch.field." + f] ? tr("ch.field." + f) : f });
+  if (typeof j.at !== "string") return what;
+  const n = /^(rule|channel) (\d+)$/.exec(j.at);
+  return tr("save.at", { at: n ? tr("save.item." + n[1], { n: n[2] }) : label(j.at), what });
 }
 // a failed save: the edits stay, still to save; a conflict is drawn until a reload
 function saveFailed(st, e, failed, draw) {
@@ -313,7 +324,7 @@ async function saveRulesNow() {
     // edits made while it saved stay; the next save sends them
     if (!rulesState.dirty) await loadRules(true);
     loadAlerts();
-  } catch (e) { saveFailed(rulesState, e, tr("rules.saveFailed", { error: e.message }), drawRules); }
+  } catch (e) { saveFailed(rulesState, e, tr("rules.saveFailed", { error: refusedText(e, ruleLabel) }), drawRules); }
 }
 
 // a click on the editor's buttons: change the rows, then draw them again
@@ -434,7 +445,7 @@ async function saveChannelsNow() {
     toast(tr("ch.savedAll"));
     // edits made while it saved stay; the next save sends them
     if (chState.dirty) await refreshStatus(); else await loadChannels(true);
-  } catch (e) { saveFailed(chState, e, tr("ch.saveFailed", { error: e.message }), drawChannels); }
+  } catch (e) { saveFailed(chState, e, tr("ch.saveFailed", { error: refusedText(e, (at) => at) }), drawChannels); }
 }
 // the channels' last sends, drawn without touching what is being edited
 async function refreshStatus() {

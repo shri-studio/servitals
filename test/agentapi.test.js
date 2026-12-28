@@ -458,6 +458,17 @@ test("alert rules: a server revoked after it was named stays savable; a new name
     assert.strictEqual((await save({ rules: [...rules.rules, { id: "memory", threshold: 80 }] })).status, 200, "the revoked server's override is kept");
     const fresh = await save({ rules: [{ id: "cpu", overrides: [{ node: "nodecccccccc", off: true }] }] });
     assert.deepStrictEqual([fresh.status, JSON.parse(fresh.body).error], [400, "cpu: override 1: no such server"]);
+    // the common mistakes carry a code (and the rule) the page has words for; the English stays beside it
+    const coded = async (rule) => { const r = JSON.parse((await save({ rules: [rule] })).body); return [r.code, r.at, typeof r.error]; };
+    assert.deepStrictEqual(await coded({ id: "cpu", overrides: [{ node: "nodecccccccc", off: true }] }), ["server", "cpu", "string"]);
+    assert.deepStrictEqual(await coded({ id: "c_y", name: "mine", metric: "cpu", op: ">=", threshold: 1, scope: { node: "nodecccccccc" } }),
+      ["server", "mine", "string"]);
+    assert.deepStrictEqual(await coded({ id: "c_x", name: "", metric: "cpu", op: ">=", threshold: 1 }), ["name", "c_x", "string"]);
+    assert.deepStrictEqual(await coded({ id: "c_x", name: "my: rule", metric: "cpu", op: ">=", threshold: "a" }), ["threshold", "my: rule", "string"]);
+    assert.deepStrictEqual(await coded({ id: "memory", for: 1.5 }), ["for", "memory", "string"]);
+    assert.deepStrictEqual(await coded({ id: "memory", threshold: 80, clear: 90 }), ["clear", "memory", "string"]);
+    assert.deepStrictEqual(await coded({ id: "memory", overrides: [{ tag: "a", threshold: 1 }, { tag: "a", threshold: 2 }] }), ["twice", "memory", "string"]);
+    assert.deepStrictEqual(await coded({ id: "memory", severity: "page" }), [undefined, undefined, "string"], "others: the hub's words only");
   }, { CTL_LAN_ONLY: "0" });
 });
 
@@ -484,6 +495,12 @@ test("alert channels: saved from the page with secrets masked; an alert reaches 
       assert.strictEqual((await save({ channels: [{ ...ch, config: { url: "********" } }] })).status, 200, "masked: kept");
       const bad = await save({ channels: [{ ...ch, min: "page" }] });
       assert.deepStrictEqual([bad.status, JSON.parse(bad.body).error], [400, "hook: min: one of critical, warning, info"]);
+      const coded = async (b) => { const r = JSON.parse((await save(b)).body); return [r.code, r.at, r.field]; };
+      assert.deepStrictEqual(await coded({ channels: [{ ...ch, config: {} }] }), ["needed", "hook", "url"]);
+      assert.deepStrictEqual(await coded({ channels: [{ ...ch, config: { url: "x".repeat(3000) } }] }), ["long", "hook", "url"]);
+      assert.deepStrictEqual(await coded({ channels: [{ ...ch, name: " " }] }), ["name", "channel 1", undefined]);
+      assert.deepStrictEqual(await coded({ channels: [ch], quiet: { from: "22:00", to: "22:00" } }), ["quiet", undefined, undefined]);
+      assert.deepStrictEqual(await coded({ channels: [ch], digestAt: "8" }), ["digest", undefined, undefined]);
       // reboot_required raised to warning, so it is sent at once
       assert.strictEqual((await ctlPost(hub.port, cookie, "/__ctl/alerts/rules", JSON.stringify({ rules: [{ id: "reboot_required", severity: "warning" }] }))).status, 200);
       assert.strictEqual((await signed(hub, c, { body: snap({ ubuntu: { rebootRequired: true } }) })).status, 200);

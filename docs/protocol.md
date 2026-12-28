@@ -326,6 +326,10 @@ hub refuses it with `409 {"error":"changed since it was loaded","rev":"<the curr
 and keeps what is saved. The page then says so and offers to load the current version; it
 never sends its edits again over the other save. A POST without `rev` (an older page, a
 script) is saved as before. A saved POST answers `{"ok":true,"rev":"<the new one>"}`.
+A POST the hub refuses answers `400 {"error"}` in the hub's words; for the common
+mistakes it also gives `code` (`name`, `threshold`, `for`, `clear`, `server`, `twice`,
+`needed`, `retype`, `long`, `quiet`, `digest`), `at` (the rule or channel, as `error`
+names it) and `field` (a channel's setting), which the page shows in its own words.
 
 ## 8. Test vectors
 

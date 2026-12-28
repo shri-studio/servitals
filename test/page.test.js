@@ -961,6 +961,16 @@ test("rule editor: save sends the file and shows what the hub refused; add, remo
   assert.deepStrictEqual(sent[0].rules.map((r) => r.id), ["offline", own.id]);
   assert.deepStrictEqual(toasts, [["not saved: rules[0]: severity: one of critical, warning, info", true]]);
   assert.strictEqual(s.rulesState.dirty, true, "what was typed stays");
+  // a refusal with a code the dictionary knows is shown in its words, the rule by its label
+  reply = { ok: false, status: 400, json: async () => ({ error: "disk_full: clear: at most the threshold", code: "clear", at: "disk_full" }) };
+  await s.saveRules();
+  assert.deepStrictEqual(toasts.at(-1), ["not saved: disk full: clears at: on the near side of the threshold", true]);
+  reply = { ok: false, status: 400, json: async () => ({ error: "rule 2: name: 1 to 60 characters", code: "name", at: "rule 2" }) };
+  await s.saveRules();
+  assert.deepStrictEqual(toasts.at(-1), ["not saved: rule 2: name: 1 to 60 characters", true]);
+  reply = { ok: false, status: 400, json: async () => ({ error: "the hub's own words", code: "unknown-code" }) };
+  await s.saveRules();
+  assert.deepStrictEqual(toasts.at(-1), ["not saved: the hub's own words", true], "a code it does not know: the hub's words");
   s.rulesAction("remove", s.rulesState.rows.length - 1);
   assert.ok(!s.rulesState.rows.some((r) => r.own));
 });
@@ -1046,12 +1056,13 @@ function fakeChan(i, fields, config) {
 
 test("channels: the form read back, quiet hours on and off; a test waits for a save, then sends the channel's id", async () => {
   let form = [], quiet = {};
+  let chReply = { error: "phone: topic: not valid" };
   const sent = [], toasts = [];
   const qel = (k) => (quiet[k] === undefined ? [] : [{ type: typeof quiet[k] === "boolean" ? "checkbox" : "time", checked: quiet[k] === true, value: quiet[k] }]);
   const s = rulesScope({ $$: (sel) => (sel === "#channels-body .chan" ? form : /data-q=(\w+)/.test(sel) ? qel(/data-q=(\w+)/.exec(sel)[1]) : []),
     $: () => ({ innerHTML: "" }), alertWhen: () => "",
     toast: (m, err) => toasts.push([m, !!err]),
-    fetch: async (url, opt) => { if (opt) { sent.push([url, JSON.parse(opt.body)]); return { ok: url.endsWith("/test"), json: async () => (url.endsWith("/test") ? { ok: false, error: "HTTP_404" } : { error: "phone: topic: not valid" }) }; }
+    fetch: async (url, opt) => { if (opt) { sent.push([url, JSON.parse(opt.body)]); return { ok: url.endsWith("/test"), json: async () => (url.endsWith("/test") ? { ok: false, error: "HTTP_404" } : chReply) }; }
       return answer(CH_VIEW); } });
   Object.assign(s.chState, { types: CH_VIEW.types, rows: s.chRows(CH_VIEW) });
   form = [fakeChan(0, { on: false, name: "phone", min: "critical", digest: false }, { server: "https://n.test", topic: "a b", token: "********" })];
@@ -1078,6 +1089,16 @@ test("channels: the form read back, quiet hours on and off; a test waits for a s
   s.chAction("remove", 0);
   assert.deepStrictEqual(s.chState.rows.map((r) => r.id), ["ch_w"]);
   assert.strictEqual(s.chState.dirty, true);
+  // a refusal with a code: the dictionary's words, the field by its label
+  chReply = { error: "phone: token: needed", code: "needed", at: "phone", field: "token" };
+  await s.saveChannels();
+  assert.deepStrictEqual(toasts.at(-1), ["not saved: phone: token: needed", true]);
+  chReply = { error: "channel 1: name: 1 to 60 characters", code: "name", at: "channel 1" };
+  await s.saveChannels();
+  assert.deepStrictEqual(toasts.at(-1), ["not saved: channel 1: name: 1 to 60 characters", true]);
+  chReply = { error: "quiet hours: from and to as HH:MM, not the same", code: "quiet" };
+  await s.saveChannels();
+  assert.deepStrictEqual(toasts.at(-1), ["not saved: quiet hours: from and to, not the same time", true]);
 });
 
 test("the alerts view has a channels tab", () => {

@@ -162,6 +162,11 @@ All notable changes to this project are documented here. The format follows
   resends a too-large snapshot without its lists.
 
 ### Fixed
+- A refused save of the alert rules or channels is told in the page's own
+  words for the common mistakes (a name, a threshold, "for", "clears at", a
+  server no longer there, a missing or too long channel setting, quiet hours,
+  the digest's time): the hub's answer carries a `code` beside its English
+  `error`, which is still shown for any other mistake.
 - conf.d's `fleet.pinned` and `fleet.hidden` also take a server's name: a
   name that is exactly one server's stands for that server's id.
 - A node's previous secret is removed from `nodes.json` once its 24 hours

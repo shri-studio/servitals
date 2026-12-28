@@ -281,6 +281,29 @@ let rulesRev = alertRules.fileRev(RULES_F);   // changes at each save: a save se
 // a save of the rules or the channels made from a stale copy: one with a revision, not the current one
 const STALE = "changed since it was loaded";
 const isStale = (body, rev) => isObj(body) && "rev" in body && body.rev !== rev;
+// a refused save of the rules or the channels, as the page gets it: the hub's words, and for
+// the common mistakes a code the page has words for, with the rule or channel (at) and the
+// channel's field. The codes follow checkRules' and checkChannels' messages.
+const SAVE_ERRORS = [
+  [/^(.+): name: 1 to 60 characters$/, "name"],
+  [/^(.+?)(?:: override \d+)?: (?:threshold: a number|a threshold, or off)$/, "threshold"],
+  [/^(.+): for: whole minutes, 0 to \d+$/, "for"],
+  [/^(.+): clear: (?:a number|none for ==|at most the threshold|at least the threshold)$/, "clear"],
+  [/^(.+?)(?:: override \d+)?: (?:scope: )?no such server$/, "server"],
+  [/^(.+): override \d+: (?:server|tag) \S+ is listed twice$/, "twice"],
+  [/^(.+): ([a-z]+): needed$/, "needed"],
+  [/^(.+): ([a-z]+): type it again/, "retype"],
+  [/^(.+): ([a-z]+): text up to 2048 characters$/, "long"],
+  [/^quiet hours: /, "quiet"],
+  [/^digest: a time as HH:MM$/, "digest"],
+];
+function saveRefused(error) {
+  for (const [re, code] of SAVE_ERRORS) {
+    const m = re.exec(error);
+    if (m) return { error, code, ...(m[1] ? { at: m[1] } : {}), ...(m[2] ? { field: m[2] } : {}) };
+  }
+  return { error };
+}
 let rulesIgnored = "";   // why rules.json was not read: told to the page; the next save keeps the file aside
 try { savedRules = alertRules.checkRules(JSON.parse(fs.readFileSync(RULES_F, "utf8")), { nodeIds: null }); }
 catch (e) { if (e.code !== "ENOENT") { rulesIgnored = e.message || String(e); log.warn("alerts.rules_ignored", { error: rulesIgnored }); } }
@@ -899,7 +922,7 @@ async function handle(req, res) {
       const named = savedRules.rules.flatMap((r) => [r.scope && r.scope.node, ...(r.overrides || []).map((o) => o.node)]).filter(Boolean);
       let clean;
       try { clean = alertRules.checkRules(body, { nodeIds: [...nodes.list().map((n) => n.id), ...named] }); }
-      catch (e) { return json(400, { error: e.message }); }
+      catch (e) { return json(400, saveRefused(e.message)); }
       if (rulesIgnored) { try { fs.renameSync(RULES_F, `${RULES_F}.ignored-${Date.now()}`); } catch (_) { /* gone meanwhile */ } rulesIgnored = ""; }
       try { writeFileAtomic(RULES_F, JSON.stringify(clean, null, 2) + "\n"); }
       catch (e) { return json(500, { error: String(e.code || e) }); }
@@ -920,7 +943,7 @@ async function handle(req, res) {
       const { code, error, body } = await readJson(req, 64 * 1024);
       if (code) return json(code, { error });
       if (isStale(body, notifier.rev())) return json(409, { error: STALE, rev: notifier.rev() });
-      try { notifier.setConfig(body); } catch (e) { return json(e.code ? 500 : 400, { error: e.code ? String(e.code) : e.message }); }
+      try { notifier.setConfig(body); } catch (e) { return json(e.code ? 500 : 400, e.code ? { error: String(e.code) } : saveRefused(e.message)); }
       log.audit("alert.channels_saved", { ip, channels: notifier.view().channels.length });
       return json(200, { ok: true, rev: notifier.rev() });
     }
