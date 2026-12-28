@@ -263,7 +263,12 @@
           <label class="field"><span data-i18n="set.mode">mode</span><select id="cfg-mode"></select></label>
           <label class="field"><span data-i18n="set.density">density</span><select id="cfg-density"></select></label>
         </div>
-        <label class="check"><input type="checkbox" id="cfg-lookdefault"> <span data-i18n="set.lookDefault">on save, make this look everyone's default</span></label>
+        <p class="hint" data-i18n="set.lookDefault">on save, make this look everyone's default</p>
+        <div class="checks">
+          <label class="check"><input type="checkbox" id="cfg-def-style"> <span data-i18n="set.style">style</span></label>
+          <label class="check"><input type="checkbox" id="cfg-def-mode"> <span data-i18n="set.mode">mode</span></label>
+          <label class="check"><input type="checkbox" id="cfg-def-density"> <span data-i18n="set.density">density</span></label>
+        </div>
         <label class="check"><input type="checkbox" id="cfg-kiosk"> <span data-i18n="set.kiosk">kiosk on every screen: big type, no controls</span></label>
         <div class="fields indent">
           <label class="field"><span data-i18n="set.kioskSec">next node every (seconds)</span><input type="number" id="cfg-kiosksec" min="5" max="600"></label>

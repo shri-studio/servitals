@@ -11,3 +11,7 @@
 :root[data-style="eink"] .ncard.stale, :root[data-style="eink"] .ncard.offline, :root[data-style="eink"] .ncard.waiting { opacity: 1; border-style: dashed; }
 :root[data-style="eink"] .lamp.stale, :root[data-style="eink"] .lamp.waiting { background: transparent; box-shadow: inset 0 0 0 2px var(--fg); }
 :root[data-style="eink"] .lamp.offline { border-radius: 0; }
+/* alert badges are all black here: warning is an outline, critical is square with a mark */
+:root[data-style="eink"] .abadge.warning { background: transparent; color: var(--fg); box-shadow: inset 0 0 0 2px var(--fg); }
+:root[data-style="eink"] .abadge.critical { border-radius: 0; }
+:root[data-style="eink"] .abadge.critical::before { content: "!"; margin-right: 2px; }

@@ -103,7 +103,7 @@ test("the settings panel sets style, mode, density and kiosk", () => {
   for (const id of ["cfg-style", "cfg-mode", "cfg-density", "cfg-kiosk", "cfg-kiosksec"]) {
     assert.ok(HTML.includes(`id="${id}"`), `missing #${id}`);
   }
-  assert.match(HTML, /cfg\.style = currentStyle\(\);/);
+  assert.match(HTML, /if \(\$\("#cfg-def-" \+ k\)\.checked\) cfg\[k\] = now\(\);/);
   assert.match(HTML, /applyStyle\(lsGet\("style"\) \|\| cfg\.style \|\| "classic"\)/);
   assert.match(HTML, /\.modal input\[type=password\]/, "password fields look like the other fields");
 });
@@ -215,8 +215,8 @@ test("turning kiosk on for everyone does not lock the admin's own browser", () =
 });
 
 test("saving settings changes everyone's look only when asked to", () => {
-  assert.ok(HTML.includes('id="cfg-lookdefault"'));
-  assert.match(HTML, /if \(\$\("#cfg-lookdefault"\)\.checked\) \{\n    cfg\.style = currentStyle\(\);/);
+  assert.ok(HTML.includes('id="cfg-def-style"'));
+  assert.match(pageSrc("showSettings"), /for \(const k of \["style", "mode", "density"\]\) \$\("#cfg-def-" \+ k\)\.checked = false;/);
 });
 
 test("native controls (checkboxes, dropdown lists) follow the page's light or dark mode", () => {
@@ -543,7 +543,7 @@ test("conf.d values win over a copy saved in this browser, and their fields are 
   assert.strictEqual(sel("fleet.card"), "#cfg-f-card input");
   assert.strictEqual(sel("panels.mem"), '#cfg-panels [data-p="mem"] [data-vis]');
   assert.strictEqual(sel("panelSize.docker"), '#cfg-panels [data-p="docker"] [data-sz]');
-  assert.strictEqual(sel("style"), "#cfg-lookdefault");
+  assert.strictEqual(sel("style"), "#cfg-def-style");
   assert.strictEqual(sel("nonsense"), null);
   assert.match(HTML, /cfg = saved \? deepMerge\(structuredClone\(DEFAULTS\), saved\) : structuredClone\(DEFAULTS\);\n  applyManaged\(\);/);
   const fn = (name) => HTML.slice(HTML.indexOf(`function ${name}(`), HTML.indexOf("\n}\n", HTML.indexOf(`function ${name}(`)));
@@ -606,7 +606,7 @@ test("review: a settings.js that does not load or run tells the person to reload
   const document = { createElement: () => ({}), head: { appendChild: (s) => appended.push(s) } };
   const lazyScript = pageFn("lazyScript", { lazy: {}, buildQuery: "", window, document });
   // settings.js "loaded" but defines nothing: the hub sent its login page instead (session over)
-  const openSettings = pageFn("openSettings", { lazyScript, toast: (m) => toasts.push(m), showSettings: () => { throw new Error("never"); } });
+  const openSettings = pageFn("openSettings", { settingsSeq: 0, lazyScript, toast: (m) => toasts.push(m), showSettings: () => { throw new Error("never"); } });
   const first = openSettings();
   appended[0].onload();
   await first;
@@ -707,13 +707,13 @@ test("alert badge: a count coloured by the worst severity, words for a screen re
   const alertBadge = pageFn("alertBadge", { esc: escA, ALERT_SEV: appLib({}).ALERT_SEV });
   assert.strictEqual(alertBadge(null), "");
   assert.strictEqual(alertBadge({ count: 0, worst: "critical" }), "");
-  assert.strictEqual(alertBadge({ count: 3, worst: "critical" }), '<span class="abadge critical" title="alerts: 3, worst critical">3</span>');
-  assert.match(alertBadge({ count: 1, worst: "<odd>" }), /^<span class="abadge info" title="alerts: 1, worst info">1<\/span>$/, "a severity the page does not know: info");
+  assert.strictEqual(alertBadge({ count: 3, worst: "critical" }), '<span class="abadge critical" role="img" aria-label="alerts: 3, worst critical" title="alerts: 3, worst critical">3</span>');
+  assert.match(alertBadge({ count: 1, worst: "<odd>" }), /^<span class="abadge info" role="img" aria-label="alerts: 1, worst info" title="alerts: 1, worst info">1<\/span>$/, "a severity the page does not know: info");
 });
 
 test("the header adds up every node's badge and takes the worst colour", () => {
-  const el = { className: "", textContent: "" };
-  const run = (fleetNodes) => { pageFn("renderAlertCount", { $: () => el, fleetNodes, hiddenIds: () => new Set(), ALERT_SEV: appLib({}).ALERT_SEV })(); return [el.className, el.textContent]; };
+  const el = fakeEl();
+  const run = (fleetNodes) => { pageFn("renderAlertCount", { $: (s) => (s === "#btn-alerts" ? fakeEl() : el), fleetNodes, hiddenIds: () => new Set(), ALERT_SEV: appLib({}).ALERT_SEV })(); return [el.className, el.textContent]; };
   assert.deepStrictEqual(run([{ alerts: { count: 2, worst: "info" } }, { alerts: { count: 1, worst: "warning" } }, { alerts: null }]),
     ["abadge warning", "3"]);
   assert.deepStrictEqual(run([{ alerts: null }, {}]), ["abadge info hidden", ""], "none: hidden");
@@ -1244,7 +1244,7 @@ function appLib(env) {
     alertWhen: pageFn("alertWhen", { fmtTime: (...a) => env.fmtTime(...a), fmtDay }),
   };
 }
-const fakeEl = () => ({ textContent: "", innerHTML: "", className: "", title: "", classList: { toggle() {}, add() {}, remove() {}, contains: () => false }, closest() { return fakeEl(); } });
+const fakeEl = () => ({ textContent: "", innerHTML: "", className: "", title: "", setAttribute() {}, removeAttribute() {}, classList: { toggle() {}, add() {}, remove() {}, contains: () => false }, closest() { return fakeEl(); } });
 
 test("review: Enter on a focused cancel or close leaves the confirm dialog to that button; Enter elsewhere confirms", () => {
   const closed = [];
@@ -1546,7 +1546,7 @@ test("appearance: each look can go back to following the hub's default, which cl
 test("the header alert count leaves out servers hidden from the fleet", () => {
   const el = fakeEl();
   const ALERT_SEV = ["critical", "warning", "info"];
-  pageFn("renderAlertCount", { ALERT_SEV, $: () => el, hiddenIds: () => new Set(["bbbbbbbbbbbb"]),
+  pageFn("renderAlertCount", { ALERT_SEV, $: (s) => (s === "#btn-alerts" ? fakeEl() : el), hiddenIds: () => new Set(["bbbbbbbbbbbb"]),
     fleetNodes: [{ id: "aaaaaaaaaaaa", alerts: { count: 2, worst: "warning" } }, { id: "bbbbbbbbbbbb", alerts: { count: 5, worst: "critical" } }] })();
   assert.deepStrictEqual([el.textContent, el.className], ["2", "abadge warning"]);
 });
@@ -1674,4 +1674,106 @@ test("a host with two batteries shows the combined charge and each battery by na
   assert.match(html, /BAT0<\/span><span class="v"><span class="">90%<\/span> · full/);
   assert.match(html, /BAT1<\/span><span class="v"><span class="hl-red">15%<\/span> · discharging/);
   assert.doesNotMatch(hardwareHtml({ battery: { capacity: 60 }, batteries: [{ name: "BAT0", capacity: 60 }] }), /BAT0/, "one battery: one row");
+});
+
+// deferred page items (PR 11, 13, 27)
+test("a kiosk screen re-reads config.json every 5 minutes and applies a change without a reload", async () => {
+  const src = ["deepMerge", "fixPanelOrder", "managedPaths", "applyManaged", "loadConfig"].map(pageSrc).join("\n");
+  const run = new Function("fetch", "lsGet",
+    `let DEFAULTS = {}, cfg = {}, configSeen = ""; ${src}\nreturn { loadConfig, get: () => ({ DEFAULTS, cfg }) };`);
+  let answer = { title: "one" };
+  const page = run(async () => { if (answer instanceof Error) throw answer; return { json: async () => structuredClone(answer) }; }, () => null);
+  assert.strictEqual(await page.loadConfig(), true);
+  assert.strictEqual(page.get().cfg.title, "one");
+  assert.strictEqual(await page.loadConfig(true), false, "unchanged: nothing to apply");
+  answer = new Error("offline");
+  assert.strictEqual(await page.loadConfig(true), false, "a failed check keeps what the screen shows");
+  assert.strictEqual(page.get().cfg.title, "one");
+  answer = { title: "two" };
+  assert.strictEqual(await page.loadConfig(true), true);
+  assert.strictEqual(page.get().cfg.title, "two");
+
+  const calls = [];
+  const recheck = (kiosk, open, changed) => pageFn("recheckConfig", {
+    document: { documentElement: { hasAttribute: (a) => a === "data-kiosk" && kiosk } },
+    $: () => ({ classList: { contains: () => open } }),
+    loadConfig: async (again) => { calls.push("load " + again); return changed; },
+    applyConfig: () => calls.push("apply"), startKiosk: () => calls.push("kiosk"), scheduleLoop: () => calls.push("loop"),
+    renderFleetIfShown: () => calls.push("fleet"), renderAlertCount: () => calls.push("count"),
+  })();
+  await recheck(false, false, true);
+  await recheck(true, true, true);
+  assert.deepStrictEqual(calls, [], "not a kiosk screen, or settings open: nothing");
+  await recheck(true, false, false);
+  assert.deepStrictEqual(calls, ["load true"]);
+  calls.length = 0;
+  await recheck(true, false, true);
+  assert.deepStrictEqual(calls, ["load true", "apply", "kiosk", "loop", "fleet", "count"]);
+  assert.match(pageSrc("startTimers"), /cfgTimer = setInterval\(recheckConfig, 5 \* 60 \* 1000\);/);
+  assert.match(pageSrc("stopTimers"), /cfgTimer/);
+});
+
+test("a slow settings load never opens the panel after it was closed, or after the page moved on", async () => {
+  const src = ["openSettings", "closeSettings"].map(pageSrc).join("\n");
+  const shown = [];
+  let done;
+  const run = new Function("lazyScript", "showSettings", "toast", "applyLayout", "$",
+    `let settingsSeq = 0, beforeImport = null, cfg = {}; ${src}\nreturn { openSettings, closeSettings, moveOn: () => settingsSeq++ };`);
+  const page = run(() => new Promise((ok) => { done = ok; }), () => shown.push("shown"), () => {}, () => {},
+    () => ({ classList: { remove() {} } }));
+  let p = page.openSettings(); page.closeSettings(); done(); await p;
+  assert.deepStrictEqual(shown, [], "closed while loading");
+  p = page.openSettings(); done(); await p;
+  assert.deepStrictEqual(shown, ["shown"]);
+  assert.match(HTML, /window\.addEventListener\("hashchange", \(\) => \{ settingsSeq\+\+; route\(\); refreshNow\(true\); \}\);/,
+    "moving to another server or the fleet cancels a pending open");
+});
+
+test("sizes follow data-w / data-h when an element is added and when the attribute changes later", () => {
+  const applySizes = pageFn("applySizes", {});
+  const el = (data) => ({ dataset: data, style: {}, matches: () => true, querySelectorAll: () => [] });
+  const a = el({ w: "40" });
+  applySizes(a);
+  assert.strictEqual(a.style.width, "40%");
+  const b = el({ h: "12.5" });
+  pageFn("sizeChanges", { applySizes })([{ type: "attributes", target: b, addedNodes: [] }, { type: "childList", addedNodes: [{ nodeType: 3 }] }]);
+  assert.strictEqual(b.style.height, "12.5%");
+  assert.match(JS, /\.observe\(document\.documentElement, \{ childList: true, subtree: true, attributes: true, attributeFilter: \["data-w", "data-h"\] \}\);/);
+});
+
+test("alert badges name their count and severity to a screen reader; the header's button too; e-ink marks severity by shape", () => {
+  const alertBadge = pageFn("alertBadge", { esc: escA, ALERT_SEV: ["critical", "warning", "info"] });
+  assert.strictEqual(alertBadge({ count: 3, worst: "critical" }),
+    '<span class="abadge critical" role="img" aria-label="alerts: 3, worst critical" title="alerts: 3, worst critical">3</span>');
+  const el = fakeEl(), btn = fakeEl();
+  const attrs = {};
+  el.setAttribute = (k, v) => { attrs[k] = v; };
+  el.removeAttribute = (k) => { delete attrs[k]; };
+  pageFn("renderAlertCount", { ALERT_SEV: ["critical", "warning", "info"], $: (s) => (s === "#btn-alerts" ? btn : el), hiddenIds: () => new Set(),
+    fleetNodes: [{ id: "a", alerts: { count: 2, worst: "warning" } }] })();
+  assert.strictEqual(btn.title, "alerts: 2, worst warning", "the button is what the keyboard reaches");
+  assert.deepStrictEqual(attrs, { role: "img", "aria-label": "alerts: 2, worst warning" });
+  pageFn("renderAlertCount", { ALERT_SEV: ["critical", "warning", "info"], $: (s) => (s === "#btn-alerts" ? btn : el), hiddenIds: () => new Set(),
+    fleetNodes: [] })();
+  assert.deepStrictEqual([btn.title, attrs], ["", {}]);
+  const eink = fs.readFileSync(path.join(__dirname, "..", "www", "styles", "eink.css"), "utf8");
+  assert.match(eink, /\.abadge\.warning \{ background: transparent;[^}]*inset 0 0 0 2px/, "warning: an outline");
+  assert.match(eink, /\.abadge\.critical::before \{ content: "!"/, "critical: a mark");
+});
+
+test("pinned and hidden servers in an imported file may be named; a name of one known server becomes its id", () => {
+  const importSettings = pageFn("importSettings", {});
+  const nodes = [{ id: "aaaaaaaaaaaa", name: "nas" }, { id: "bbbbbbbbbbbb", name: "pi" }, { id: "cccccccccccc", name: "pi" }];
+  const r = importSettings(JSON.stringify({ fleet: { pinned: ["nas", "bbbbbbbbbbbb"], hidden: ["pi", "gone"] } }), nodes);
+  assert.deepStrictEqual(r.cfg.fleet, { pinned: ["aaaaaaaaaaaa", "bbbbbbbbbbbb"], hidden: ["pi", "gone"] }, "two servers named pi: left as written");
+  assert.match(pageSrc("importFile"), /importSettings\(await f\.text\(\)\.catch\(\(\) => ""\), fleetNodes\)/);
+});
+
+test("each part of this browser's look becomes everyone's default on its own", () => {
+  for (const k of ["style", "mode", "density"]) assert.ok(HTML.includes(`id="cfg-def-${k}"`), k);
+  assert.ok(!HTML.includes("cfg-lookdefault"));
+  const sel = pageFn("managedSelector", {});
+  assert.deepStrictEqual(["style", "mode", "density"].map(sel), ["#cfg-def-style", "#cfg-def-mode", "#cfg-def-density"],
+    "a file that sets only the style leaves mode and density free");
+  assert.match(pageSrc("saveSettings"), /for \(const \[k, now\] of Object\.entries\(\{ style: currentStyle, mode: currentMode, density: currentDensity \}\)\) \{\n    if \(\$\("#cfg-def-" \+ k\)\.checked\) cfg\[k\] = now\(\);/);
 });

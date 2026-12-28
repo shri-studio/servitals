@@ -47,9 +47,15 @@ function applySizes(root) {
     if (el.dataset.h !== undefined) el.style.height = el.dataset.h + "%";
   }
 }
-new MutationObserver(list => {
-  for (const m of list) for (const n of m.addedNodes) if (n.nodeType === 1) applySizes(n);
-}).observe(document.documentElement, { childList: true, subtree: true });
+// inserted elements, and a data-w / data-h changed on one already there
+function sizeChanges(list) {
+  for (const m of list) {
+    if (m.type === "attributes") applySizes(m.target);
+    else for (const n of m.addedNodes) if (n.nodeType === 1) applySizes(n);
+  }
+}
+new MutationObserver(sizeChanges)
+  .observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-w", "data-h"] });
 
 // v in the largest of the units it reaches, one decimal below 10
 function scaled(v, base, u, sep) {
@@ -216,10 +222,22 @@ function lsDel(key) { try { localStorage.removeItem("servitals." + key); } catch
 let DEFAULTS = {};
 let cfg = {};
 
-async function loadConfig() {
+let configSeen = "";   // config.json as last read
+// again: a later check, which keeps what the page has when config.json is unchanged or out of
+// reach; true when there is something new to apply
+async function loadConfig(again) {
+  let fromHub;
   try {
-    DEFAULTS = await (await fetch("config.json?t=" + Date.now())).json();
-  } catch (e) { DEFAULTS = {}; }
+    fromHub = await (await fetch("config.json?t=" + Date.now())).json();
+  } catch (e) {
+    if (again) return false;
+    fromHub = {};
+  }
+  if (!fromHub || typeof fromHub !== "object" || Array.isArray(fromHub)) fromHub = {};
+  const text = JSON.stringify(fromHub);
+  if (again && text === configSeen) return false;
+  configSeen = text;
+  DEFAULTS = fromHub;
   const builtin = {
     title: "servitals", favicon: "", refreshSec: 60,
     weather: [], clocks: [], disks: {},
@@ -239,6 +257,26 @@ async function loadConfig() {
   cfg = saved ? deepMerge(structuredClone(DEFAULTS), saved) : structuredClone(DEFAULTS);
   applyManaged();
   fixPanelOrder();
+  return true;
+}
+// what config.json decides on the page, on load and after a change
+function applyConfig() {
+  applyAppearanceDefaults();
+  applyBranding();
+  renderClocks();
+  applyLayout();
+  renderWeather(true);
+}
+/* kiosk screens have no one to reload them (spec 10.3): every 5 minutes they read config.json
+   again and apply what changed; never while settings are open on the screen */
+async function recheckConfig() {
+  if (!document.documentElement.hasAttribute("data-kiosk") || $("#overlay").classList.contains("open")) return;
+  if (!(await loadConfig(true))) return;
+  applyConfig();
+  startKiosk();
+  scheduleLoop();
+  renderFleetIfShown();
+  renderAlertCount();
 }
 /* config as code (spec 12): what files in /etc/servitals/conf.d set (the hub
    lists it in _managed) wins, also over a copy saved in this browser */
@@ -259,7 +297,7 @@ function applyManaged() {
 // the settings control for a managed path, or null
 function managedSelector(p) {
   const plain = { title: "#cfg-name", refreshSec: "#cfg-refresh", kiosk: "#cfg-kiosk", kioskSec: "#cfg-kiosksec",
-                  style: "#cfg-lookdefault", mode: "#cfg-lookdefault", density: "#cfg-lookdefault",
+                  style: "#cfg-def-style", mode: "#cfg-def-mode", density: "#cfg-def-density",
                   panelOrder: "#cfg-panels [data-up], #cfg-panels [data-down]",
                   "fleet.sort": "#cfg-f-sort", "fleet.group": "#cfg-f-group", "fleet.card": "#cfg-f-card input",
                   "fleet.pinned": "#cfg-servers .srv-pin", "fleet.hidden": "#cfg-servers .srv-hide" };
@@ -536,7 +574,8 @@ const ALERT_SEV = ["critical", "warning", "info"];   // worst first
 function alertBadge(a) {
   if (!a || !(a.count > 0)) return "";
   const sev = ALERT_SEV.includes(a.worst) ? a.worst : "info";
-  return `<span class="abadge ${sev}" title="${esc(tr("alerts.badge", { n: a.count, severity: tr("alert.sev." + sev) }))}">${a.count}</span>`;
+  const words = esc(tr("alerts.badge", { n: a.count, severity: tr("alert.sev." + sev) }));
+  return `<span class="abadge ${sev}" role="img" aria-label="${words}" title="${words}">${a.count}</span>`;
 }
 // servers hidden from the fleet are left out, as from its status line
 function renderAlertCount() {
@@ -547,6 +586,11 @@ function renderAlertCount() {
   const el = $("#alerts-count");
   el.className = "abadge " + (sev || "info") + (n ? "" : " hidden");
   el.textContent = n ? String(n) : "";
+  // the count's words, for a screen reader and on the button the keyboard reaches
+  const words = n ? tr("alerts.badge", { n, severity: tr("alert.sev." + sev) }) : "";
+  if (n) { el.setAttribute("role", "img"); el.setAttribute("aria-label", words); }
+  else { el.removeAttribute("role"); el.removeAttribute("aria-label"); }
+  $("#btn-alerts").title = words;
 }
 function renderFleetIfShown() { if (view === "fleet") renderFleet(); }
 
@@ -1160,7 +1204,7 @@ async function renderWeather(force) {
    so the page drives the cadence: one refresh on load, then every refreshSec
    while the tab is visible. When it's hidden nothing polls, and the agent
    falls back to its own slow INTERVAL heartbeat. */
-let loopTimer = null, clockTimer = null, wxTimer = null;
+let loopTimer = null, clockTimer = null, wxTimer = null, cfgTimer = null;
 
 function scheduleLoop() {
   clearInterval(loopTimer);
@@ -1174,10 +1218,11 @@ function startTimers() {
   scheduleLoop();
   clockTimer = setInterval(tickClocks, 1000);
   wxTimer    = setInterval(() => renderWeather(), 60 * 1000);
+  cfgTimer = setInterval(recheckConfig, 5 * 60 * 1000);
 }
 function stopTimers() {
-  [loopTimer, clockTimer, wxTimer].forEach(clearInterval);
-  loopTimer = clockTimer = wxTimer = null;
+  [loopTimer, clockTimer, wxTimer, cfgTimer].forEach(clearInterval);
+  loopTimer = clockTimer = wxTimer = cfgTimer = null;
 }
 
 let refreshing = false;
@@ -1217,7 +1262,10 @@ let whoUser = "";
 let panelFor = "all";   // "all" or a node id
 // an import not saved is undone when settings close
 let beforeImport = null;
+// a load still under way when settings close or the page moves on opens nothing
+let settingsSeq = 0;
 function closeSettings() {
+  settingsSeq++;
   if (beforeImport) { cfg = beforeImport; beforeImport = null; }
   applyLayout();
   $("#overlay").classList.remove("open");
@@ -1261,7 +1309,8 @@ function loadAlertsIfOpen() {
 }
 
 function openSettings() {
-  return lazyScript("js/settings.js", "initSettings").then(() => showSettings(),
+  const seq = ++settingsSeq;
+  return lazyScript("js/settings.js", "initSettings").then(() => { if (seq === settingsSeq) showSettings(); },
     () => toast(tr("set.openFailed"), true));
 }
 
@@ -1293,15 +1342,11 @@ function onKey(e) {
   await loadConfig();
   $("#ps1").textContent = tr("prompt.user", { host: cfg.title || tr("head.host") });
   $("#temp-unit").textContent = tr("temp.package", { unit: tempUnit() });   // before the first snapshot too
-  applyAppearanceDefaults();
-  applyBranding();
-  renderClocks();
-  applyLayout();
-  renderWeather();
+  applyConfig();
   tickClocks();
   await loadNodes();
   route();
-  window.addEventListener("hashchange", () => { route(); refreshNow(true); });
+  window.addEventListener("hashchange", () => { settingsSeq++; route(); refreshNow(true); });
   startKiosk();
   $("#tabs").onclick = e => {
     const b = e.target.closest("button[data-go]");

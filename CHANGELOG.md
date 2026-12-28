@@ -187,6 +187,25 @@ All notable changes to this project are documented here. The format follows
   taken across a reboot or a gap of more than twice the interval plus five minutes.
 - Updates: update-notifier's older wording "N updates can be installed
   immediately" (Ubuntu 20.10 and 21.04) is counted.
+- Page: a kiosk screen picked up a change to the hub's settings (look, panels,
+  clocks, weather, kiosk time) only when someone reloaded it. It now reads
+  `config.json` again every 5 minutes and applies a change in place; a check
+  that cannot reach the hub keeps what the screen shows.
+- Page: settings that took long to load could open after the person had
+  closed them or moved to another server. A load still under way then opens
+  nothing.
+- Page: a bar or meter whose `data-w` / `data-h` changed after it was drawn
+  kept its old size; the size observer now follows those attributes too.
+- Page: in the e-ink style every alert badge was the same black, and the
+  header's count had no words for a screen reader. Warning badges are now an
+  outline and critical ones square with a "!"; every badge, and the header's
+  alerts button, names its count and worst severity.
+- Settings: pinned and hidden servers in an imported file had to be ids. A
+  name of exactly one known server now becomes its id (two servers with the
+  same name stay as written). Files in conf.d still take ids.
+- Settings: one "everyone's default" box saved style, mode and density
+  together, and a conf.d file that set only one of them locked all three.
+  Each now has its own box.
 - Alerts: a rule waiting out its time (for example 15 minutes of high CPU)
   counted the time across a gap in the pushes, so a server back after being
   off fired at once on a condition nobody saw hold. The wait now runs only over

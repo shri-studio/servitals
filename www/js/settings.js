@@ -26,7 +26,7 @@ function exportSettings() {
 // a chosen file: too large is refused before it is read; nothing is saved until the person presses save
 async function importFile(f) {
   if (f.size > 512 * 1024) return toast(tr("set.importBig"), true);
-  const r = importSettings(await f.text().catch(() => ""));
+  const r = importSettings(await f.text().catch(() => ""), fleetNodes);
   if (!r.ok) return toast(r.error, true);
   if (!beforeImport) beforeImport = cfg;
   cfg = deepMerge(structuredClone(DEFAULTS), r.cfg);
@@ -35,8 +35,9 @@ async function importFile(f) {
   toast(r.skipped.length ? tr("set.importedSkipped", { keys: r.skipped.join(", ") }) : tr("set.imported"));
 }
 
-// settings import: an exported file back in, known settings only, each of the right kind
-function importSettings(text) {
+// settings import: an exported file back in, known settings only, each of the right kind;
+// nodes: the servers the hub knows, for pinned and hidden written by name
+function importSettings(text, nodes = []) {
   if (typeof text !== "string" || text.length > 512 * 1024) return { ok: false, error: tr("set.importBig") };
   let obj;
   try { obj = JSON.parse(text); } catch (e) { return { ok: false, error: tr("set.importNotJson") }; }
@@ -51,13 +52,19 @@ function importSettings(text) {
   const plain = o => Object.fromEntries(Object.entries(o).filter(([k]) => !UNSAFE.includes(k))
     .map(([k, v]) => [k, kindOf(v) === "object" ? plain(v) : v]));
   const words = v => (Array.isArray(v) ? v.filter(x => typeof x === "string") : undefined);
+  // pinned and hidden hold ids; a name of exactly one known server becomes its id, anything else stays as written
+  const idOf = x => {
+    if (nodes.some(n => n.id === x)) return x;
+    const named = nodes.filter(n => n.name === x);
+    return named.length === 1 ? named[0].id : x;
+  };
   // a list of places or clocks keeps only the entries the panels can draw
   const entries = (list, ok) => list.filter(x => kindOf(x) === "object" && ok(x)).map(plain);
   const clean = {
     weather: w => entries(w, x => typeof x.name === "string" && Number.isFinite(x.latitude) && Number.isFinite(x.longitude)),
     clocks: c => entries(c, x => typeof x.label === "string" && typeof x.tz === "string"),
     fleet: f => Object.fromEntries(Object.entries(f).map(([k, v]) =>
-      [k, ["pinned", "hidden", "card"].includes(k) ? words(v) : k === "sort" && typeof v === "string" ? v
+      [k, k === "pinned" || k === "hidden" ? words(v) && words(v).map(idOf) : k === "card" ? words(v) : k === "sort" && typeof v === "string" ? v
         : k === "group" && typeof v === "boolean" ? v : undefined]).filter(([, v]) => v !== undefined)),
     nodePanels: n => plain(Object.fromEntries(Object.entries(n).filter(([, v]) => kindOf(v) === "object" && kindOf(v.panels) === "object"))),
   };
@@ -170,7 +177,7 @@ function showSettings() {
     MODES.map(m => `<option value="${m}">${esc(tr("mode." + m))}</option>`).join(""));
   look("#cfg-density", "density", "density." + (DENSITIES.includes(cfg.density) ? cfg.density : "comfortable"), currentDensity(),
     DENSITIES.map(n => `<option value="${n}">${esc(tr("density." + n))}</option>`).join(""));
-  $("#cfg-lookdefault").checked = false;
+  for (const k of ["style", "mode", "density"]) $("#cfg-def-" + k).checked = false;
   $("#cfg-kiosk").checked = !!cfg.kiosk;
   $("#cfg-kiosksec").value = cfg.kioskSec || 20;
   for (const [k, v] of Object.entries(units())) $("#cfg-u-" + k).value = v;
@@ -412,11 +419,9 @@ async function saveSettings() {
   beforeImport = null;   // an import is kept once saved
   cfg.title = $("#cfg-name").value.trim() || "servitals";
   cfg.refreshSec = clamp(+$("#cfg-refresh").value || 60, 5, 900);
-  // this browser's look becomes everyone's default only when asked
-  if ($("#cfg-lookdefault").checked) {
-    cfg.style = currentStyle();
-    cfg.mode = currentMode();
-    cfg.density = currentDensity();
+  // this browser's look becomes everyone's default only when asked, each part on its own
+  for (const [k, now] of Object.entries({ style: currentStyle, mode: currentMode, density: currentDensity })) {
+    if ($("#cfg-def-" + k).checked) cfg[k] = now();
   }
   const was = !!cfg.kiosk, wasSec = cfg.kioskSec;
   cfg.kiosk = $("#cfg-kiosk").checked;
