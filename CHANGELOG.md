@@ -175,8 +175,9 @@ All notable changes to this project are documented here. The format follows
 - At shutdown, kept-alive connections of the long polls just answered close
   once the answer is sent.
 - A channels file the hub cannot read at start keeps the alerts waiting to
-  be sent in `notify-state.json`; they were dropped for good. Fixed by hand
-  (or saved from the page), the hub sends them.
+  be sent in `notify-state.json`; they were dropped for good. With the file
+  fixed by hand, the next start sends them (a save from the page instead
+  sends those of the channels it saves with the same ids, and drops the rest).
 - A mute request naming both a rule and a server is refused (`400`); it
   muted the rule and ignored the server.
 - An email channel with a login and a password from `$SERVITALS_NOTIFY_*` is

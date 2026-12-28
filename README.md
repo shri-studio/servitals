@@ -155,7 +155,10 @@ tunnels, reverse proxies and HTTP proxies.
   webhooks and Apprise, each from a chosen severity; quiet hours hold
   warnings; info goes to a daily digest; every channel has "send test" and
   shows its last error. Tokens can come from `$SERVITALS_NOTIFY_<NAME>`
-  variables in `hub.env` instead of the page.
+  variables in `hub.env` instead of the page: put the name in the channel's
+  field in `channels.json` (in the hub's data dir, `alerts/`) by hand, with
+  the hub stopped, then start it; the page keeps the name, but never adds
+  one.
 - **Phone notifications:** over HTTPS, settings has "enable notifications" on
   each phone or computer (on iPhone and iPad, from the home-screen app). See
   [docs/networking.md](docs/networking.md#https-for-phone-notifications).
