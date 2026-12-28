@@ -54,12 +54,17 @@ confd_dir() {
 # file is created here, exclusively (noclobber opens with O_EXCL: a link there is
 # refused), and its mode and owner are set through the open file, never its name
 atomic_write() {  # file command [args]
-  local dst=$1 tmp fd
+  local dst=$1 tmp fd um
   shift
+  # what it reads and whose mode it copies: never through a link
+  [ ! -L "$dst" ] || { echo "servitals-ctl: $dst is a symbolic link; refusing to follow it" >&2; return 1; }
   tmp=$(mktemp -u "$dst.XXXXXX") || return 1
+  um=$(umask)
+  umask 077   # private until its mode is set: the command may write a secret into it
   set -C
   { exec {fd}>"$tmp"; } 2>/dev/null || fd=""
   set +C
+  umask "$um"
   [ -n "$fd" ] || { echo "servitals-ctl: could not create $tmp" >&2; return 1; }
   if ! "$@" >&"$fd"; then exec {fd}>&-; rm -f "$tmp"; return 1; fi
   if [ -n "${AW_MODE:-}" ]; then chmod "$AW_MODE" "/proc/self/fd/$fd"

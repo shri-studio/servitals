@@ -157,3 +157,21 @@ test("review: when the network interface goes away (renamed, unplugged), the nex
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("review: a wait loop whose agent is gone (kill -9, no cgroup to clean up) stops, and wakes no process that took its PID", { timeout: 20000 }, async () => {
+  const dir = tmp("sv-agent-");
+  const pidFile = path.join(dir, "loop.pid");
+  const script = `for f in "$1"/lib/*.sh; do . "$f"; done
+    api_call() { API_STATUS=200; echo '{"sample":true}' > "$4"; sleep 0.2; }
+    STATE="$2" INTERVAL=60; trap '' USR1
+    wait_loop & echo $! > "$3"; sleep 0.5; kill -9 $$`;
+  // stdio ignored: a closed pipe would end the loop by SIGPIPE, hiding what is tested
+  spawnSync("bash", ["-c", script, "_", path.join(__dirname, "..", "agent"), dir, pidFile], { timeout: 10000, stdio: "ignore" });
+  const pid = Number(fs.readFileSync(pidFile, "utf8"));
+  const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  for (let i = 0; i < 50 && alive(); i++) await new Promise((r) => setTimeout(r, 100));
+  const still = alive();
+  if (still) process.kill(pid, "SIGKILL");
+  assert.strictEqual(still, false, "the orphaned wait loop still runs");
+  fs.rmSync(dir, { recursive: true, force: true });
+});

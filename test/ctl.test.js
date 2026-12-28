@@ -93,9 +93,10 @@ test("review: whitelist follows no link the hub's user planted: a dangling one m
   const target = path.join(away, "nologin");
   fs.rmSync(path.join(d, "whitelist.txt"));
   fs.symlinkSync(target, path.join(d, "whitelist.txt"));
-  ctl(d, ["whitelist", "203.0.113.9"]);
+  assert.throws(() => ctl(d, ["whitelist", "203.0.113.9"]), /symbolic link/);
   assert.ok(!fs.existsSync(target), "nothing written through the link");
-  assert.ok(!fs.lstatSync(path.join(d, "whitelist.txt")).isSymbolicLink());
+  fs.rmSync(path.join(d, "whitelist.txt"));
+  ctl(d, ["whitelist", "203.0.113.9"]);   // none there at all: made
   assert.strictEqual(fs.readFileSync(path.join(d, "whitelist.txt"), "utf8"), "203.0.113.9\n");
 });
 
@@ -109,4 +110,22 @@ test("review: a file is rewritten through a name made for it alone: a link plant
   assert.throws(() => ctl(d, ["unban", "203.0.113.9"], undefined, { PATH: `${stubs}:${process.env.PATH}` }));
   assert.ok(!fs.existsSync(target), "nothing written through the link");
   assert.ok(JSON.parse(fs.readFileSync(path.join(d, "bans.json"), "utf8"))["203.0.113.9"], "the file stays as it was");
+});
+
+test("review: the temp file a rewrite writes into is private from the start (it may hold a secret before its mode is set)", () => {
+  const d = tmpData(), stubs = tmp("sv-ctl-stub-"), log = path.join(stubs, "mode");
+  // whitelist_with runs cat with the temp file as its output: note that file's mode then
+  const real = execFileSync("bash", ["-c", "command -v cat"]).toString().trim();
+  fs.writeFileSync(path.join(stubs, "cat"), `#!/bin/sh\nf=$(readlink /proc/$$/fd/1); stat -c %a "$f" >> "${log}"\nexec "${real}" "$@"\n`, { mode: 0o755 });
+  ctl(d, ["whitelist", "203.0.113.9"], undefined, { PATH: `${stubs}:${process.env.PATH}` });
+  assert.strictEqual(fs.readFileSync(log, "utf8").trim(), "600");
+});
+
+test("review: a rewrite refuses a file that is a link (root would read through it what the hub's user names)", () => {
+  const d = tmpData(), away = tmp("sv-ctl-away-");
+  fs.writeFileSync(path.join(away, "key"), "secret\n", { mode: 0o600 });
+  fs.rmSync(path.join(d, "whitelist.txt"));
+  fs.symlinkSync(path.join(away, "key"), path.join(d, "whitelist.txt"));
+  assert.throws(() => ctl(d, ["whitelist", "203.0.113.9"]), /symbolic link/);
+  assert.ok(fs.lstatSync(path.join(d, "whitelist.txt")).isSymbolicLink(), "left as it was");
 });

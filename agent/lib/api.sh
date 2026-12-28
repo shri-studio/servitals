@@ -120,7 +120,11 @@ wait_loop() {  # background: wake the agent ($$, USR1) whenever the hub asks for
   [[ $hold =~ ^[0-9]+$ ]] || hold=55
   [ "$hold" -lt 5 ] && hold=5
   [ "$hold" -gt 55 ] && hold=55
+  local st
   while true; do
+    # the agent gone (kill -9, no cgroup to clean up, as under Termux): stop, so that no
+    # USR1 reaches a process that took its PID (USR1 ends one by default)
+    { read -r -a st < "/proc/$BASHPID/stat"; } 2>/dev/null && [ "${st[3]:-}" != "$$" ] && exit 0
     if api_call GET /api/v1/agent/wait "$empty" "$out" -H "X-Servitals-Wait: $hold" --max-time $((hold + 15)); then
       backoff=5
       if [ "$API_STATUS" = 200 ] && grep -q '"sample":true' "$out"; then kill -USR1 "$$"; fi
