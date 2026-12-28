@@ -259,6 +259,7 @@ cmd_passwd() {  # [--user NAME]
   hash=$(printf '%s' "$pw" | node "$ROOT/hub/lib/password.js")
   gen=$(( $(jq -r '.gen // 0' "$f" 2>/dev/null || echo 0) + 1 ))
   # the hash goes through the environment, not jq's command line
+  # shellcheck disable=SC2016  # $u and $g are jq's
   SV_HASH=$hash AW_MODE=600 AW_OWNER=$DATA_DIR atomic_write "$f" \
     jq -n --arg u "$user" --argjson g "$gen" '{user: $u, hash: env.SV_HASH, gen: $g}'
 
