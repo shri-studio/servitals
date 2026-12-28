@@ -193,9 +193,8 @@ function withFile(n) {
 // server's becomes its id, as the page keeps them; an id, or any other word, stays
 function fleetIds(f) {
   const all = nodes.list().map(withFile);
-  const ids = new Set(all.map((n) => n.id));
   const idOf = (w) => {
-    if (ids.has(w)) return w;
+    if (all.some((n) => n.id === w)) return w;
     const named = all.filter((n) => n.name === w);
     return named.length === 1 ? named[0].id : w;
   };

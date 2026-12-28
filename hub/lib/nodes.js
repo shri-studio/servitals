@@ -19,13 +19,15 @@ const NAME = /^[^\u0000-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u202a-\u202e
 const TAG = /^[a-z0-9][a-z0-9._-]{0,31}$/;
 const newNodeId = () => [...crypto.randomBytes(12)].map((b) => B32[b & 31]).join("");
 
-// drop each old secret whose 24-hour window (rotate) is over; true when one was dropped
+// a node's old secret (from rotate) still in its 24-hour window; dropping it
+const oldOpen = (n) => !!n.oldSecret && Number(n.oldUntil) > Date.now();
+const dropOld = (n) => { delete n.oldSecret; delete n.oldUntil; };
+// drop each old secret whose window is over; true when one was dropped
 function pruneOld(all) {
   let dropped = false;
   for (const n of Object.values(all)) {
-    if (!n || typeof n !== "object" || !("oldSecret" in n || "oldUntil" in n) || Number(n.oldUntil) > Date.now()) continue;
-    delete n.oldSecret;
-    delete n.oldUntil;
+    if (!n || typeof n !== "object" || !("oldSecret" in n || "oldUntil" in n) || oldOpen(n)) continue;
+    dropOld(n);
     dropped = true;
   }
   return dropped;
@@ -35,6 +37,12 @@ function createNodeStore(file) {
   let nodes = {};
   let mtime = -1;
   let unreadable = false;   // the file exists but never parsed: never overwrite it
+
+  // write the list and remember the file's mtime, so this write is not read back as an edit
+  function persist(all) {
+    writeFileAtomic(file, JSON.stringify(all, null, 2) + "\n", 0o600);
+    mtime = fs.statSync(file).mtimeMs;
+  }
 
   function load() {
     let st;
@@ -49,7 +57,7 @@ function createNodeStore(file) {
       // an expired old secret leaves the file too, not just this copy; a file that cannot be
       // written (read-only) keeps it there, harmless: it is never accepted
       if (pruneOld(nodes)) {
-        try { writeFileAtomic(file, JSON.stringify(nodes, null, 2) + "\n", 0o600); mtime = fs.statSync(file).mtimeMs; } catch (_) { /* kept on disk */ }
+        try { persist(nodes); } catch (_) { /* kept on disk */ }
       }
     } catch (_) {
       // half-written or bad hand edit: keep the last good copy; with none, refuse to write
@@ -64,9 +72,8 @@ function createNodeStore(file) {
     const next = structuredClone(nodes);
     const out = fn(next);
     pruneOld(next);
-    writeFileAtomic(file, JSON.stringify(next, null, 2) + "\n", 0o600);
+    persist(next);
     nodes = next;
-    mtime = fs.statSync(file).mtimeMs;
     return out;
   }
 
@@ -133,8 +140,7 @@ function createNodeStore(file) {
     if (n.local) throw new Error("the local node cannot be revoked");
     n.revoked = true;
     n.secret = "";
-    delete n.oldSecret;
-    delete n.oldUntil;
+    dropOld(n);
   });
   // a new secret; the old one keeps working for 24 hours (spec 17)
   const OVERLAP_MS = 24 * 3600e3;
@@ -143,7 +149,7 @@ function createNodeStore(file) {
     change(id, (n) => {
       // rotated again within 24 hours: the original secret, which the server may still
       // hold, keeps its window; the one in between is dropped
-      if (!(n.oldSecret && Number(n.oldUntil) > Date.now())) {
+      if (!oldOpen(n)) {
         n.oldSecret = n.secret;
         n.oldUntil = Date.now() + OVERLAP_MS;
       }

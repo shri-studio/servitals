@@ -497,6 +497,8 @@ test("alert channels: saved from the page with secrets masked; an alert reaches 
       assert.deepStrictEqual([bad.status, JSON.parse(bad.body).error], [400, "hook: min: one of critical, warning, info"]);
       const coded = async (b) => { const r = JSON.parse((await save(b)).body); return [r.code, r.at, r.field]; };
       assert.deepStrictEqual(await coded({ channels: [{ ...ch, config: {} }] }), ["needed", "hook", "url"]);
+      assert.deepStrictEqual(await coded({ channels: [{ ...ch, id: "ch_new", config: { url: "********" } }] }), ["retype", "hook", "url"],
+        "a masked secret the channel never had");
       assert.deepStrictEqual(await coded({ channels: [{ ...ch, config: { url: "x".repeat(3000) } }] }), ["long", "hook", "url"]);
       assert.deepStrictEqual(await coded({ channels: [{ ...ch, name: " " }] }), ["name", "channel 1", undefined]);
       assert.deepStrictEqual(await coded({ channels: [ch], quiet: { from: "22:00", to: "22:00" } }), ["quiet", undefined, undefined]);

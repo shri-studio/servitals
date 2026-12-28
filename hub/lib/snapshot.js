@@ -11,7 +11,7 @@
  *   view(cur, prev, trend) → what the page reads: the validated snapshot plus
  *     values only the hub derives (network rates, container CPU %, the trend).
  */
-const crypto = require("crypto");
+const { sha256hex } = require("./agentsig");
 const MAX_INT = 2 ** 53;
 
 class Invalid extends Error { constructor(path) { super(path); this.path = path; } }
@@ -26,9 +26,10 @@ function str(v, max, path, { optional = true } = {}) {
 // a mount names its disk everywhere (alerts, history): one longer than 128 characters keeps
 // its first 119 and a short hash of the whole ("/srv/very/long…~1a2b3c4d"), so two that
 // start alike stay apart; 128 or fewer are kept as they are
+const MOUNT_MAX = 128;   // a longer one keeps MOUNT_MAX - 9 characters, then "~" and 8 hex digits
 function mount(v, path) {
   const m = str(v, Infinity, path, { optional: false });
-  return m.length <= 128 ? m : m.slice(0, 119) + "~" + crypto.createHash("sha256").update(m).digest("hex").slice(0, 8);
+  return m.length <= MOUNT_MAX ? m : m.slice(0, MOUNT_MAX - 9) + "~" + sha256hex(m).slice(0, 8);
 }
 function num(v, lo, hi, path, { optional = true, int = false } = {}) {
   if (v === undefined) { if (optional) return undefined; throw new Invalid(path); }

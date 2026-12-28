@@ -199,7 +199,7 @@ function savedRev(st, r, j) {
 }
 // why a save was refused: the dictionary's words when the hub gave a code it knows, with the
 // rule or channel (named by label) and the channel's field; the hub's own words otherwise
-function refusedText(e, label) {
+function refusedText(e, label = at => at) {
   const j = e.refused || {};
   if (typeof j.code !== "string" || !STRINGS["save.err." + j.code]) return e.message;
   const f = typeof j.field === "string" ? j.field : "";
@@ -445,7 +445,7 @@ async function saveChannelsNow() {
     toast(tr("ch.savedAll"));
     // edits made while it saved stay; the next save sends them
     if (chState.dirty) await refreshStatus(); else await loadChannels(true);
-  } catch (e) { saveFailed(chState, e, tr("ch.saveFailed", { error: refusedText(e, (at) => at) }), drawChannels); }
+  } catch (e) { saveFailed(chState, e, tr("ch.saveFailed", { error: refusedText(e) }), drawChannels); }
 }
 // the channels' last sends, drawn without touching what is being edited
 async function refreshStatus() {
