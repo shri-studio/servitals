@@ -14,11 +14,14 @@ if [ "$1" = configure ]; then
 	# first run: a random admin password and the local node (both idempotent)
 	install -d -m 0750 -o _servitals -g _servitals /var/lib/servitals
 	node /usr/share/servitals/hub/lib/bootstrap.js /var/lib/servitals /etc/servitals
+	# -h: the directory is the hub's, and a link its user put there is changed, not its target
 	for f in admin.json initial-password nodes.json local-agent.env; do
-		if [ -e "/var/lib/servitals/$f" ]; then chown _servitals:_servitals "/var/lib/servitals/$f"; fi
+		if [ -e "/var/lib/servitals/$f" ]; then chown -h _servitals:_servitals "/var/lib/servitals/$f"; fi
 	done
 	# pair the local agent, unless it already reports to some hub or was unlinked
-	if [ ! -e /etc/servitals/agent-credentials.env ] && [ ! -e /var/lib/servitals-agent/unlinked ]; then
+	# (from a plain file only: install would copy whatever a link there names)
+	if [ ! -e /etc/servitals/agent-credentials.env ] && [ ! -e /var/lib/servitals-agent/unlinked ] &&
+		[ ! -L /var/lib/servitals/local-agent.env ]; then
 		install -m 0600 -o _servitals-agent -g _servitals-agent \
 			/var/lib/servitals/local-agent.env /etc/servitals/agent-credentials.env
 	fi

@@ -3,6 +3,9 @@ set -e
 
 if [ "$1" = purge ]; then
 	rm -rf /var/lib/servitals /etc/systemd/system/servitals.service.d
+	# what servitals-ctl restore leaves next to it: the state before each restore, and
+	# one cut short; both hold the admin hash and the node secrets
+	rm -rf /var/lib/servitals.before-restore-* /var/lib/servitals.restore-*
 	# the local agent's credentials point at this hub: remove them with it
 	f=/etc/servitals/agent-credentials.env
 	if [ -f "$f" ] && grep -Eq '^HUB_URL=https?://(127\.0\.0\.1|localhost|\[::1\])(:[0-9]+)?/?$' "$f"; then

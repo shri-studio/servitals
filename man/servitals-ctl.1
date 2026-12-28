@@ -60,7 +60,8 @@ file is refused. openssl is needed only to restore an older (AES-CBC) backup.
 .TP
 .BR "backup enable" | disable
 A daily backup by systemd timer, the 7 newest kept in
-.IR /var/lib/servitals/backups .
+.IR /var/lib/servitals/backups ,
+which must be root's with mode 0700 and not a link (else it is refused).
 .TP
 .BR "restore" " [" \-\-etc "] [" \-\-stopped "] \fIfile\fR"
 Check the backup, stop the hub (and check that it stopped), move the current

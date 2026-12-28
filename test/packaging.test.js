@@ -77,6 +77,23 @@ test("maintainer scripts keep the debhelper token and never chown recursively", 
   }
 });
 
+test("review: purge also removes the state copies a restore leaves next to the state dir (they hold secrets)", () => {
+  const purge = read("debian/servitals.postrm").split("\n").filter((l) => /^\s*rm -rf/.test(l)).join("\n");
+  assert.match(purge, /\/var\/lib\/servitals\.before-restore-\*/);
+  assert.match(purge, /\/var\/lib\/servitals\.restore-\*/);
+});
+
+test("review: root follows no link the hub's user can plant in /var/lib/servitals when it installs or upgrades", () => {
+  const postinst = read("debian/servitals.postinst");
+  for (const l of postinst.split("\n").filter((x) => /\bchown\b/.test(x) && /var\/lib\/servitals/.test(x))) {
+    assert.match(l, /chown -h /, l.trim());
+  }
+  // local-agent.env is copied to /etc only when it is a plain file (a link could name /etc/shadow)
+  for (const f of ["debian/servitals.postinst", "packaging/install-local.sh"]) {
+    assert.match(read(f), /\[ ! -L \/var\/lib\/servitals\/local-agent\.env \]/, f);
+  }
+});
+
 test("shell scripts parse", () => {
   for (const f of ["packaging/install-local.sh", "packaging/build-deb.sh", "packaging/autopkgtest.sh",
                    "packaging/ppa-upload.sh", "debian/servitals.postinst", "debian/servitals.postrm",
@@ -134,10 +151,12 @@ test("daily backups: a hardened oneshot service and a daily timer, shipped off",
 test("review: the backup unit has the hub's hardening and makes its directory", () => {
   const svc = lines(read("debian/servitals.servitals-backup.service"));
   for (const want of ["CapabilityBoundingSet=CAP_DAC_READ_SEARCH", "ProtectProc=invisible", "ProcSubset=pid", "SystemCallErrorNumber=EPERM",
-                      "ExecStartPre=+/usr/bin/install -d -o root -g root -m 700 /var/lib/servitals/backups"]) {
+                      "ExecStartPre=+/usr/bin/servitals-ctl backup prepare"]) {
     assert.ok(svc.includes(want), want);
   }
   assert.match(read("debian/tests/smoke"), /for u in servitals servitals-agent servitals-backup; do/);
+  // install -d chmods and chowns an existing path, through a link the hub's user put there
+  assert.ok(!svc.some((l) => /install -d/.test(l)), "no install -d on the hub's directory");
 });
 
 test("the page's files ship: app.css, boot.js and js/*.js (package and install-local)", () => {

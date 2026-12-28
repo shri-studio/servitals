@@ -80,3 +80,34 @@ test("review: a command that fails never empties the file it was updating (unban
   assert.match(fs.readFileSync(path.join(d, "whitelist.txt"), "utf8"), /^203\.0\.113\.9$/m);
   assert.strictEqual(fs.readFileSync(bans, "utf8"), '{"203.0.113.9": {"at": 0,');
 });
+
+test("review: whitelist keeps the last line of a file that ends without a newline", () => {
+  const d = tmpData();
+  fs.writeFileSync(path.join(d, "whitelist.txt"), "# comment\n127.0.0.1");   // edited by hand
+  ctl(d, ["whitelist", "203.0.113.9"]);
+  assert.strictEqual(fs.readFileSync(path.join(d, "whitelist.txt"), "utf8"), "# comment\n127.0.0.1\n203.0.113.9\n");
+});
+
+test("review: whitelist follows no link the hub's user planted: a dangling one makes no file elsewhere", () => {
+  const d = tmpData(), away = tmp("sv-ctl-away-");
+  const target = path.join(away, "nologin");
+  fs.rmSync(path.join(d, "whitelist.txt"));
+  fs.symlinkSync(target, path.join(d, "whitelist.txt"));
+  ctl(d, ["whitelist", "203.0.113.9"]);
+  assert.ok(!fs.existsSync(target), "nothing written through the link");
+  assert.ok(!fs.lstatSync(path.join(d, "whitelist.txt")).isSymbolicLink());
+  assert.strictEqual(fs.readFileSync(path.join(d, "whitelist.txt"), "utf8"), "203.0.113.9\n");
+});
+
+test("review: a file is rewritten through a name made for it alone: a link planted at the temp name is refused, not followed", () => {
+  const d = tmpData(), away = tmp("sv-ctl-away-"), stubs = tmp("sv-ctl-stub-");
+  const target = path.join(away, "victim");
+  const tmpName = path.join(d, "bans.json.planted");
+  fs.symlinkSync(target, tmpName);
+  // the temp name is known in advance (a stub mktemp): the hub's user could plant a link there
+  fs.writeFileSync(path.join(stubs, "mktemp"), `#!/bin/sh\necho "${tmpName}"\n`, { mode: 0o755 });
+  assert.throws(() => execFileSync("bash", [CTL, "unban", "203.0.113.9"],
+    { env: { ...process.env, DATA_DIR: d, PATH: `${stubs}:${process.env.PATH}` }, stdio: "pipe" }));
+  assert.ok(!fs.existsSync(target), "nothing written through the link");
+  assert.ok(JSON.parse(fs.readFileSync(path.join(d, "bans.json"), "utf8"))["203.0.113.9"], "the file stays as it was");
+});

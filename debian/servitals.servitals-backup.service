@@ -6,8 +6,9 @@ Documentation=man:servitals-ctl(1)
 
 [Service]
 Type=oneshot
-# the directory for backups is root's, even if someone removed it
-ExecStartPre=+/usr/bin/install -d -o root -g root -m 700 /var/lib/servitals/backups
+# the directory for backups is made again if someone removed it; one that is a link or
+# not root's is refused (servitals-ctl backup prepare follows no link the hub's user puts there)
+ExecStartPre=+/usr/bin/servitals-ctl backup prepare
 ExecStart=/usr/bin/servitals-ctl backup --auto
 UMask=0077
 ProtectSystem=strict

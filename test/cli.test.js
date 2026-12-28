@@ -737,6 +737,29 @@ test("backup --auto keeps the 7 newest in the state dir; backup enable and disab
     ["enable --now servitals-backup.timer", "disable --now servitals-backup.timer"]);
 });
 
+test("review: daily backups follow no link the hub's user planted at backups (root would chmod or write its target)", () => {
+  const h = hubFiles();
+  const away = tmp();
+  fs.chmodSync(away, 0o755);
+  fs.rmSync(path.join(h.state, "backups"), { recursive: true });
+  fs.symlinkSync(away, path.join(h.state, "backups"));
+  for (const args of [["backup", "--auto"], ["backup", "enable"], ["backup", "prepare"]]) {
+    const r = run("servitals-ctl", args, h.env);
+    assert.notStrictEqual(r.status, 0, args.join(" "));
+    assert.match(r.stderr, /backups is a symbolic link/, args.join(" "));
+  }
+  assert.strictEqual(fs.statSync(away).mode & 0o777, 0o755, "the link's target keeps its mode");
+  assert.deepStrictEqual(fs.readdirSync(away), [], "nothing written there");
+  assert.ok(!fs.existsSync(h.calls), "the timer was not switched on");
+  fs.unlinkSync(path.join(h.state, "backups"));
+  fs.writeFileSync(path.join(h.state, "backups"), "");
+  assert.match(run("servitals-ctl", ["backup", "--auto"], h.env).stderr, /backups is not a directory/);
+  fs.unlinkSync(path.join(h.state, "backups"));
+  const r = run("servitals-ctl", ["backup", "prepare"], h.env);
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.strictEqual(fs.statSync(path.join(h.state, "backups")).mode & 0o777, 0o700, "made when missing");
+});
+
 // a backup archive made by hand from a list of [path, content | {link}] entries
 function craftedBackup(entries, manifest = { format: 1, version: "0.0.1" }) {
   const d = tmp();

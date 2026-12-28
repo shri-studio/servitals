@@ -145,7 +145,8 @@ for _ in $(seq 1 50); do
   sleep 0.2
 done
 curl -fsS "http://127.0.0.1:$port/__auth/health" >/dev/null || die "hub not healthy: journalctl -u servitals"
-if [ ! -e "$ETC/agent-credentials.env" ] && [ ! -e /var/lib/servitals-agent/unlinked ]; then
+if [ ! -e "$ETC/agent-credentials.env" ] && [ ! -e /var/lib/servitals-agent/unlinked ] &&
+   [ ! -L /var/lib/servitals/local-agent.env ]; then   # a link there could name any file
   install -m 600 -o _servitals-agent -g _servitals-agent /var/lib/servitals/local-agent.env "$ETC/agent-credentials.env"
 fi
 systemctl restart servitals-agent.service

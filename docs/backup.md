@@ -33,7 +33,10 @@ sudo servitals-ctl backup enable    # a systemd timer, once a day
 sudo servitals-ctl backup disable
 ```
 
-They go to `/var/lib/servitals/backups/` (0700), and the 7 newest are kept.
+They go to `/var/lib/servitals/backups/` (0700, root's), and the 7 newest are kept.
+That directory sits in the hub's own, so a `backups` that is a link, or not
+root's with mode 0700, is refused rather than used: remove it and the next
+backup makes it again.
 They are not encrypted and live on the same disk: copy them elsewhere, for
 example with `rsync` from another machine, if the disk itself matters.
 
@@ -62,7 +65,11 @@ the checkout's `conf.d`, the one the gateway mounts. Every browser logs in again
 holds another session key.
 
 Agents keep their own credentials, so a restore that brings back the same
-servers needs nothing on them. Servers paired after the backup was made are
+servers needs nothing on them. The hub's own agent gets the restored local
+node's credentials, but only when it reports to this hub (a `localhost`
+address, or the local node of the hub before the restore); one that reports
+to another hub is left alone. Purging the package removes the copies made
+before each restore too. Servers paired after the backup was made are
 gone from the hub: pair them again.
 
 ## Rotation

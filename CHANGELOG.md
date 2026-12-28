@@ -182,6 +182,8 @@ All notable changes to this project are documented here. The format follows
   muted the rule and ignored the server.
 - An email channel with a login and a password from `$SERVITALS_NOTIFY_*` is
   refused with `security: none` to another host, as a typed password is.
+- `servitals-ctl whitelist` no longer joins the new address to the last line
+  of a whitelist that ends without a newline.
 - The agent's per-core CPU usage is null, like the total, on the first tick
   and after a reboot, instead of a row of 0 % that read as idle cores.
 - The agent no longer fails every tick on a host with ~700 containers or
@@ -537,6 +539,21 @@ All notable changes to this project are documented here. The format follows
 - A server URL's `user:password@` (ntfy, Gotify, Telegram, Pushover, Matrix,
   Apprise API) is shown to the page with the password masked, and kept on a
   save while the rest of the URL stays the same; it was shown in clear.
+- `servitals-ctl` and the packages, running as root, no longer follow links
+  that the hub's user (which owns `/var/lib/servitals`) can put there: the
+  daily backup unit and `backup enable` chmodded and chowned `backups`
+  through a link (`backups -> /etc` made `/etc` 0700 every day), and now
+  refuse a `backups` that is a link or not root's with mode 0700
+  (`servitals-ctl backup prepare` replaces `install -d` in the unit). A
+  dangling `whitelist.txt` link no longer makes root create the file it
+  names. Rewrites in the state directory (`whitelist`, `unban`, `passwd`,
+  `import-docker`, `rotate`) create their temp file exclusively and set its
+  mode and owner through the open file. `node` commands and the package's
+  postinst change the owner of a link, not of its target, and pair the local
+  agent from `local-agent.env` only when that is a plain file.
+- Purging the package also removes `/var/lib/servitals.before-restore-*`
+  and `/var/lib/servitals.restore-*`, which hold the admin hash and the
+  node secrets.
 - A retried link poll after approval gets the same answer for 10 minutes
   (the agent's reply may have been lost) instead of `410`, which left a
   linked server the agent never knew about.

@@ -6,8 +6,10 @@ set -eu
 fail() { echo "FAIL: $*"; exit 1; }
 f=/etc/servitals/agent-credentials.env
 sed -i 's|^HUB_URL=.*|HUB_URL=https://hub.example.org|' "$f"
+mkdir -m 700 /var/lib/servitals.before-restore-20260101-000000-abcd   # what a restore leaves
 apt-get purge -y servitals >/dev/null
 [ ! -e /var/lib/servitals ] || fail "/var/lib/servitals kept"
+[ ! -e /var/lib/servitals.before-restore-20260101-000000-abcd ] || fail "the state before a restore kept"
 [ -e "$f" ] || fail "credentials for another hub removed with the local hub"
 apt-get purge -y servitals-agent >/dev/null
 [ ! -e /var/lib/servitals-agent ] || fail "/var/lib/servitals-agent kept"

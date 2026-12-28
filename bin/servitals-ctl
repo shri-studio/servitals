@@ -48,15 +48,25 @@ confd_dir() {
 }
 
 # replace $1 atomically with what the command after it prints, keeping the file's
-# mode; when the command fails, the file stays as it was
+# mode and owner (AW_MODE and AW_OWNER, a file to take the owner from, set them instead);
+# when the command fails, the file stays as it was. The state directory is the hub's:
+# its user can plant a link at any name in it, and root must follow none. So the temp
+# file is created here, exclusively (noclobber opens with O_EXCL: a link there is
+# refused), and its mode and owner are set through the open file, never its name
 atomic_write() {  # file command [args]
-  local dst=$1 tmp
+  local dst=$1 tmp fd c=$-
   shift
-  tmp=$(mktemp "$dst.XXXXXX")
-  if ! "$@" > "$tmp"; then rm -f "$tmp"; return 1; fi
-  chmod --reference="$dst" "$tmp" 2>/dev/null || chmod 644 "$tmp"
-  chown --reference="$dst" "$tmp" 2>/dev/null || true   # root edits keep the hub's ownership
-  mv "$tmp" "$dst"
+  tmp=$(mktemp -u "$dst.XXXXXX") || return 1
+  set -C
+  { exec {fd}>"$tmp"; } 2>/dev/null || fd=""
+  [[ $c == *C* ]] || set +C
+  [ -n "$fd" ] || { echo "servitals-ctl: could not create $tmp" >&2; return 1; }
+  if ! "$@" >&"$fd"; then exec {fd}>&-; rm -f "$tmp"; return 1; fi
+  if [ -n "${AW_MODE:-}" ]; then chmod "$AW_MODE" "/proc/self/fd/$fd"
+  else chmod --reference="$dst" "/proc/self/fd/$fd" 2>/dev/null || chmod 644 "/proc/self/fd/$fd"; fi
+  chown --reference="${AW_OWNER:-$dst}" "/proc/self/fd/$fd" 2>/dev/null || true   # root edits keep the hub's ownership
+  exec {fd}>&-
+  mv -T "$tmp" "$dst"
 }
 
 valid_addr() {  # IPv4, IPv4/0-32, or an exact IPv6 address (optionally /128); pure bash
@@ -92,14 +102,21 @@ cmd_unban() {
   echo "unbanned $1"
 }
 
+whitelist_with() {  # address: the whitelist with it added, on a line of its own
+  if [ -f "$WL" ]; then
+    cat "$WL"
+    if [ -s "$WL" ] && [ -n "$(tail -c 1 "$WL")" ]; then echo; fi   # a last line without its newline
+  fi
+  printf '%s\n' "$1"
+}
+
 cmd_whitelist() {
   [ $# -eq 1 ] || die "usage: servitals-ctl whitelist <ip|cidr>"
   valid_addr "$1" || die "not an IP address or CIDR: $1"
-  touch "$WL"
-  if grep -qxF "$1" "$WL"; then
+  if [ -f "$WL" ] && grep -qxF "$1" "$WL"; then
     echo "$1 already whitelisted"
   else
-    atomic_write "$WL" cat "$WL" - <<< "$1"
+    atomic_write "$WL" whitelist_with "$1"
     echo "whitelisted $1"
   fi
   (cmd_unban "$1") >/dev/null 2>&1 || true   # a subshell: its die must not end the whitelist
@@ -175,8 +192,7 @@ env_rewrite() {  # file KEY value...: prints env_set's result
 
 copy_state() {  # src name: into DATA_DIR, owned like DATA_DIR, private
   [ -f "$1" ] || return 0
-  install -m 600 "$1" "$DATA_DIR/$2"
-  chown --reference="$DATA_DIR" "$DATA_DIR/$2" 2>/dev/null || true
+  AW_MODE=600 AW_OWNER=$DATA_DIR atomic_write "$DATA_DIR/$2" cat "$1"
   echo "  $2"
 }
 
@@ -218,7 +234,7 @@ cmd_import_docker() {
 }
 
 cmd_passwd() {  # [--user NAME]
-  local user="" pw pw2 hash gen f="$DATA_DIR/admin.json" tmp
+  local user="" pw pw2 hash gen f="$DATA_DIR/admin.json"
   while [ $# -gt 0 ]; do
     case "$1" in
       --user) user=${2:-}; shift 2 ;;
@@ -242,11 +258,10 @@ cmd_passwd() {  # [--user NAME]
   [ "${#pw}" -ge 8 ] || die "use at least 8 characters"
   hash=$(printf '%s' "$pw" | node "$ROOT/hub/lib/password.js")
   gen=$(( $(jq -r '.gen // 0' "$f" 2>/dev/null || echo 0) + 1 ))
-  tmp=$(mktemp "$f.XXXXXX")
-  chmod 600 "$tmp"
-  SV_HASH=$hash jq -n --arg u "$user" --argjson g "$gen" '{user: $u, hash: env.SV_HASH, gen: $g}' > "$tmp"   # not on jq's command line
-  chown --reference="$DATA_DIR" "$tmp" 2>/dev/null || true
-  mv "$tmp" "$f"
+  # the hash goes through the environment, not jq's command line
+  SV_HASH=$hash AW_MODE=600 AW_OWNER=$DATA_DIR atomic_write "$f" \
+    jq -n --arg u "$user" --argjson g "$gen" '{user: $u, hash: env.SV_HASH, gen: $g}'
+
   rm -f "$DATA_DIR/initial-password"   # no longer the password
   echo "login is now $user; every session has ended (no restart needed)"
 }
@@ -267,10 +282,8 @@ nodes_js() {  # run the node store CLI, then give the file back to the hub's use
   # root follows no link here: a chown or chmod through one could hand out any file
   [ ! -L "$f" ] || die "$f is a symbolic link; refusing to follow it"
   node "$ROOT/hub/lib/nodes.js" "$f" "$@" || rc=$?
-  if [ -e "$f" ]; then
-    chown --reference="$DATA_DIR" "$f" 2>/dev/null || true
-    chmod 600 "$f"
-  fi
+  # nodes.js writes a new file, 0600; -h: a link put there meanwhile is changed, not its target
+  chown -h --reference="$DATA_DIR" "$f" 2>/dev/null || true
   return "$rc"
 }
 
@@ -408,13 +421,26 @@ backup_passphrase() {  # [twice]
   printf '%s' "$a"
 }
 
+# the daily backups' directory, made 0700 when missing. It is in the hub's directory,
+# so the hub's user can put a link or a directory of its own there: neither is used,
+# and an existing one is never chmodded or chowned (that would go through a link). As
+# root it must be root's: the network-facing hub user must not rewrite backups
+backups_dir() {
+  local d="$DATA_DIR/backups"
+  [ ! -L "$d" ] || die "$d is a symbolic link; refusing to follow it (remove it)"
+  if [ ! -e "$d" ]; then (umask 077; mkdir "$d") || die "could not make $d"; fi   # mkdir follows no link
+  [ -d "$d" ] && [ ! -L "$d" ] || die "$d is not a directory"
+  if [ "$(id -u)" = 0 ] && [ "$(stat -c %u:%a "$d")" != 0:700 ]; then
+    die "$d is not root's with mode 700; refusing to use it (remove it, or: chown root:root and chmod 700)"
+  fi
+}
+
 cmd_backup() {
   local encrypt=0 auto=0 out="" pass confd
   case "${1:-}" in
+    prepare) backups_dir; return ;;   # the daily unit's ExecStartPre, with root's full rights
     enable)
-      install -d -m 700 "$DATA_DIR/backups"
-      # root's, never the hub's: the network-facing hub user must not rewrite backups
-      if [ "$(id -u)" = 0 ]; then chown root:root "$DATA_DIR/backups"; fi
+      backups_dir
       "${SYSTEMCTL:-systemctl}" enable --now servitals-backup.timer
       echo "daily backups on: 7 kept in $DATA_DIR/backups (not encrypted: copy them somewhere safe)"
       return ;;
@@ -433,7 +459,7 @@ cmd_backup() {
     shift
   done
   if [ "$auto" = 1 ]; then
-    install -d -m 700 "$DATA_DIR/backups"
+    backups_dir
     out="$DATA_DIR/backups/servitals-$(date +%Y%m%d-%H%M%S)-$$.tar.gz"
   fi
   [ -n "$out" ] || die "usage: servitals-ctl backup [--encrypt] <file>"
