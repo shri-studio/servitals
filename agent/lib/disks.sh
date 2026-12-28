@@ -34,15 +34,16 @@ auto_disks() {  # real filesystems from mountinfo, comma separated: DISKS=auto
   ' "$HOST/proc/1/mountinfo" 2>/dev/null
 }
 
-disk_entries() {  # $1 = DISKS list -> DISK_ENTRIES: each entry trimmed, in bash (no fork per disk)
+disk_entries() {  # $1 = DISKS list -> DISK_ENTRIES: each entry trimmed, once, in bash (no fork per disk)
   local m
   local -a words=()
+  local -A seen=()
   DISK_ENTRIES=()
   IFS=',' read -r -d '' -a words <<< "$1"   # -d '': a newline inside the list is not its end
   for m in "${words[@]}"; do
     m="${m#"${m%%[![:space:]]*}"}"; m="${m%"${m##*[![:space:]]}"}"; m=${m//$'\t'/ }   # a tab would split the row
     # a newline inside one would split the lists and rows below (DISKS=auto skips such mounts too)
-    [ -n "$m" ] && [[ $m != *$'\n'* ]] && DISK_ENTRIES+=("$m")
+    [ -n "$m" ] && [[ $m != *$'\n'* ]] && [ -z "${seen[$m]+x}" ] && { seen[$m]=1; DISK_ENTRIES+=("$m"); }
   done
 }
 

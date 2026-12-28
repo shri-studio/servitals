@@ -162,6 +162,8 @@ All notable changes to this project are documented here. The format follows
   resends a too-large snapshot without its lists.
 
 ### Fixed
+- A mount listed twice in an explicit `DISKS` list (`/srv,/srv`) is reported
+  once, as `DISKS=auto` already did.
 - A refused save of the alert rules or channels is told in the page's own
   words for the common mistakes (a name, a threshold, "for", "clears at", a
   server no longer there, a missing or too long channel setting, quiet hours,

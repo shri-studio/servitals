@@ -867,7 +867,7 @@ test("disks_json: a disk without model or rotational files (virtio, some USB bri
   assert.deepStrictEqual([none.model, none.rotational], ["", false], "no sysfs at all: the same");
 });
 
-test("disks_json: a mount listed twice in DISKS is reported once", { todo: "disks_json reports a repeated DISKS entry once per mention (DISKS=auto dedups; an explicit list does not)" }, () => {
+test("disks_json: a mount listed twice in DISKS is reported once", () => {
   const d = json(runGroup(fakeHost(BASE), "disks_json", { DISKS: "/srv,/srv, /srv" }));
   assert.deepStrictEqual(d.map((x) => x.mount), ["/srv"]);
 });
