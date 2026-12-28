@@ -457,11 +457,13 @@ test("servitals-ctl config check reads ETC_DIR/conf.d and fails on a bad file", 
   const etc = tmp();
   fs.mkdirSync(path.join(etc, "conf.d"));
   fs.writeFileSync(path.join(etc, "conf.d", "10-site.json"), JSON.stringify({ settings: { title: "lab" } }));
-  let r = run("servitals-ctl", ["config", "check"], { ETC_DIR: etc });
+  // its own state dir: a checkout holding an old Docker install's data/ would otherwise mean the checkout's conf.d
+  const own = { ETC_DIR: etc, STATE_DIR: tmp() };
+  let r = run("servitals-ctl", ["config", "check"], own);
   assert.strictEqual(r.status, 0, r.stderr);
   assert.match(r.stdout, /^ok +10-site\.json$/m);
   fs.writeFileSync(path.join(etc, "conf.d", "20-bad.json"), "{ nope");
-  r = run("servitals-ctl", ["config", "check"], { ETC_DIR: etc });
+  r = run("servitals-ctl", ["config", "check"], own);
   assert.strictEqual(r.status, 1);
   assert.match(r.stdout, /^error +20-bad\.json: not valid JSON/m);
   const other = run("servitals-ctl", ["config", "check", path.join(etc, "conf.d")], {});
