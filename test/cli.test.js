@@ -642,6 +642,7 @@ test("restore: stops the hub, keeps a copy of the current state, puts the backup
   fs.writeFileSync(path.join(h.etc, "conf.d", "10-site.json"), '{"changed":true}');
   let r = run("servitals-ctl", ["restore", out], h.env);
   assert.strictEqual(r.status, 0, r.stderr);
+  assert.doesNotMatch(r.stderr, /null byte/, "reading the gzip header warns about nothing");
   assert.strictEqual(fs.readFileSync(path.join(h.state, "nodes.json"), "utf8"), '{"a":1}\n');
   assert.strictEqual(fs.statSync(path.join(h.state, "nodes.json")).mode & 0o777, 0o600);
   assert.ok(fs.existsSync(path.join(h.state, "backups", "old.tar.gz")), "earlier backups stay");

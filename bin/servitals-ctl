@@ -610,7 +610,7 @@ cmd_restore() {
   trap 'rm -rf "$RESTORE_DIR" ${NEW_DIR:+"$NEW_DIR"}' EXIT
   chmod 700 "$RESTORE_DIR"
   archive="$RESTORE_DIR/archive.tar.gz"
-  if [ "$(head -c 5 "$in")" = SVBK1 ]; then   # hub/lib/backupcrypt.js
+  if [ "$(head -c 5 "$in" | tr -d '\000')" = SVBK1 ]; then   # hub/lib/backupcrypt.js
     pass=$(backup_passphrase)
     # nothing is written unless the whole file is authentic
     SV_BACKUP_PASS="$pass" node "$ROOT/hub/lib/backupcrypt.js" decrypt < "$in" > "$archive" 2>/dev/null && gzip -t "$archive" 2>/dev/null ||

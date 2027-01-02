@@ -190,6 +190,8 @@ All notable changes to this project are documented here. The format follows
   text box.
 
 ### Fixed
+- `servitals-ctl restore` of a plain (gzip) backup no longer prints
+  "warning: command substitution: ignored null byte in input".
 - `install-local.sh` tells an upgraded install whose hub.env has no
   `ALLOWED_HOSTS` line which names need one (a Tailscale `*.ts.net` name,
   for example); IP addresses, local names, PUBLIC_URL and a tunnel on the
