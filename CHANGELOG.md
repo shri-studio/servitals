@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.0] - 2027-01-02
+
 ### Added
 - "log out everywhere" in settings → login ends every session on every
   device, this browser too (`POST /__ctl/logout-all` raises the login

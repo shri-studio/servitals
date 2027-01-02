@@ -1,3 +1,9 @@
+servitals (1.0.0-1) resolute; urgency=medium
+
+  * First stable release. See CHANGELOG.md for the changes since 0.1.0.
+
+ -- Rishabha Garg <rishabha.garg06@gmail.com>  Sat, 02 Jan 2027 19:24:52 +0400
+
 servitals (0.1.0-1) resolute; urgency=medium
 
   * Initial release.

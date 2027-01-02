@@ -4,7 +4,7 @@
    files come from the network first, and from the cache only when the hub cannot be
    reached; data, settings and every API answer always come from the network. The
    cache name carries the version, so an upgrade replaces the old shell. */
-const VERSION = "0.1.0";   // keep equal to the VERSION file (test/pwa.test.js checks); the hub adds +<build id>
+const VERSION = "1.0.0";   // keep equal to the VERSION file (test/pwa.test.js checks); the hub adds +<build id>
 const CACHE = "servitals-" + VERSION;
 const SHELL = ["/", "/app.css", "/boot.js", "/js/i18n.js", "/js/app.js", "/js/settings.js", "/js/history.js", "/js/alerts.js", "/manifest.webmanifest", "/icons/icon-192.png"];
 
