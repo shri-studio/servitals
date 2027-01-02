@@ -355,6 +355,22 @@ async function saveAccount() {
   msg.textContent = tr("set.loginSaved", { user: d.user });
 }
 
+// every session ends, this one too (the hub raises the login generation)
+async function logoutEverywhere() {
+  const msg = $("#acct-msg");
+  if (!await confirmDialog(tr("set.logoutAllQ"), { title: tr("set.logoutAll"), yes: tr("set.logoutAll"), danger: true, note: tr("set.logoutAllNote") })) return;
+  let r, d;
+  try { ({ r, j: d } = await postJson("/__ctl/logout-all", {})); }
+  catch (e) {
+    const loggedOut = e.state === "login";
+    msg.textContent = loggedOut ? e.message : tr("set.loginUnreachable");
+    return;
+  }
+  if (!r.ok) { msg.textContent = tr("set.logoutAllFailed", { error: d.error || r.status }); return; }
+  if (window.caches) await caches.keys().then(keys => Promise.all(keys.map(k => caches.delete(k)))).catch(() => {});
+  location.href = "/";
+}
+
 /* panels: order (drag, or the up and down buttons) is shared; which panels show
    and their sizes can be one server's own (spec 10.4) */
 let dragPanel = null;
@@ -527,6 +543,7 @@ async function resetSettings() {
 // wiring for the settings controls, once, when this file has loaded
 function initSettings() {
   $("#acct-save").onclick = saveAccount;
+  $("#acct-everywhere").onclick = logoutEverywhere;
   $("#push-on").onclick = enablePush;
   $("#push-off").onclick = disablePush;
   $("#push-devices").onclick = e => { const b = e.target.closest("button[data-device]"); if (b) removeDevice(b.dataset.device); };

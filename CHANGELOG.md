@@ -7,6 +7,10 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- "log out everywhere" in settings → login ends every session on every
+  device, this browser too (`POST /__ctl/logout-all` raises the login
+  generation). The name and password stay. `[logout]` still ends only the
+  session in the browser it is pressed in.
 - Watch several servers: `servitals-ctl node add|list|rename|revoke` and
   `servitals-agent join|status`. The dashboard shows a fleet grid and node
   tabs once there is a second server; container controls stay on the hub's

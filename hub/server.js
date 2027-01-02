@@ -1053,6 +1053,23 @@ async function handle(req, res) {
       return res.end(JSON.stringify({ ok: true, user }));
     }
 
+    // log out everywhere: the login generation goes up, which ends every
+    // session, this one too; the name and password stay
+    if (req.method === "POST" && req.url === "/__ctl/logout-all") {
+      const { code, error } = await readJson(req, 64);
+      if (code) return json(code, { error });
+      const current = creds();
+      if (current.hash && describeHash(current.hash) !== "scrypt") {
+        return json(400, { error: "choose a new password first: the current one is stored in an old format" });
+      }
+      const hash = current.hash || await hashPassword(current.plain);
+      try { admin.save({ user: current.user, hash, gen: current.gen + 1 }); }
+      catch (e) { return json(500, { error: "could not save the login: " + (e.code || e.message) }); }
+      log.audit("auth.logout_all", { ip });
+      res.writeHead(200, { "content-type": "application/json", "set-cookie": sessionCookie(secure, true) });
+      return res.end(JSON.stringify({ ok: true }));
+    }
+
     // persist the dashboard config (title, favicon, panels, weather, clocks…)
     // any authed user; size-capped; favicon must be a data:image URI
     if (req.method === "POST" && req.url === "/__ctl/config") {

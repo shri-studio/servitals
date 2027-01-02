@@ -102,3 +102,38 @@ test("an old sha256 login must pick a new password to move to admin.json", async
     assert.match(JSON.parse(r.body).error, /new password/);
   } finally { await hub.stop(); }
 });
+
+test("log out everywhere ends every session, this one too, and keeps the password", async () => {
+  const hub = await startHub();
+  try {
+    const mine = cookieFrom(await login(hub.port));
+    const other = cookieFrom(await login(hub.port));
+    const r = await ctlPost(hub.port, mine, "/__ctl/logout-all", "{}");
+    assert.strictEqual(r.status, 200, r.body);
+    assert.match(String(r.headers["set-cookie"]), /sv_session=;.*Max-Age=0/, "this browser's cookie is cleared");
+    assert.strictEqual((await whoami(hub.port, mine)).status, 401, "this session ends");
+    assert.strictEqual((await whoami(hub.port, other)).status, 401, "other sessions end");
+    assert.strictEqual(JSON.parse(fs.readFileSync(path.join(hub.dataDir, "admin.json"), "utf8")).gen, 1);
+    assert.strictEqual((await login(hub.port)).status, 302, "the same password still logs in");
+    assert.match(await hub.waitLog(/auth\.logout_all/), /auth\.logout_all/);
+  } finally { await hub.stop(); }
+});
+
+test("log out everywhere needs a session", async () => {
+  const hub = await startHub();
+  try {
+    assert.strictEqual((await ctlPost(hub.port, "", "/__ctl/logout-all", "{}")).status, 401);
+  } finally { await hub.stop(); }
+});
+
+test("log out everywhere with an old sha256 login asks for a new password first", async () => {
+  const legacy = require("node:crypto").createHash("sha256").update("legacy-pass-1").digest("hex");
+  const hub = await startHub({ AUTH_PASS: "", AUTH_PASS_HASH: legacy });
+  try {
+    const c = cookieFrom(await login(hub.port, { pass: "legacy-pass-1" }));
+    const r = await ctlPost(hub.port, c, "/__ctl/logout-all", "{}");
+    assert.strictEqual(r.status, 400);
+    assert.match(JSON.parse(r.body).error, /new password/);
+    assert.strictEqual((await whoami(hub.port, c)).status, 200, "nothing changed");
+  } finally { await hub.stop(); }
+});
